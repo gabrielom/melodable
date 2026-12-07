@@ -482,146 +482,25 @@ export function staffStep(pitch: number): number {
   return octave * 7 + index - BOTTOM_LINE_DIATONIC;
 }
 
+/** The two clefs a keyboard part is written in. */
+export type Clef = "treble" | "bass";
+
 /**
- * The grand staff: a bass staff under the treble one, for music that needs it.
+ * What to add to a step to read it on a staff in each clef.
  *
  * Positions everywhere in this module are diatonic steps above the **treble**
- * staff's bottom line, E4. The bass staff's own bottom line is G2, which is
- * twelve steps below that — so one `spell` still answers for both staves and
- * a note on the bass staff is drawn from its own bottom line at `step + 12`.
- * The two staves are *not* diatonically continuous on the page, and must not
- * be: real engraving separates them by far more than the four steps between
- * E4 and A3, which is why each note is placed against its own staff rather
- * than on one long ladder.
- */
-export const GRAND_STEP_OFFSET = 12;
-
-/**
- * Which staff a note goes on, given where this lesson's hands divide.
+ * staff's bottom line, E4. The bass staff's own bottom line is G2, twelve
+ * steps below that — so one `spell` answers for either clef, and a note on a
+ * bass staff sits `step + 12` above its own bottom line. Everything that is
+ * about a note's place *on its staff* — ledger lines, which way its stem
+ * points, where a rest sits — is asked in those local steps.
  *
- * Middle C is the classic line and is still the default, but it is **not** a
- * constant: plenty of two-hand music keeps the left hand above middle C, and
- * splitting such a piece at C4 leaves the bass staff nearly empty while the
- * left hand crowds in under the right. `handSplit` reads the real line off
- * the music; this only applies it.
+ * The two staves of a grand staff are *not* diatonically continuous on the
+ * page, and must not be: engraving separates them by far more than the four
+ * steps between E4 and A3, which is why each note is placed against its own
+ * staff rather than on one long ladder.
  */
-export function onBassStaff(step: number, split = MIDDLE_C_STEP): boolean {
-  return step < split;
-}
-
-/**
- * What one treble staff holds without the reader counting lines: two ledgers
- * either side, `A3` (-4) below and `C6` (12) above.
- *
- * The low half is the older rule and its reasoning is unchanged — a melody
- * that merely dips, like the imported No One bottoming out on exactly A3,
- * belongs on one staff, because a single line of music does. The high half is
- * the same sentence the other way up, and it is what a two-hand piece trips
- * when its left hand never goes low: the right hand climbs off the top
- * instead. Without it a montuno sitting between B3 and G6 was drawn on one
- * staff with four ledgers above and three below.
- */
-const TREBLE_LOW = -4;
-const TREBLE_HIGH = 12;
-
-/**
- * Whether a lesson's pitches need the bass staff at all.
- *
- * Derived, like the key signature and the harmony: nothing authors it, and a
- * clip that stays in one register keeps the single treble staff it has always
- * had. Only music that reaches past what one staff holds gets the second one.
- */
-export function needsBassStaff(pitches: readonly number[], split = MIDDLE_C_STEP): boolean {
-  if (pitches.length === 0) return false;
-  const steps = pitches.map(staffStep);
-  const tooWide = Math.min(...steps) < TREBLE_LOW || Math.max(...steps) > TREBLE_HIGH;
-  if (!tooWide) return false;
-  // And only if the split leaves each staff something to hold. Music living
-  // entirely above the treble staff is still too wide for it, but a second
-  // staff underneath would be empty — that case wants ledger lines, or an
-  // `8va` we do not draw, and never a bass clef with nothing on it.
-  return steps.some((s) => s < split) && steps.some((s) => s >= split);
-}
-
-/** C4, one ledger under the treble staff — the classic line between the hands. */
-export const MIDDLE_C_STEP = -2;
-/**
- * How far the derived split may stray from middle C: down to A3 and up to G4,
- * which is the band both staves can still reach without absurd ledgers.
- */
-const SPLIT_LOW = -4;
-const SPLIT_HIGH = 2;
-/**
- * The smallest gap inside one simultaneity that counts as two hands rather
- * than one chord — a fifth. A triad's internal gaps are thirds; hands are
- * usually an octave or more apart.
- */
-const MIN_HAND_GAP = 4;
-/** Onsets within this many beats are the same moment, as everywhere else here. */
-const ONSET_TOLERANCE = 1 / 16;
-
-/**
- * Where a lesson's hands divide, read off the moments they play together.
- *
- * Middle C is the textbook answer and is wrong for a great deal of real
- * music. A mambo montuno plays `G3 B3 C4 D4` in the left hand against
- * `G4 B4 C5 D5 G5` in the right: split at C4 and the left hand's C4 and D4
- * climb onto the treble staff with the right hand, which is how ours came to
- * draw two staves and still look like one crowded one. There is no ledger-line
- * argument that finds the real line either — C4 and D4 sit perfectly
- * comfortably on the treble staff. What finds it is that the two hands
- * **sound together**: every onset of that montuno is one low note and one high
- * one, and the gap between them is never crossed. Each such moment votes for
- * the splits lying inside its own widest gap, and the winner is the line the
- * music itself never crosses — here G4, which is exactly where the printed
- * score puts it.
- *
- * A clip with no simultaneities is a melody and has no hands to divide, so it
- * keeps middle C; so does one whose gaps are all chord-sized. Ties go to
- * middle C as well. Derived from the whole lesson, never from what is on
- * screen — a staff that moved a note as you scrolled would be unreadable.
- */
-export function handSplit(notes: readonly { time: number; pitch: number }[]): number {
-  const moments = new Map<number, number[]>();
-  for (const n of notes) {
-    const key = Math.round(n.time / ONSET_TOLERANCE);
-    const at = moments.get(key);
-    if (at) at.push(staffStep(n.pitch));
-    else moments.set(key, [staffStep(n.pitch)]);
-  }
-
-  const votes = new Map<number, number>();
-  for (const steps of moments.values()) {
-    const sorted = [...new Set(steps)].sort((a, b) => a - b);
-    if (sorted.length < 2) continue;
-    let widest = 0;
-    let at = 0;
-    for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i] - sorted[i - 1] > widest) {
-        widest = sorted[i] - sorted[i - 1];
-        at = i;
-      }
-    }
-    if (widest < MIN_HAND_GAP) continue;
-    // A split of `v` sends everything below `v` down, so the splits that
-    // divide this moment cleanly are the ones inside its gap.
-    const from = Math.max(SPLIT_LOW, sorted[at - 1] + 1);
-    const to = Math.min(SPLIT_HIGH, sorted[at]);
-    for (let v = from; v <= to; v++) votes.set(v, (votes.get(v) ?? 0) + 1);
-  }
-
-  let best = MIDDLE_C_STEP;
-  let bestVotes = 0;
-  for (let v = SPLIT_LOW; v <= SPLIT_HIGH; v++) {
-    const n = votes.get(v) ?? 0;
-    const closer = Math.abs(v - MIDDLE_C_STEP) < Math.abs(best - MIDDLE_C_STEP);
-    if (n > bestVotes || (n === bestVotes && n > 0 && closer)) {
-      bestVotes = n;
-      best = v;
-    }
-  }
-  return bestVotes > 0 ? best : MIDDLE_C_STEP;
-}
+export const CLEF_STEP_OFFSET: Record<Clef, number> = { treble: 0, bass: 12 };
 
 /**
  * A signature's accidentals as the bass clef writes them.
@@ -876,14 +755,32 @@ export function keyName(fifths: number): string {
 }
 
 /**
+ * What the leading note of a signature's minor key costs, against 1 for any
+ * other note outside the scale.
+ *
+ * A signature names a major key and its relative minor, and a piece in the
+ * minor raises its seventh as a matter of course — the B♮ of every G7 in C
+ * minor. That is the one accidental a signature expects to see, so it is
+ * charged at half. At full price the three flats of C minor only beat the two
+ * of B♭ major if the music happens to use A♭, and a montuno vamping on Cm,
+ * B♭ and G7 does not: it was written a flat short of its own printed score,
+ * with every A a reader of that score would expect flattened left to chance.
+ * At nothing it would be worse the other way — a bare E major triad is the
+ * dominant of A minor, and would be written with no signature and a sharp on
+ * every G.
+ */
+const LEADING_NOTE_COST = 0.5;
+
+/**
  * The key signature that suits a set of pitches.
  *
  * Chosen by the only measure that matters on the page: how many accidentals
  * the reader would have to be shown. Every candidate signature is costed as
  * the number of *notes* — not pitch classes, so a passing chromatic does not
- * outvote a tonic — that fall outside its scale, and the cheapest wins. A tie
- * goes to the simpler signature, so a fragment that fits several keys equally
- * is written in the plainest of them rather than an arbitrary one.
+ * outvote a tonic — that fall outside its scale, the minor's leading note
+ * counting for half (`LEADING_NOTE_COST`), and the cheapest wins. A tie goes
+ * to the simpler signature, so a fragment that fits several keys equally is
+ * written in the plainest of them rather than an arbitrary one.
  *
  * Major and relative minor share a signature, so there is no mode to guess.
  */
@@ -899,11 +796,15 @@ export function keySignatureFor(pitches: readonly number[]): number {
   // a coin toss, and this repertoire is written sharp.
   for (const fifths of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7]) {
     const alters = signatureAlters(fifths);
-    const inKey = new Array(12).fill(false) as boolean[];
-    for (let l = 0; l < 7; l++) inKey[(((LETTER_SEMITONE[l] + alters[l]) % 12) + 12) % 12] = true;
+    const price = new Array(12).fill(1) as number[];
+    for (let l = 0; l < 7; l++) price[(((LETTER_SEMITONE[l] + alters[l]) % 12) + 12) % 12] = 0;
+    // The relative minor's tonic is the major's sixth degree; its leading note
+    // is the semitone under that.
+    const major = (((fifths * 7) % 12) + 12) % 12;
+    price[(major + 8) % 12] = LEADING_NOTE_COST;
 
     let cost = 0;
-    for (let pc = 0; pc < 12; pc++) if (!inKey[pc]) cost += count[pc];
+    for (let pc = 0; pc < 12; pc++) cost += price[pc] * count[pc];
     if (cost < bestCost - 1e-9) {
       bestCost = cost;
       best = fifths;

@@ -23,11 +23,7 @@ import {
   accidentalFor,
   degreeOf,
   degreeRowDrop,
-  GRAND_STEP_OFFSET,
-  onBassStaff,
-  handSplit,
-  MIDDLE_C_STEP,
-  needsBassStaff,
+  CLEF_STEP_OFFSET,
   bassSignatureMarks,
   keyName,
   keySignatureFor,
@@ -646,6 +642,27 @@ describe("keySignatureFor", () => {
     expect(keySignatureFor([])).toBe(0);
   });
 
+  it("gives a minor key its own signature when the seventh is raised", () => {
+    // A montuno vamping Cm, B♭ and G7, as the printed Lavoe transcription
+    // does: C D E♭ F G B♭ and the B♮ of the dominant, and never an A of either
+    // kind. Counting every outside note alike, B♭ major's two flats tie with
+    // C minor's three and the simpler wins — a flat short of the print.
+    const vamp = [60, 63, 67, 62, 65, 70, 67, 71, 74, 60, 63, 67];
+    expect(keySignatureFor(vamp)).toBe(-3);
+    // A harmonic minor outright: the G♯ does not argue for three sharps.
+    expect(keySignatureFor([69, 71, 72, 74, 76, 77, 80, 81])).toBe(0);
+  });
+
+  it("still charges the leading note, so a bare dominant is not a minor key", () => {
+    // An E major triad is the dominant of A minor. Free, it would be written
+    // with no signature and a sharp on every G; at half price the three
+    // sharps that hold it outright still win.
+    expect(keySignatureFor([64, 68, 71])).toBe(3);
+    // And one G♯ in a page of C major is still C major.
+    const cMajor = Array.from({ length: 20 }, (_, i) => major(0)[i % 7]);
+    expect(keySignatureFor([...cMajor, 68])).toBe(0);
+  });
+
   it("never picks a key that costs more accidentals than another", () => {
     const notes = major(4);
     const cost = (fifths: number) =>
@@ -1042,109 +1059,13 @@ describe("degreeRowDrop", () => {
 describe("the grand staff", () => {
   it("puts the bass staff's bottom line twelve steps under the treble's", () => {
     // Treble bottom is E4, bass bottom is G2, and everything in this module
-    // counts from E4 — so one `spell` answers for both staves.
-    expect(GRAND_STEP_OFFSET).toBe(12);
-    expect(staffStep(64) - staffStep(43)).toBe(GRAND_STEP_OFFSET); // E4 over G2
+    // counts from E4 — so one `spell` answers for either clef.
+    expect(CLEF_STEP_OFFSET).toEqual({ treble: 0, bass: 12 });
+    expect(staffStep(64) - staffStep(43)).toBe(CLEF_STEP_OFFSET.bass); // E4 over G2
     // Which puts the bass staff's own five lines back at 0, 2, 4, 6, 8.
     for (const [pitch, line] of [[43, 0], [47, 2], [50, 4], [53, 6], [57, 8]] as const) {
-      expect(staffStep(pitch) + GRAND_STEP_OFFSET).toBe(line);
+      expect(staffStep(pitch) + CLEF_STEP_OFFSET.bass).toBe(line);
     }
-  });
-
-  it("reads the hands' own dividing line off the moments they play together", () => {
-    // The montuno from the printed piano part: G3 B3 C4 D4 in the left hand
-    // against G4 B4 C5 D5 G5 in the right, one of each on every eighth. The
-    // textbook C4 split sends the left hand's C4 and D4 up onto the treble
-    // staff with the right hand, which is a grand staff that still reads like
-    // one crowded one.
-    //
-    // What is pinned is the **division**, not the number: every line from E4
-    // to G4 separates these hands identically, and which of them comes back
-    // is a tie-break (nearest middle C) rather than a fact about the music.
-    const lh = [55, 59, 60, 62, 55, 59, 60, 62];
-    const rh = [67, 71, 72, 74, 67, 71, 72, 74];
-    const notes = lh.flatMap((low, i) => [
-      { time: i * 0.5, pitch: low },
-      { time: i * 0.5, pitch: rh[i] },
-    ]);
-    const split = handSplit(notes);
-    for (const p of lh) expect(onBassStaff(staffStep(p), split)).toBe(true);
-    for (const p of rh) expect(onBassStaff(staffStep(p), split)).toBe(false);
-    // And it has moved off C4, which is the whole point: at C4 the left
-    // hand's own C4 and D4 would be drawn on the treble staff.
-    expect(split).toBeGreaterThan(MIDDLE_C_STEP);
-    expect(onBassStaff(staffStep(62), split)).toBe(true); // D4, left hand
-    expect(onBassStaff(staffStep(62), MIDDLE_C_STEP)).toBe(false); // as it used to be
-  });
-
-  it("keeps middle C for a melody, which has no hands to divide", () => {
-    const line = [60, 62, 64, 65, 67].map((pitch, i) => ({ time: i, pitch }));
-    expect(handSplit(line)).toBe(MIDDLE_C_STEP);
-    expect(handSplit([])).toBe(MIDDLE_C_STEP);
-  });
-
-  it("does not mistake a chord for two hands", () => {
-    // A triad's internal gaps are thirds. Splitting inside one would put the
-    // bottom of a chord on the other staff from its top.
-    const triad = [60, 64, 67].map((pitch) => ({ time: 0, pitch }));
-    expect(handSplit(triad)).toBe(MIDDLE_C_STEP);
-  });
-
-  it("finds the line under a left-hand chord, not inside it", () => {
-    // C3-E3-G3 under a C5 melody: the only gap wide enough is the one
-    // between the hands, so the chord stays whole on the bass staff.
-    const notes = [48, 52, 55, 72].map((pitch) => ({ time: 0, pitch }));
-    const split = handSplit(notes);
-    for (const p of [48, 52, 55]) expect(onBassStaff(staffStep(p), split)).toBe(true);
-    expect(onBassStaff(staffStep(72), split)).toBe(false);
-  });
-
-  it("holds still when one moment disagrees with the rest", () => {
-    // Every bar of the montuno votes for G4; a single stray octave should not
-    // move a line the whole piece is read against.
-    const steady = Array.from({ length: 16 }, (_, i) => i).flatMap((i) => [
-      { time: i * 0.5, pitch: 60 },
-      { time: i * 0.5, pitch: 72 },
-    ]);
-    const before = handSplit(steady);
-    expect(handSplit([...steady, { time: 99, pitch: 40 }, { time: 99, pitch: 41 }])).toBe(before);
-  });
-
-  it("splits the hands at middle C, which keeps its own ledger on the treble", () => {
-    // The default when nothing says otherwise, which is still the classic line.
-    expect(onBassStaff(staffStep(60))).toBe(false); // C4, one ledger below treble
-    expect(onBassStaff(staffStep(62))).toBe(false); // D4
-    expect(onBassStaff(staffStep(59))).toBe(true); // B3
-    expect(onBassStaff(staffStep(48))).toBe(true); // C3
-  });
-
-  it("asks for a bass staff only when the music reaches past two ledgers", () => {
-    // A melody that merely dips is better with a couple of ledger lines than
-    // split across two staves — the imported No One bottoms out on exactly A3.
-    expect(needsBassStaff([57, 64, 71])).toBe(false); // A3 is the limit
-    expect(needsBassStaff([60, 64, 72])).toBe(false);
-    expect(needsBassStaff([55, 64, 71])).toBe(true); // G3 is past it
-    expect(needsBassStaff([48, 60, 72])).toBe(true);
-  });
-
-  it("asks for one when the music climbs off the top instead", () => {
-    // The mirror of the rule above, and the case a two-hand piece trips when
-    // its left hand never goes low: C6 is two ledgers up and is the limit,
-    // and a montuno running B3 to G6 needs the second staff even though its
-    // bottom note is only B3.
-    expect(needsBassStaff([60, 72, 84])).toBe(false); // C6 is the limit
-    expect(needsBassStaff([59, 72, 91])).toBe(true); // B3..G6
-  });
-
-  it("never draws a bass staff with nothing on it", () => {
-    // Music living entirely above the treble staff is still too wide for it,
-    // but a bass clef underneath would be empty — that wants ledger lines.
-    expect(needsBassStaff([84, 88, 91])).toBe(false); // C6..G6, all high
-    expect(needsBassStaff([72, 84, 91])).toBe(false); // C5..G6, still all above C4
-  });
-
-  it("wants none for an empty lesson", () => {
-    expect(needsBassStaff([])).toBe(false);
   });
 
   it("writes the signature two steps lower in the bass clef", () => {

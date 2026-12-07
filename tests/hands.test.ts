@@ -3,12 +3,12 @@ import {
   describeStep,
   handFacts,
   handsOf,
-  needsGrandStaff,
+  inferHands,
+  staffOf,
+  staffPlan,
   stepHandsFor,
   stepName,
-  writtenOnBass,
 } from "../src/engine/hands";
-import { handSplit } from "../src/engine/notation";
 import { statedHands, midiToLesson, type ParsedMidi, type RawMidiNote } from "../src/engine/midi-file";
 import { Scorer, lessonTargets } from "../src/engine/scoring";
 import { noteInk } from "../src/views/lane-geometry";
@@ -29,30 +29,105 @@ const PART: NoteEvent[] = [
   // Left hand: a chord on each beat, F2..B3.
   n(0, 41), n(0, 48), n(0, 53),
   n(1, 43), n(1, 50), n(1, 59),
-  // Right hand: a melody, C4..A5.
-  n(0, 72), n(0.5, 74), n(1, 81), n(1.5, 60),
+  // Right hand: a melody, C5..A5.
+  n(0, 72), n(0.5, 74), n(1, 81), n(1.5, 76),
 ];
 
-describe("handsOf", () => {
-  it("places notes by the staff's split when the clip says nothing", () => {
-    const hands = handsOf(PART);
-    expect(hands.slice(0, 6)).toEqual(["L", "L", "L", "L", "L", "L"]);
-    expect(hands.slice(6)).toEqual(["R", "R", "R", "R"]);
+/** Chords or single notes in a row: `step` beats apart, each `length` long. */
+const run = (
+  pitches: readonly (number | readonly number[])[],
+  step = 1,
+  length = step,
+  from = 0,
+): NoteEvent[] =>
+  pitches.flatMap((p, i) =>
+    (typeof p === "number" ? [p] : p).map((pitch) => n(from + i * step, pitch, { duration: length })),
+  );
+
+/** The hands a clip is read with, as one string in the order the notes were given. */
+const read = (notes: NoteEvent[]) => inferHands(notes).join("");
+
+describe("reading the hands off the music", () => {
+  it("keeps chords underneath in the left hand and a melody on top in the right", () => {
+    expect(read(PART)).toBe("LLLLLLRRRR");
   });
 
-  it("splits a melody with no chords at middle C, as the handoff says", () => {
-    expect(handsOf([n(0, 59), n(1, 60), n(2, 64)])).toEqual(["L", "R", "R"]);
+  it("keeps a single line in one hand, whichever side of middle C it wanders", () => {
+    // A line of music is one hand's. Splitting it at middle C sent the notes
+    // of one melody to two staves, a note at a time.
+    expect(read(run([64, 62, 60, 57, 60, 64, 67, 64]))).toBe("RRRRRRRR"); // dips to A3
+    expect(read(run([59, 60, 64]))).toBe("RRR");
+    expect(read(run([57, 59, 60, 62, 60, 59, 57, 55]))).toBe("LLLLLLLL"); // mostly under it
+    expect(read(run([36, 43, 48, 43, 36, 41, 45, 48]))).toBe("LLLLLLLL"); // a bass line
   });
 
-  it("follows the montuno's real line, not middle C", () => {
+  it("follows a montuno's hands above middle C", () => {
     // G3 B3 C4 D4 in the left hand, each against the octave above in the
     // right: the left hand's own C4 and D4 stay left.
-    const montuno = [55, 59, 60, 62].flatMap((p, i) => [n(i, p), n(i, p + 12)]);
-    expect(handsOf(montuno)).toEqual(["L", "R", "L", "R", "L", "R", "L", "R"]);
+    expect(read(run([[55, 67], [59, 71], [60, 72], [62, 74]]))).toBe("LRLRLRLR");
   });
 
-  it("takes the hand a clip stated over anything the pitch would say", () => {
+  it("lets each hand go where no line across the page could follow", () => {
+    // The two shapes of the Lavoe transcription that defeated a fixed split:
+    // its mambo takes the left hand up to G4, and its section C brings the
+    // right hand down to F4. Both hands are read right in both, so one clip
+    // has a left-hand G4 on the lower staff and another a right-hand F4 on
+    // the upper one.
+    const mambo = run([[58, 74, 86], [62, 77, 89], [67, 82, 91], [62, 77, 89]], 0.5);
+    expect(read(mambo)).toBe("LRRLRRLRRLRR");
+    const sectionC = run([[53, 65, 68], [56, 68, 72], [53, 65, 68], [51, 63, 67]]);
+    expect(read(sectionC)).toBe("LRRLRRLRRLRR");
+  });
+
+  it("does not split a chord one hand can hold", () => {
+    expect(read(run([[53, 57, 60], [52, 55, 59], [57, 60, 64], [55, 59, 62]]))).toBe("LLLLLLLLLLLL");
+    expect(read(run([[72, 84], [74, 86], [76, 88]]))).toBe("RRRRRR"); // right-hand octaves
+    expect(read(run([[36, 48], [38, 50], [40, 52]]))).toBe("LLLLLL");
+  });
+
+  it("splits what one hand cannot", () => {
+    // A bass note under a chord, struck together: a twelfth and more.
+    expect(read(run([[36, 60, 64, 67], [41, 60, 65, 69]]))).toBe("LRRRLRRR");
+    // Stride: the bass on the beat, the chord after it.
+    expect(read(run([36, [60, 64, 67], 43, [60, 64, 67]], 1, 0.5))).toBe("LRRRLRRR");
+  });
+
+  it("keeps a held note in the hand that struck it", () => {
+    // A bass note held for two bars under a melody that comes down to meet
+    // it: nothing the melody does can hand the bass to the right hand.
+    const held = [...run([36], 8, 8), ...run([64, 62, 60, 57, 55, 57, 60, 64])];
+    expect(read(held)).toBe("LRRRRRRRR");
+    // And a chord held in the left hand stays whole while the right moves.
+    const under = [...run([[60, 64, 67]], 4, 4), ...run([72, 74, 76, 72])];
+    expect(read(under)).toBe("LLLRRRR");
+  });
+
+  it("gives a leap of two octaves to the other hand", () => {
+    expect(read(run([72, 74, 48, 72, 76], 1, 0.5))).toBe("RRLRR");
+  });
+
+  it("changes hands once on the way up a long arpeggio", () => {
+    expect(read(run([36, 43, 48, 52, 55, 60, 64, 67, 72, 76, 79, 84], 0.5))).toBe("LLLLLRRRRRRR");
+  });
+
+  it("answers for nothing, and for one note", () => {
+    expect(inferHands([])).toEqual([]);
+    expect(inferHands([n(0, 72)])).toEqual(["R"]);
+    expect(inferHands([n(0, 40)])).toEqual(["L"]);
+  });
+});
+
+describe("handsOf", () => {
+  it("reads the hands off the music when the clip says nothing", () => {
+    expect(handsOf(PART).join("")).toBe("LLLLLLRRRR");
+  });
+
+  it("takes the hand a clip stated over anything the music would say", () => {
     expect(handsOf([n(0, 40, { hand: "R" }), n(0, 90, { hand: "L" })])).toEqual(["R", "L"]);
+  });
+
+  it("answers the same notes with the same reading, without reading them twice", () => {
+    expect(handsOf(PART)).toBe(handsOf(PART));
   });
 });
 
@@ -72,11 +147,11 @@ describe("stepHandsFor", () => {
 describe("what a step says it plays", () => {
   it("reads chords underneath and single notes on top, with the range", () => {
     expect(handFacts(PART, "L")).toEqual({ kind: "chords", count: 2, low: 41, high: 59 });
-    expect(handFacts(PART, "R")).toEqual({ kind: "notes", count: 4, low: 60, high: 81 });
+    expect(handFacts(PART, "R")).toEqual({ kind: "notes", count: 4, low: 72, high: 81 });
   });
 
   it("writes the frame's sentences", () => {
-    expect(describeStep(PART, "R", "Part C")).toBe("Single notes on top · 4 notes, C4 to A5");
+    expect(describeStep(PART, "R", "Part C")).toBe("Single notes on top · 4 notes, C5 to A5");
     expect(describeStep(PART, "L", "Part C")).toBe("Chords underneath · 2 chords, F2 to B3");
     expect(describeStep(PART, "BOTH", "Part C")).toBe(
       "Both hands together · passing this completes Part C",
@@ -183,7 +258,7 @@ describe("the other hand of a one-hand step", () => {
   });
 });
 
-describe("which staff a note is written on", () => {
+describe("the staves a lesson is written on", () => {
   // The Lavoe transcription's own case: the left hand plays F4 in the intro,
   // the right hand plays the same F4 in section C, and the printed score puts
   // one on each staff. No line between the hands can do that; the hand can.
@@ -196,30 +271,53 @@ describe("which staff a note is written on", () => {
     n(4, 53, { hand: "L" }), n(4, 65, { hand: "R" }), n(4, 68, { hand: "R" }),
   ];
 
-  it("follows the hand the clip says plays it, wherever it reaches", () => {
-    const split = handSplit(LAVOE);
-    expect(writtenOnBass(true, "L", 65, split)).toBe(true); // the left hand's F4
-    expect(writtenOnBass(true, "R", 65, split)).toBe(false); // the right hand's
-    expect(writtenOnBass(true, "L", 63, split)).toBe(true); // E♭4, with its chord
+  it("gives two hands a grand staff, whatever their range", () => {
+    // Both hands inside the treble staff's reach — still two staves, because
+    // it is written for two hands.
+    expect(staffPlan([n(0, 64, { hand: "L" }), n(0, 72, { hand: "R" })]).clefs).toEqual([
+      "treble",
+      "bass",
+    ]);
+    expect(staffPlan(LAVOE).clefs).toEqual(["treble", "bass"]);
+    expect(staffPlan(PART).clefs).toEqual(["treble", "bass"]);
   });
 
-  it("falls back to the split, in the spelling the split was drawn in", () => {
-    // D♯4/E♭4 is under a split at E4 (step 0): C minor would spell it E♭, a
-    // step higher, which is how every left-hand E♭4 used to reach the treble.
-    expect(writtenOnBass(true, undefined, 63, 0)).toBe(true);
-    expect(writtenOnBass(true, undefined, 65, 0)).toBe(false);
+  it("writes a note on its hand's staff, wherever the hand reaches", () => {
+    const plan = staffPlan(LAVOE);
+    expect(staffOf(plan, "L", 65)).toBe(1); // the left hand's F4
+    expect(staffOf(plan, "R", 65)).toBe(0); // the right hand's
+    expect(staffOf(plan, "L", 63)).toBe(1); // E♭4, with its chord
+  });
+
+  it("places a strike with no hand half way between where the hands play", () => {
+    // Left hand around C4, right hand around E♭5: a stray D4 belongs with the
+    // left hand's chord, a stray A4 with the right's.
+    const plan = staffPlan(LAVOE);
+    expect(staffOf(plan, undefined, 62)).toBe(1);
+    expect(staffOf(plan, undefined, 69)).toBe(0);
+  });
+
+  it("gives one hand one staff, in the clef that needs fewer ledger lines", () => {
+    // A melody that dips under middle C keeps the treble staff and a ledger
+    // or two; splitting one line across two staves reads far worse.
+    expect(staffPlan(run([64, 62, 60, 57, 60, 64, 67, 64])).clefs).toEqual(["treble"]);
+    // A bass line gets the bass clef, not a ladder under the treble staff.
+    expect(staffPlan(run([36, 43, 48, 43])).clefs).toEqual(["bass"]);
+    // Triads around middle C: F3 is three ledgers under the treble staff and
+    // on the bass staff's fourth line.
+    expect(staffPlan(run([[53, 57, 60], [52, 55, 59]])).clefs).toEqual(["bass"]);
+    // Music living entirely above the staff keeps its ledgers: a bass clef
+    // underneath would have nothing on it.
+    expect(staffPlan(run([84, 88, 91])).clefs).toEqual(["treble"]);
   });
 
   it("puts everything on the one staff when there is only one", () => {
-    expect(writtenOnBass(false, "L", 40, 0)).toBe(false);
+    const plan = staffPlan(run([64, 62, 60]));
+    expect(staffOf(plan, "L", 40)).toBe(0);
+    expect(staffOf(plan, undefined, 40)).toBe(0);
   });
 
-  it("gives a clip that states both hands a grand staff, whatever its range", () => {
-    // Both hands inside the treble staff's reach — still two staves, because
-    // the file was written for two.
-    const narrow = [n(0, 64, { hand: "L" }), n(0, 72, { hand: "R" })];
-    expect(needsGrandStaff(narrow)).toBe(true);
-    expect(needsGrandStaff([n(0, 64), n(0, 72)])).toBe(false);
-    expect(needsGrandStaff(LAVOE)).toBe(true);
+  it("gives an empty lesson a treble staff", () => {
+    expect(staffPlan([]).clefs).toEqual(["treble"]);
   });
 });

@@ -23,8 +23,8 @@ import {
   CLEF_BASS,
   CLEF_INK_EM,
   CLEF_REF_EM,
+  CLEF_STEP_OFFSET,
   CLEF_TREBLE,
-  GRAND_STEP_OFFSET,
   bassSignatureMarks,
   barAccidentals,
   FIGURE_BEAMS,
@@ -48,6 +48,7 @@ import {
   signatureMarks,
   smallestGap,
   spell,
+  type Clef,
   type Engraved,
   type Rest,
   type Figure,
@@ -68,7 +69,7 @@ import {
 import { hueOf, readableInk } from "@/engine/theme";
 import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame";
 import type { NoteInstance } from "@/engine/scoring";
-import { writtenOnBass } from "@/engine/hands";
+import { staffOf } from "@/engine/hands";
 
 /** Distance between two staff lines — every other measurement scales off it. */
 const SPACE = 17;
@@ -87,8 +88,8 @@ const CLEF_GUTTER = 92;
 const CLEF_RULE_W = 1;
 
 /**
- * The grand staff: a bass staff under the treble one, drawn only for music
- * that reaches down into it (`needsBassStaff`).
+ * The grand staff: a bass staff under the treble one, for music played with
+ * both hands (`staffPlan`).
  *
  * The gap is one staff height, which is what engraving uses and what leaves
  * middle C's ledger floating clear of both staves. The two staves are **not**
@@ -126,15 +127,13 @@ const BRACE_RULE_GAP = 4;
 const CLEF_X = 10;
 const SIG_GAP = 3.4;
 const SIG_TAIL = 8;
-/** The signature's offset within the clef column, with and without the bass clef. */
-const sigStart = (grand: boolean): number =>
+/** The signature's offset within the clef column, clear of the widest clef drawn. */
+const sigStart = (clefs: readonly Clef[]): number =>
   CLEF_X +
-  (grand ? Math.max(CLEF_INK_EM.treble, CLEF_INK_EM.bass) : CLEF_INK_EM.treble) *
-    (SPACE / NOTEHEAD_EM_HEIGHT) +
+  Math.max(...clefs.map((c) => CLEF_INK_EM[c])) * (SPACE / NOTEHEAD_EM_HEIGHT) +
   SIG_GAP;
 /** 58px, which is the number this file carried by hand before it was derived. */
-const SIG_X0 = sigStart(false);
-const SIG_X0_GRAND = sigStart(true);
+const SIG_X0 = sigStart(["treble"]);
 /** Accidentals are drawn smaller than a notehead, in the signature and before a note. */
 const ACCIDENTAL_SCALE = 0.62;
 
@@ -236,8 +235,8 @@ const MUSIC = '"Noto Music", serif';
 /** A note placed on the staff, ready to draw. */
 interface Placed {
   inst: NoteInstance;
-  /** On the bass staff of a grand staff — see `writtenOnBass`. */
-  bass: boolean;
+  /** The staff it is written on, as an index into the system's — see `staffOf`. */
+  staff: number;
   x: number;
   /** Centre of the notehead. */
   y: number;
@@ -282,24 +281,19 @@ function columnsOf(placed: readonly Placed[]): Placed[][] {
  * asks where a step goes and gets an answer either way.
  */
 interface System {
-  grand: boolean;
-  /** Top line of the treble staff, and its bottom. */
-  trebleTop: number;
-  trebleBottom: number;
-  /** The bass staff's, equal to the treble's when there is no bass staff. */
-  bassTop: number;
-  bassBottom: number;
+  /** The staves, top to bottom: their clef, top line and bottom line. */
+  staves: readonly { clef: Clef; top: number; bottom: number }[];
   /** The whole system's extent, for the grid, the barlines and the playhead. */
   top: number;
   bottom: number;
   /**
-   * Canvas y of a step spelled against the treble staff's bottom line, on the
-   * staff `bass` names. Which staff is the caller's to say — a note's hand
-   * decides it, not its pitch (see `writtenOnBass`).
+   * Canvas y of a step spelled against the treble staff's bottom line (what
+   * `spell` answers in), on staff `staff`. Which staff is the caller's to say
+   * — a note's hand decides it, not its pitch (see `staffOf`).
    */
-  yOf(step: number, bass: boolean): number;
+  yOf(step: number, staff: number): number;
   /** That step in its own staff's coordinates — what ledger lines count in. */
-  localOf(step: number, bass: boolean): number;
+  localOf(step: number, staff: number): number;
 }
 
 export class SheetStaff implements LaneRenderer {
@@ -349,13 +343,13 @@ export class SheetStaff implements LaneRenderer {
 
     // The key signature lives in the gutter, so it sets the track's origin.
     const marks = signatureMarks(f.keyFifths);
-    const grand = f.grandStaff;
+    const grand = f.staves.clefs.length > 1;
     // The brace takes a column of its own in front of the clef rather than
     // sitting on top of it, so the gutter grows by exactly its width — and by
     // the few pixels the wider bass clef pushes the signature, so the metre
     // keeps the clearance the design's 92 gave it.
     this.braceW = grand ? BRACE_W + BRACE_TAIL : 0;
-    this.sigX0 = grand ? SIG_X0_GRAND : SIG_X0;
+    this.sigX0 = sigStart(f.staves.clefs);
     this.gutter =
       CLEF_GUTTER + (this.sigX0 - SIG_X0) + this.braceW + this.signatureWidth(marks);
     const trackX = this.gutter;
@@ -385,8 +379,7 @@ export class SheetStaff implements LaneRenderer {
     const p = f.palette;
 
     this.grid(f, trackX, W, sys, xOfBeat);
-    this.staffLines(ctx, trackX, W - trackX, sys.trebleTop, p.txt3);
-    if (sys.grand) this.staffLines(ctx, trackX, W - trackX, sys.bassTop, p.txt3);
+    for (const st of sys.staves) this.staffLines(ctx, trackX, W - trackX, st.top, p.txt3);
     this.notes(f, xOfBeat, sys);
 
     // A wrong strike, on the staff line of the note actually played. Notation
@@ -394,10 +387,7 @@ export class SheetStaff implements LaneRenderer {
     // lane outside the roll's range is.
     for (const m of f.wrongMarks) {
       const beat = f.absBeat + (m.time - f.now) / f.secPerBeat;
-      const y = sys.yOf(
-        spell(m.lane, f.keyFifths).step,
-        writtenOnBass(sys.grand, undefined, m.lane, f.staffSplit),
-      );
+      const y = sys.yOf(spell(m.lane, f.keyFifths).step, staffOf(f.staves, undefined, m.lane));
       paintWrong(ctx, xOfBeat(beat), y, WRONG_DOT_R, p.rating.miss, p.lane);
     }
 
@@ -478,35 +468,26 @@ export class SheetStaff implements LaneRenderer {
   /**
    * Lay out the staves for this frame.
    *
-   * A grand staff only when the lesson reaches below two ledger lines; a
-   * melody that merely dips keeps the single treble staff it has always had,
-   * because splitting one line of music across two staves reads far worse
-   * than a couple of ledgers. The whole system is centred in the field, so
-   * adding the bass staff lifts the treble rather than pushing the music off
-   * the bottom.
+   * Which staves there are is the lesson's own answer (`staffPlan`): two for
+   * music played with both hands, one — in whichever clef suits it — for a
+   * single line. The whole system is centred in the field, so a second staff
+   * lifts the first rather than pushing the music off the bottom.
    */
   private system(f: LaneFrame, fieldH: number): System {
-    // Decided per lesson (`needsGrandStaff`): a clip that states its hands is
-    // written on two staves, as its own score is.
-    const grand = f.grandStaff;
-    const height = grand ? STAFF_H * 2 + GRAND_GAP : STAFF_H;
-    const trebleTop = Math.round((fieldH - height) / 2);
-    const trebleBottom = trebleTop + STAFF_H;
-    const bassTop = grand ? trebleBottom + GRAND_GAP : trebleTop;
-    const bassBottom = bassTop + STAFF_H;
+    const clefs = f.staves.clefs;
+    const height = STAFF_H * clefs.length + GRAND_GAP * (clefs.length - 1);
+    const top = Math.round((fieldH - height) / 2);
+    const staves = clefs.map((clef, i) => {
+      const staffTop = top + i * (STAFF_H + GRAND_GAP);
+      return { clef, top: staffTop, bottom: staffTop + STAFF_H };
+    });
+    const localOf = (step: number, staff: number) => step + CLEF_STEP_OFFSET[staves[staff].clef];
     return {
-      grand,
-      trebleTop,
-      trebleBottom,
-      bassTop,
-      bassBottom,
-      top: trebleTop,
-      bottom: grand ? bassBottom : trebleBottom,
-      yOf: (step, bass) =>
-        grand && bass
-          ? bassBottom - (step + GRAND_STEP_OFFSET) * HALF_SPACE
-          : trebleBottom - step * HALF_SPACE,
-      localOf: (step, bass) => (grand && bass ? step + GRAND_STEP_OFFSET : step),
+      staves,
+      top,
+      bottom: top + height,
+      yOf: (step, staff) => staves[staff].bottom - localOf(step, staff) * HALF_SPACE,
+      localOf,
     };
   }
 
@@ -587,15 +568,14 @@ export class SheetStaff implements LaneRenderer {
     // Opaque, so notation scrolling off the left disappears behind it.
     ctx.fillStyle = p.lane;
     ctx.fillRect(0, 0, gutter, this.el.clientHeight);
-    this.staffLines(ctx, 0, gutter, sys.trebleTop, p.txt3);
-    if (sys.grand) this.staffLines(ctx, 0, gutter, sys.bassTop, p.txt3);
+    for (const st of sys.staves) this.staffLines(ctx, 0, gutter, st.top, p.txt3);
 
     const size = SPACE / NOTEHEAD_EM_HEIGHT;
     ctx.fillStyle = p.txt;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
 
-    if (sys.grand) {
+    if (sys.staves.length > 1) {
       // The brace, and the rule down the system's left edge. Both say the two
       // staves are one instrument; the brace is what says it is a keyboard.
       // The glyph fills its em box top to bottom, so at font size `span` on a
@@ -610,20 +590,18 @@ export class SheetStaff implements LaneRenderer {
     const clefX = this.braceW + CLEF_X;
     // The treble clef curls around G4 and the bass clef's dots straddle F3 —
     // each seated on its own line, by its own measured reference.
-    this.clef(CLEF_TREBLE, "treble", clefX, sys.trebleBottom, size, p.txt);
-    if (sys.grand) this.clef(CLEF_BASS, "bass", clefX, sys.bassBottom, size, p.txt);
+    for (const st of sys.staves) this.clef(st.clef, clefX, st.bottom, size, p.txt);
 
     // The key signature, between clef and metre — where a reader looks for it,
-    // and the reason a note in the key needs no accidental of its own. Both
-    // staves carry it, the bass clef's written a third lower.
+    // and the reason a note in the key needs no accidental of its own. Every
+    // staff carries it, a bass clef's written a third lower.
     const accSize = size * ACCIDENTAL_SCALE;
     ctx.font = `${accSize}px ${MUSIC}`;
-    this.signature(marks, this.braceW + this.sigX0, sys.trebleBottom, accSize);
-    if (sys.grand) {
+    for (const st of sys.staves) {
       this.signature(
-        bassSignatureMarks(f.keyFifths),
+        st.clef === "bass" ? bassSignatureMarks(f.keyFifths) : marks,
         this.braceW + this.sigX0,
-        sys.bassBottom,
+        st.bottom,
         accSize,
       );
     }
@@ -637,8 +615,7 @@ export class SheetStaff implements LaneRenderer {
       ctx.fillText(String(f.beatsPerBar), sigX, top + SPACE);
       ctx.fillText("4", sigX, top + SPACE * 3);
     };
-    metre(sys.trebleTop);
-    if (sys.grand) metre(sys.bassTop);
+    for (const st of sys.staves) metre(st.top);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
 
@@ -647,20 +624,13 @@ export class SheetStaff implements LaneRenderer {
   }
 
   /** A clef, seated on the line it names by its own measured reference. */
-  private clef(
-    glyph: string,
-    which: "treble" | "bass",
-    x: number,
-    bottomLineY: number,
-    size: number,
-    ink: string,
-  ): void {
+  private clef(which: Clef, x: number, bottomLineY: number, size: number, ink: string): void {
     const ctx = this.ctx;
     ctx.fillStyle = ink;
     ctx.font = `${size}px ${MUSIC}`;
     // A step is *half* a space — the same unit every other position here uses.
     ctx.fillText(
-      glyph,
+      which === "bass" ? CLEF_BASS : CLEF_TREBLE,
       x,
       bottomLineY - CLEF_LINE[which] * HALF_SPACE + CLEF_REF_EM[which] * size,
     );
@@ -706,17 +676,17 @@ export class SheetStaff implements LaneRenderer {
       // whole bar (below): the signature alone is not the whole answer.
       const { step, accidental, alter } = spell(inst.lane, f.keyFifths);
       const laneIndex = Math.max(0, f.hueOrder.indexOf(inst.lane));
-      const bass = writtenOnBass(sys.grand, inst.hand, inst.lane, f.staffSplit);
+      const staff = staffOf(f.staves, inst.hand, inst.lane);
       placed.push({
         inst,
-        bass,
+        staff,
         x,
-        y: sys.yOf(step, bass),
+        y: sys.yOf(step, staff),
         step,
         // Ledger lines count from the note's *own* staff, so a left-hand note
         // reaching up to F4 gets them off the bass staff — as the printed
         // score draws it — and not off the treble one.
-        local: sys.localOf(step, bass),
+        local: sys.localOf(step, staff),
         accidental,
         alter,
         fig: f.noteValues.get(inst.beat) ?? figureFor(inst.duration),
@@ -736,7 +706,7 @@ export class SheetStaff implements LaneRenderer {
     // pattern is whole bars, so a bar never straddles two passes.
     const written = barAccidentals(
       placed.map((n) => ({
-        bar: `${n.inst.loopIndex}:${Math.floor(n.inst.beat / f.beatsPerBar + 1e-6)}:${n.bass ? "b" : "t"}`,
+        bar: `${n.inst.loopIndex}:${Math.floor(n.inst.beat / f.beatsPerBar + 1e-6)}:${n.staff}`,
         step: n.step,
         alter: n.alter,
       })),
@@ -755,23 +725,12 @@ export class SheetStaff implements LaneRenderer {
     // through the gap into the left hand's, and a beam joined them across it.
     // A hand is engraved on its own staff, so the heads, stems and beams are
     // built per staff and only the degree row — which names what is *sounding*,
-    // not what is written where — spans both.
-    if (sys.grand) {
-      for (const bass of [true, false]) {
-        this.engrave(
-          f,
-          columnsOf(placed.filter((n) => n.bass === bass)),
-          size,
-          bass ? f.rests.bass : f.rests.treble,
-        );
-      }
-      this.rests(f, f.rests.treble, sys.trebleBottom, xOfBeat, size);
-      this.rests(f, f.rests.bass, sys.bassBottom, xOfBeat, size);
-    } else {
-      this.engrave(f, columnsOf(placed), size, f.rests.treble);
-      // One staff, so `rests.treble` already holds the whole lesson's silences
-      // and `rests.bass` is empty — the split happens where the staves do.
-      this.rests(f, f.rests.treble, sys.trebleBottom, xOfBeat, size);
+    // not what is written where — spans both. Lower staff first, so the upper
+    // one's ink lies over it where the two meet.
+    for (let s = sys.staves.length - 1; s >= 0; s--) {
+      const rests = f.rests[s] ?? [];
+      this.engrave(f, columnsOf(placed.filter((n) => n.staff === s)), size, rests);
+      this.rests(f, rests, sys.staves[s].bottom, xOfBeat, size);
     }
 
     if (f.labelMode === "degree") {
@@ -997,7 +956,8 @@ export class SheetStaff implements LaneRenderer {
    * a low note came into view would be worse than one sitting on a notehead.
    */
   private degreeRowY(f: LaneFrame, sys: System): number {
-    const base = sys.grand ? sys.bassBottom : sys.trebleBottom;
+    const last = sys.staves.length - 1;
+    const base = sys.staves[last].bottom;
     const lowest = f.hueOrder[0];
     if (lowest === undefined) return base + DEGREE_DROP;
     // In the staff the lowest note actually sits on — on a grand staff that is
@@ -1006,9 +966,9 @@ export class SheetStaff implements LaneRenderer {
     return (
       base +
       degreeRowDrop(
-        // The lesson's lowest note is the left hand's, on the bass staff
-        // whenever there is one.
-        sys.localOf(spell(lowest, f.keyFifths).step, sys.grand),
+        // The lesson's lowest note is the left hand's, on the lower staff
+        // whenever there are two.
+        sys.localOf(spell(lowest, f.keyFifths).step, last),
         HALF_SPACE,
         DEGREE_DROP,
         DEGREE_CLEAR,

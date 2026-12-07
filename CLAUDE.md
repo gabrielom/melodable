@@ -454,10 +454,10 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **Which hand plays which note** (`engine/hands.ts`): a clip that kept its
   hands on two tracks or two channels says so, and the importer writes
   `NoteEvent.hand` (`statedHands`, by mean pitch — exactly two parts, or it
-  says nothing). Otherwise **the grand staff's own split** (`handSplit`). The
-  handoff says middle C; that is `handSplit`'s default, and using the staff's
-  line instead means a one-hand step is exactly that hand's staff, and the
-  montuno's left-hand C4/D4 stay left — the reason `handSplit` exists.
+  says nothing). Otherwise the hands are **read off the music**
+  (`inferHands`, its own entry below). The handoff says middle C; no line
+  across the page is right for music whose hands move, and reading the hands
+  means a one-hand step is exactly that hand's staff.
   **The trainer during a one-hand step** was undrawn; the user chose the
   designer's suggestion: **the other hand is played back by the app and
   drawn greyed, never graded.** Its notes stay in `targets`, marked
@@ -507,56 +507,36 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   about a drum pad, and no percussion staff was ever drawn. Six of the seven
   built-ins are pads, so for most of the library the pair is simply absent —
   `sheetAvailable` is the gate.
-- **The bass clef appears only for music that needs it, and the threshold is
-  the ledger count, not the clef's range.** `needsBassStaff` asks for the
-  grand staff once a lesson reaches past **two ledgers either side** of the
-  treble staff — below A3 (-4) *or* above C6 (12). A melody that merely dips
-  is better read with a couple of ledger lines than split across two staves,
-  so A3 is deliberately the limit and the imported No One, which bottoms out
-  on exactly A3, stays on one staff. **The high half is not decoration**: a
-  two-hand piece whose left hand never goes low climbs off the *top* instead,
-  and the low-only rule drew a montuno spanning B3 to G6 on one staff with
-  four ledgers above and three below. One guard on top: the split must leave
-  **each staff something to hold**, so music living entirely above the treble
-  staff keeps its ledgers rather than gaining an empty bass clef. Everything
-  else about a single-staff lesson is **untouched** by the grand staff: the
-  gutter is the same 92px, the clef sits at the same x, and the staff is
-  centred in the same field.
-- **Where the hands divide is derived, and middle C is only the default.**
-  `handSplit` reads the line off the music; `onBassStaff(step, split)` applies
-  it. Middle C is the textbook answer and is wrong for a great deal of real
-  music: the mambo montuno plays `G3 B3 C4 D4` in the left hand against
-  `G4 B4 C5 D5 G5` in the right, so splitting at C4 sends the left hand's own
-  C4 and D4 up onto the treble staff — a grand staff that still reads like one
-  crowded one, which is exactly what the user reported as "worse".
-  **No ledger-line argument finds the real line either**, and that is the
-  thing to understand before changing this: C4 and D4 sit perfectly
-  comfortably on the treble staff, so a cost function counting ledgers is
-  indifferent. What finds it is that the hands **sound together** — every
-  onset of that montuno is one low note against one high one, and the gap
-  between them is never crossed. Each simultaneity votes for the splits inside
-  its own widest gap, and the winner is the line the music never crosses.
-  A gap under `MIN_HAND_GAP` (a fifth) is a chord, not two hands, so a triad
-  is never split down the middle; a clip with no simultaneities is a melody
-  and keeps middle C; ties go to middle C too. Bounded to A3..G4, the band
-  both staves can still reach. Derived from the **whole lesson** and passed in
-  as `LaneFrame.staffSplit`, never recomputed per frame — a note that changed
-  staff as the music scrolled would be unreadable.
-  What is pinned in the tests is the **division**, not the number: several
-  lines separate the montuno's hands identically and which one comes back is a
-  tie-break, not a fact about the music.
-  The two staves are not one continuous ladder — E4 and A3 are four diatonic steps apart but a whole staff height
-  apart on the page — so `GRAND_STEP_OFFSET` (12 steps, E4 over G2) rebases
-  every bass note into its own staff's coordinates and *everything* under a
-  note then works there unchanged: ledgers, the accidental, the degree row's
-  collision test. The whole system is **centred as one**, so adding the bass
-  staff lifts the treble rather than pushing the music off the bottom.
+- **Two hands, two staves; one hand, one staff** (`staffPlan`). A lesson
+  played with both hands is written on a grand staff whatever its range, the
+  right hand on the treble staff and the left on the bass, **each wherever it
+  reaches** (`staffOf`). A lesson for one hand is one line of music and keeps
+  one staff, in whichever clef asks for fewer ledger lines, the treble on a
+  tie: a melody that dips under middle C keeps the treble staff and its
+  ledgers, and a bass line or triads around F3 get a **lone bass staff**
+  rather than a ladder under the treble one.
+  This used to be decided by range — a bass staff once the notes passed two
+  ledgers either side of the treble (`needsBassStaff`) — which is a property
+  of the notes and not of how they are played: it drew the two I Follow Rivers
+  clips, triads one hand holds between F3 and E4, as a chord torn across two
+  staves. The staves are the lesson's answer and are passed in as
+  `LaneFrame.staves`; a note never changes staff, nor a staff its clef, as the
+  music scrolls. **A strike that hit nothing has no hand**, so on two staves
+  it goes below `strayLine`, half way between where the two hands play.
+  **A note is placed on its own staff, never on one ladder.** The staves of a
+  grand staff are not diatonically continuous — E4 and A3 are four steps
+  apart but a whole staff apart on the page — so `CLEF_STEP_OFFSET` (12 for
+  the bass clef, E4 over G2) rebases a note into its own staff's coordinates
+  and *everything* under it works there unchanged: ledgers, the accidental,
+  the stem's direction, the degree row's collision test. The whole system is
+  **centred as one**, so a second staff lifts the first rather than pushing
+  the music off the bottom.
   **A stem belongs to one staff.** Two hands strike together constantly, so
   keying a column on the beat alone made those notes one chord: a single stem
   ran from the right hand's head down through the gap into the left hand's,
-  and a beam joined them across it. `columnsOf` is now run per staff and only
-  the **degree row spans both**, because it names what is *sounding* and not
-  what is written where — a two-hand unison rightly shows both digits.
+  and a beam joined them across it. `columnsOf` is run per staff and only the
+  **degree row spans both**, because it names what is *sounding* and not what
+  is written where — a two-hand unison rightly shows both digits.
   Barlines and the playhead span the system; beat hairlines do too, which is
   why a grand staff can look "continuous" in a screenshot when the staves are
   in fact a clean `GRAND_GAP` apart. Measure before believing it.
@@ -564,25 +544,52 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   (`bassSignatureMarks`), which keeps every accidental on the staff up to six
   either way; the seventh flat lands a space under the bottom line and is left
   there, no lesson having ever derived it.
-- **A note is written on its hand's staff, and the split only places what
-  has no hand.** The user put the printed Lavoe transcription beside the
-  sheet and asked for it "written the same way". Its left hand plays F4 in
-  the intro and its right hand plays the same F4 in section C, and the score
-  puts one on each staff — **no split line can place both**, which is the
-  thing to understand before touching this. The file's two channels can, and
-  the importer already keeps them as `NoteEvent.hand` (`statedHands`). So
-  `targets` carry each note's hand (`handsOf`: stated, else the split) and
-  `writtenOnBass` puts `L` on the bass staff wherever it reaches; the rests
-  are split by the same hand. A clip that states both hands gets a grand
-  staff whatever its range (`needsGrandStaff`): it was written for two.
-  The fallback had its own bug, fixed with it: `handSplit` draws its line in
-  `staffStep`'s sharp spelling, and the sheet compared it against the
-  **key's** spelling — in C minor E♭4 is a step above D♯4, so with the line at
-  E4 every left-hand G3–C4–E♭4 chord lost its top note to the treble staff.
-  Everything that places a note now reads `staffStep`, so the line and the
-  notes agree. A wrong strike has no hand and is the one thing still placed
-  by the split. **A clip imported before handoff 15 carries no hands** —
-  only re-importing it brings them, the channels being gone from the store.
+- **The hands are read off the music, not divided by a line** (`inferHands`).
+  The user put the printed Lavoe transcription beside the sheet and asked for
+  it "written the same way", and the parts they practise are Ableton clip
+  exports: one channel, no hands. The rule before this drew **one line across
+  the clip** (`handSplit`, voted for by the moments the hands play together).
+  No line is right for music whose hands move — that score has the left hand
+  on G4 in its mambo and the right hand on F4 in section C — and a short clip
+  gives a line less to vote with. Measured against the two-channel file with
+  its channels hidden: 24 notes in the wrong hand whole, and **12, 20 and 44**
+  when the same music is cut into four-, eight- and sixteen-bar clips. Those
+  were the notes on the wrong staff.
+  What replaced it is what a pianist reading the clip does. At every onset
+  the sounding notes are cut low/high between the hands somewhere (all in one
+  hand is also somewhere), and the reading of the **whole clip** that asks
+  least of two real hands wins, found exactly (Viterbi over the cut at each
+  moment) — so a choice early in the clip can be overturned by what comes
+  later. A hand is charged for stretching past an octave (steeply past a
+  tenth), for playing on the far side of middle C, for leaping more than an
+  octave, and for coming in or dropping out; a cut is charged for passing
+  through a gap under a fifth, which is what keeps a triad whole; and **a held
+  note stays in the hand that struck it**. On the same file: **1 note of 2122**
+  (a three-octave G at a section change, a genuine toss-up), and 0, 1 and 3
+  as clips.
+  **The constants were not fitted to that file, and that was checked**: each
+  can be halved or doubled without moving those scores, bar two — `CENTRE`,
+  which is middle C and holds from A2 up to C4, and `REACH`, which fails at
+  half an octave (and at an octave and a half gets the last note too; it is
+  left at the octave a hand actually spans, not tuned to one file). So a
+  wrong reading on a new clip is more likely a texture
+  this does not model (crossed hands, a tenor melody shared between the
+  thumbs) than a number to nudge; and a clip that states its hands is never
+  second-guessed. **A consequence to expect**: a leap of two octaves in a
+  single line goes to the other hand, so a melody with one very low note gets
+  a second staff for it — which is how it would be played.
+  `handsOf` remembers its reading per notes array (a `WeakMap`): the home
+  screen asks for every part's hands on every render, and a lesson's notes
+  are never edited in place.
+- **A note is written on its hand's staff.** The printed score's left hand
+  plays F4 in the intro and its right hand plays the same F4 in section C,
+  one on each staff — **no split line can place both**, which is the thing to
+  understand before touching this. So `targets` carry each note's hand
+  (`handsOf`: stated, else read) and `staffOf` puts `L` on the lower staff
+  wherever it reaches; the rests are split by the same answer. **A clip
+  imported before handoff 15 carries no stated hands** — it is read like any
+  other one-channel clip now, so re-importing is no longer needed to get two
+  staves, only to get the file's own hands where the reading differs.
 - **An accidental lasts until the barline**, on its own line or space and its
   own staff (`barAccidentals`). `spell` answers one note against the
   signature alone, so every B♮ of a C-minor bar wore its own natural — four
@@ -618,7 +625,17 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   a tie going to the simpler signature. So a bare triad, which is diatonic to
   three keys, is written in the plainest of them rather than an arbitrary one,
   and **a lesson that uses only part of a scale will honestly get a smaller
-  signature**; that is the rule working, not a bug. Major and relative minor
+  signature**; that is the rule working, not a bug. **One note outside the
+  scale is charged at half: the leading note of the signature's minor key**
+  (`LEADING_NOTE_COST`), because a piece in the minor raises its seventh as a
+  matter of course and that is the one accidental a signature expects to see.
+  At full price the Lavoe parts — Cm, B♭ and G7, no A of either kind — tied
+  between two flats and three and took the simpler, **a flat short of their
+  own printed score**; at nothing a bare E major triad would be read as the
+  dominant of A minor and written with a sharp on every G. Checked across the
+  fifteen reference files: three change (parts A, B and C, to the print's
+  three flats) and one more for the better (Gerudo Valley, six sharps to the
+  four of C♯ minor). Major and relative minor
   share a signature, so there is no mode to guess. `spell` then places and
   inks each note against it: bare in the key, a natural where the signature
   would alter it, a sharp or flat outside it — which is what makes flat keys
@@ -979,7 +996,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   way in: on **one** staff there is no bass half to ask for, and asking
   anyway hands `restsFor` an empty note set, which correctly answers "a bar
   rest for every bar" — silence for a staff carrying the whole lesson.
-  `useTrainer` splits only when `needsBassStaff` says there are two staves.
+  `useTrainer` asks once per staff of the plan (`staffOf`), so on one staff
+  the one list holds the whole lesson's silences.
   Two engraving rules shape the decomposition and both are in `fillSilence`:
   a rest **never crosses a barline**, and never crosses a metrical boundary
   coarser than itself — enforced by only placing a value on a multiple of

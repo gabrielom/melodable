@@ -14,7 +14,7 @@ import { useHistory } from "@/stores/history";
 import { useChords } from "@/stores/chords";
 import { useCourses } from "@/stores/courses";
 import { qualifies, stepKey, stepReport, type StepReport } from "@/engine/course";
-import { handsOf, needsGrandStaff, stepHandsFor, type StepHand } from "@/engine/hands";
+import { handsOf, staffOf, staffPlan, stepHandsFor, type StaffPlan, type StepHand } from "@/engine/hands";
 import { authoredKey } from "@/engine/lesson-edit";
 import type { HoldResult, LinkState, Rating } from "@/engine/types";
 import {
@@ -44,7 +44,7 @@ import { PadLanes } from "@/views/pads/PadLanes";
 import { PianoRoll } from "@/views/piano/PianoRoll";
 import { SheetStaff } from "@/views/sheet/SheetStaff";
 import { useNotationFont } from "@/composables/useNotationFont";
-import { engraveOnsets, handSplit, keySignatureFor, restsFor } from "@/engine/notation";
+import { engraveOnsets, keySignatureFor, restsFor } from "@/engine/notation";
 import { chordsForLoop, diatonicTriad, hasHarmony } from "@/engine/harmony";
 import {
   clampRegion,
@@ -315,42 +315,38 @@ export function useTrainer(
    * Pads have no pitch, so there is nothing to derive and nothing that reads it.
    */
 
+  /** One treble staff: what a lesson with no hands to speak of is written on. */
+  const ONE_STAFF: StaffPlan = { clefs: ["treble"], strayLine: 60 };
+
   /**
-   * Where this lesson's hands divide on a grand staff. Off `lesson.notes`, so
-   * it is the lesson's own answer and a loop region cannot move a note from
-   * one staff to the other half way through a sitting.
+   * The staves the sheet writes this lesson on (`staffPlan`). Off
+   * `lesson.notes`, so it is the lesson's own answer and a loop region cannot
+   * move a note from one staff to the other half way through a sitting.
    */
-  const staffSplit = computed(() => (isPiano.value ? handSplit(lesson.value.notes) : 0));
-
-  /** Whether the sheet draws a grand staff for this lesson (`needsGrandStaff`). */
-  const grandStaff = computed(() => isPiano.value && needsGrandStaff(lesson.value.notes));
+  const staves = computed(() =>
+    isPiano.value ? staffPlan(lesson.value.notes, noteHands.value) : ONE_STAFF,
+  );
 
   /**
-   * The silences, as rests, split by staff.
+   * The silences, as rests, one list per staff.
    *
    * Per staff because the hands rest independently — one set derived from the
    * merged onsets would only find the silences both hands share. Off
    * `patternTargets` so a loop region rests correctly too, and off `written`
-   * rather than `duration`, for the reason `engraveOnsets` gives.
+   * rather than `duration`, for the reason `engraveOnsets` gives. A note is
+   * on the staff `staffOf` puts it on, the same answer the renderer draws it
+   * by — so on one staff the one list holds the whole lesson's silences.
    */
   const rests = computed(() => {
-    if (!isPiano.value) return { treble: [], bass: [] };
-    const bars = patternBeats.value;
-    const pick = (notes: typeof patternTargets.value) =>
-      restsFor(notes, lesson.value.beatsPerBar, bars);
-    // **Only split when there are two staves to split onto.** On one staff
-    // every note is "treble", so asking for the bass staff's rests hands
-    // `restsFor` an empty set and gets back a bar rest for every bar of the
-    // piece — silence for a staff that is carrying the whole lesson.
-    if (!grandStaff.value) {
-      return { treble: pick(patternTargets.value), bass: [] };
-    }
-    // By hand, the same answer the notes' own staves come from.
-    const onBass = (t: { hand?: string }) => t.hand === "L";
-    return {
-      treble: pick(patternTargets.value.filter((t) => !onBass(t))),
-      bass: pick(patternTargets.value.filter(onBass)),
-    };
+    if (!isPiano.value) return [];
+    const plan = staves.value;
+    return plan.clefs.map((_, s) =>
+      restsFor(
+        patternTargets.value.filter((t) => staffOf(plan, t.hand, t.lane) === s),
+        lesson.value.beatsPerBar,
+        patternBeats.value,
+      ),
+    );
   });
   /**
    * The key the lesson is in when nothing is overridden: the one set in edit
@@ -678,8 +674,7 @@ export function useTrainer(
       chords: chords.value,
       instrument: lesson.value.instrument,
       hueOrder: isPiano.value ? lessonPitches.value : lanes.value,
-      staffSplit: staffSplit.value,
-      grandStaff: grandStaff.value,
+      staves: staves.value,
       passes: transport.totalLoops,
       padLanes: lanes.value,
       padLayout: settings.padLayout,

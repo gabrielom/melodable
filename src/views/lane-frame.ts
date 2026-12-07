@@ -5,7 +5,7 @@
  * in a renderer and a pitch→lane mapping. Both renderers take the same frame
  * — a snapshot of the transport clock and the scorer's live instances — and
  * each reads the fields relevant to its layout (`padLanes` for pads,
- * `lowNote`/`highNote` for piano). The trainer builds one frame per rАF tick
+ * `lowNote`/`highNote` for piano). The trainer builds one frame per rAF tick
  * and hands it to whichever renderer matches `lesson.instrument`.
  */
 
@@ -15,6 +15,7 @@ import type { Palette, Theme } from "@/engine/theme";
 import type { InstrumentType } from "@/engine/types";
 import type { WrongMark } from "@/views/lane-geometry";
 import type { Chord } from "@/engine/harmony";
+import type { StaffPlan } from "@/engine/hands";
 import type { ColourMode, LaneOrientation, NoteLabel, PadLayout } from "@/stores/settings";
 
 export interface LaneFrame {
@@ -100,19 +101,15 @@ export interface LaneFrame {
   hueOrder: number[];
 
   /**
-   * Sheet: the step at or above which a note goes on the treble staff.
+   * Sheet: the staves the lesson is written on (`staffPlan`) — two for music
+   * played with both hands, one otherwise. A note goes on its hand's staff
+   * (`NoteInstance.hand`, see `staffOf`).
    *
-   * Derived per lesson by `handSplit` and passed in rather than recomputed
-   * per frame, for the same reason `noteValues` is: it must be the *lesson's*
-   * answer, so a note never changes staff as the music scrolls.
+   * The lesson's answer, passed in rather than worked out from what is on
+   * screen: a note must never change staff, nor a staff its clef, as the
+   * music scrolls.
    */
-  staffSplit: number;
-  /**
-   * Sheet: whether the lesson is written on a grand staff (`needsGrandStaff`).
-   * When it is, a note goes on its hand's staff — `NoteInstance.hand` — and
-   * `staffSplit` only places what has no hand: a wrong strike.
-   */
-  grandStaff: boolean;
+  staves: StaffPlan;
 
   /** Pads: pad indices in use, left-to-right. */
   padLanes: number[];
@@ -133,14 +130,15 @@ export interface LaneFrame {
   noteValues: ReadonlyMap<number, Engraved>;
 
   /**
-   * Sheet: the silences, as rests, **per staff**.
+   * Sheet: the silences, as rests, **per staff** — index for index with
+   * `staves.clefs`.
    *
-   * Two lists because the hands rest independently — deriving one set from
+   * A list each because the hands rest independently — deriving one set from
    * the merged onsets would only find the silences both hands happen to
    * share. Computed once per lesson beside `noteValues`, and repeated per
    * loop by the renderer the way the barlines are.
    */
-  rests: { treble: readonly Rest[]; bass: readonly Rest[] };
+  rests: readonly (readonly Rest[])[];
   /** Sheet: the playing pattern's length, which is what a rest's beat is within. */
   loopBeats: number;
   /**
