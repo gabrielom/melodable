@@ -1154,24 +1154,53 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   same gesture; the user asked for it for their Launchkey MK4, on both keys
   and pads, and for every controller. The rule is pure in
   `engine/edge-gesture.ts` and is **written in shapes, never note numbers**,
-  because no controller reports its size, octave or pad bank: the keyboard's
-  edges are two tight pairs at least an octave apart (a 25-key's sit 22
-  apart), each a **semitone or a whole tone** — the outermost keys counting
-  the black one (C C♯), or the outermost *white* keys (C D), which is where
-  the user's hand actually landed on the Launchkey: C3 D3 and B6 C7, read off
-  the MIDI monitor, refused by the first, semitone-only rule; a pad bank is
-  any four held pads whose lowest and highest are **exactly 15 apart** — a
-  sixteen-pad bank's first and last notes, which every layout puts on two of
-  its corners. The first version listed three layouts (MPC 4×4, two 2×8s)
-  and the gesture did nothing on the user's Launchkey MK4 pads: they send
-  36–51 on channel 10, but Novation's guide draws the grid only as a picture,
-  so the layouts were a guess. **The pad notes the user pressed were never
-  seen** — if the span-15 rule also fails, ask for the MIDI monitor while
-  holding the corner pads before changing it again. Holding only what every layout shares cost a little
-  precision — four held pads including the bank's two ends fire it, whatever
-  the other two — and pads are struck and let go, so four held at once is a
-  grab, not a groove.
-  **What stops it firing mid-song**: all four must land within
+  because no controller reports its octave or pad bank.
+  **The keys shape is two tight pairs whose outer notes are as far apart as
+  the keyboard is wide.** Each pair is a **semitone or a whole tone** — the
+  outermost keys counting the black one (C C♯), or the outermost *white* keys
+  (C D), which is where the user's hand actually landed on the Launchkey:
+  C3 D3 and B6 C7, read off the MIDI monitor, refused by the first,
+  semitone-only rule. **The pairs alone are not the rule, and were for too
+  long**: "two tight pairs at least an octave apart" is exactly what two
+  hands moving by step make. Play the Lavoe intro with any legato and bar 4
+  holds D4 and F5 while E♭4 and G5 go down — a semitone below, a whole tone
+  above — and the run stopped there on every pass and started again four bars
+  later, which the user reported as *"when I hit certain keys on the piano at
+  the same time it stops and starts the song"*. Reproduced by playing their
+  own clip through the rule before anything was changed; no tightening of the
+  pairs fixes it. What separates the gesture from music is *where on the
+  keyboard* it is: two notes as far apart as the keyboard is wide can only be
+  its first and last key, in any octave it is shifted to.
+  **So the width is what has to be known, and it is a floor.** It must be one
+  keyboards are made in (`KEYBOARD_SIZES` — a 17-semitone grab is no
+  keyboard), and at least the width already known (`keySpan`): read off the
+  port's name where it carries a key count (`keySpanFromName`, "Launchkey MK4
+  49 MIDI Out" → 48) and raised by every keys gesture taken, because a grab
+  can be narrower than the keyboard by coincidence and never wider. A grab
+  wider than was thought is therefore *taken* and learned from. **The width
+  is kept for the sitting and never stored** — a stored figure goes stale the
+  day another keyboard turns up under the same port name, and one too wide
+  would refuse that keyboard's real corners for ever; relearning costs one
+  grab. What is left open is narrow: with a name that says nothing, before
+  the first real grab, a coincidence of *exactly* a keyboard's width (two,
+  three or four octaves, say) still fires. A keyboard of a size not in the
+  list cannot make the gesture until the size is added.
+  `EdgeWatcher` is the gesture followed through a sitting — what is held,
+  what has been acted on, the width — and `App.vue` only feeds it note-ons
+  and note-offs and resets it when the device changes (the held notes lived
+  in `App.vue` before and were never cleared on a disconnect).
+  **A pad bank** is any four held pads whose lowest and highest are **exactly
+  15 apart** — a sixteen-pad bank's first and last notes, which every layout
+  puts on two of its corners. The first version listed three layouts (MPC
+  4×4, two 2×8s) and the gesture did nothing on the user's Launchkey MK4
+  pads: they send 36–51 on channel 10, but Novation's guide draws the grid
+  only as a picture, so the layouts were a guess. **The pad notes the user
+  pressed were never seen** — if the span-15 rule also fails, ask for the
+  MIDI monitor while holding the corner pads before changing it again.
+  Holding only what every layout shares cost a little precision — four held
+  pads including the bank's two ends fire it, whatever the other two — and
+  pads are struck and let go, so four held at once is a grab, not a groove.
+  **What else stops it firing mid-song**: all four must land within
   `GESTURE_WINDOW` (1.5s) with nothing else struck in it still held, and the
   pad shape counts only from pads — channel 10 or a pads lesson — because a
   doubled minor triad on the keys *is* the 4×4 shape. It fires once per grab and
@@ -1183,11 +1212,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   reported the gesture "not working"; a two-handed grab that sets one pair
   down before the other can take longer, and since only held notes count the
   width costs nothing. **Every recognised gesture logs a `corners` row in the
-  MIDI monitor**, acted on or not — so a failure can be split into "the
-  notes never arrived", "they arrived and were not recognised" (read their
-  numbers and channels off the rows above) and "recognised, but not where
-  Space works" (on home, say). Verified with MIDI faked through the Tauri
-  bridge, not yet on the user's hardware.
+  MIDI monitor**, acted on or not, **and a corner-shaped grab that was not
+  taken logs why** (`corners not taken · 36 semitones across, this keyboard's
+  edge keys are 48 apart`, only for grabs at least as wide as the smallest
+  keyboard) — so a failure can be split into "the notes never arrived", "they
+  arrived and were not recognised" (read their numbers and channels off the
+  rows above, and the reason off the notice), and "recognised, but not where
+  Space works" (on home, say). Verified by unit test, by playing all fifteen
+  of the user's reference MIDI files through the watcher at several legato
+  lengths (no gesture fires in any), and in the app with MIDI faked through
+  the Tauri bridge — **not yet on the user's hardware**.
 - **The computer keyboard is a piano, and a text field outranks it.**
   `PIANO_KEY_MAP` claims fifteen letters (`a`-`l` on the home row, the black
   keys above) on a **window-wide** listener, and its `preventDefault` swallows

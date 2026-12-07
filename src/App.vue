@@ -38,7 +38,7 @@ import { HAND_TITLE, describeStep, stepHandsFor, type StepHand } from "@/engine/
 import { lessonRepeats } from "@/engine/scoring";
 import type { LessonEdit } from "@/engine/lesson-edit";
 import { isDrumPadNote, portToOpen } from "@/engine/midi-port";
-import { GESTURE_WINDOW, edgeGesture, type HeldNote } from "@/engine/edge-gesture";
+import { EdgeWatcher } from "@/engine/edge-gesture";
 import { isTauri } from "@/composables/useMidi";
 import { otherKind, type LogRow } from "@/components/midi-log";
 import PianoKeyboard from "@/views/piano/PianoKeyboard.vue";
@@ -635,10 +635,13 @@ function pushLog(
   ].slice(0, MAX_LOG);
 }
 
-/** A line of words in the monitor: what became of the DAW port. */
-function pushNotice(text: string) {
+/**
+ * A line of words in the monitor, marked with the port it is about: what
+ * became of the DAW port, or why a grab at the corners was not taken.
+ */
+function pushNotice(text: string, source: LogRow["source"] = "daw") {
   log.value = [
-    { id: logId++, kind: "notice", note: 0, velocity: 0, channel: 0, delta: 0, source: "daw" as const, text },
+    { id: logId++, kind: "notice", note: 0, velocity: 0, channel: 0, delta: 0, source, text },
     ...log.value,
   ].slice(0, MAX_LOG);
 }
@@ -751,7 +754,7 @@ function onMidiMessage(m: MidiMessage) {
     // measured at "whenever the handler ran" would inherit every delivery
     // hiccup between the controller and here.
     noteOff(m.note, hardwareHitTime(m.timestampMicros));
-    releaseEdgeNote(m);
+    edges.up(m.note, m.channel);
   }
 }
 
@@ -762,26 +765,24 @@ function onMidiMessage(m: MidiMessage) {
  * keys, or its four corner pads, and a run that is going stops — holding its
  * last frame — while one that is not starts from the top, count-in and all.
  * The Space bar's job, without taking your hands off the instrument.
- * `engine/edge-gesture.ts` is the rule for what counts.
- *
- * Each note is keyed by channel as well as number, so a pad and a key that
- * happen to share a note never stand in for each other. The gesture fires once
- * per grab: it rearms only when all four of its notes have been let go, so a
- * hand resting on the corners does not stop and start the run over and over.
+ * `engine/edge-gesture.ts` is the rule for what counts, and `EdgeWatcher`
+ * follows it through the sitting: what is held, what has been acted on, and
+ * how wide the keyboard has shown itself to be.
  */
-const heldHardware = new Map<number, HeldNote>();
-const gestureNotes = new Set<number>();
-const noteKey = (m: MidiMessage) => m.channel * 128 + m.note;
+const edges = new EdgeWatcher();
 
 function watchForEdgeGesture(m: MidiMessage, hitTime: number) {
-  heldHardware.set(noteKey(m), { note: m.note, channel: m.channel, at: hitTime });
-  // Struck again means it was let go, whether or not its note-off arrived —
-  // one lost note-off must not disarm the gesture for the rest of the sitting.
-  gestureNotes.delete(noteKey(m));
-  if (gestureNotes.size > 0) return;
-  const g = edgeGesture([...heldHardware.values()], settings.instrument === "pads");
+  const g = edges.down(m.note, m.channel, hitTime, settings.instrument === "pads");
   if (!g) return;
-  for (const [key, h] of heldHardware) if (hitTime - h.at <= GESTURE_WINDOW) gestureNotes.add(key);
+  if (g.kind === "refused") {
+    // The notes arrived and looked like the corners, and nothing happened:
+    // say why, beside the rows that show which notes they were.
+    const why = g.span < g.keySpan
+      ? `this keyboard's edge keys are ${g.keySpan} apart`
+      : "which is no keyboard's width";
+    pushNotice(`corners not taken · ${g.span} semitones across, ${why}`, "hardware");
+    return;
+  }
   // Said in the monitor whether or not it acts, so "nothing happened" can be
   // told apart from "it was never recognised" — the monitor is where the
   // notes that did arrive are shown anyway.
@@ -796,11 +797,6 @@ function watchForEdgeGesture(m: MidiMessage, hitTime: number) {
   }
 }
 
-function releaseEdgeNote(m: MidiMessage) {
-  heldHardware.delete(noteKey(m));
-  gestureNotes.delete(noteKey(m));
-}
-
 const {
   ports,
   connectedIndex,
@@ -811,6 +807,10 @@ const {
   connect,
   disconnect,
 } = useMidi(onMidiMessage, pushNotice);
+
+// A device opened or dropped: nothing of the last one is still held, and the
+// new one's width starts from what its name says.
+watch(connectedName, (name) => edges.reset(name));
 
 /**
  * Pick a device from the menu: open it and remember it by name, so the next
