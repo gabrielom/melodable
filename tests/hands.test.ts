@@ -151,11 +151,23 @@ describe("what a step says it plays", () => {
   });
 
   it("writes the frame's sentences", () => {
-    expect(describeStep(PART, "R", "Part C")).toBe("Single notes on top · 4 notes, C5 to A5");
-    expect(describeStep(PART, "L", "Part C")).toBe("Chords underneath · 2 chords, F2 to B3");
-    expect(describeStep(PART, "BOTH", "Part C")).toBe(
+    expect(describeStep(PART, "R", "Part C", 0)).toBe("Single notes on top · 4 notes, C5 to A5");
+    expect(describeStep(PART, "L", "Part C", 0)).toBe("Chords underneath · 2 chords, F2 to B3");
+    expect(describeStep(PART, "BOTH", "Part C", 0)).toBe(
       "Both hands together · passing this completes Part C",
     );
+  });
+
+  it("names the range in the part's own key", () => {
+    // A left hand from E♭2 up to B♭3: flats in three flats, where a bare MIDI
+    // number could only be called D#2 and A#3.
+    const left = (time: number, pitch: number) => n(time, pitch, { hand: "L" });
+    const right = (time: number, pitch: number) => n(time, pitch, { hand: "R" });
+    const part = [left(0, 39), left(0, 46), left(1, 51), left(1, 58), right(0, 72), right(1, 75)];
+    expect(describeStep(part, "L", "Part A", -3)).toBe(
+      "Chords underneath · 2 chords, Eb2 to Bb3",
+    );
+    expect(describeStep(part, "R", "Part A", -3)).toBe("Single notes on top · 2 notes, C5 to Eb5");
   });
 
   it("names a step for a button, and leaves a part with no hands plain", () => {

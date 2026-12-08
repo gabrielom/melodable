@@ -36,7 +36,7 @@ import KeyMenu from "@/components/KeyMenu.vue";
 import { songState, stepLabel } from "@/engine/course";
 import { HAND_TITLE, describeStep, stepHandsFor, type StepHand } from "@/engine/hands";
 import { lessonRepeats } from "@/engine/scoring";
-import type { LessonEdit } from "@/engine/lesson-edit";
+import { lessonKey, type LessonEdit } from "@/engine/lesson-edit";
 import { isDrumPadNote, portToOpen } from "@/engine/midi-port";
 import { EdgeWatcher } from "@/engine/edge-gesture";
 import { isTauri } from "@/composables/useMidi";
@@ -107,7 +107,9 @@ const songMenuSections = computed(() => {
     return {
       bars: l.bars * lessonRepeats(l),
       bpm: l.bpm,
-      describe: Object.fromEntries(hands.map((h) => [h, describeStep(l.notes, h, completes)])),
+      describe: Object.fromEntries(
+        hands.map((h) => [h, describeStep(l.notes, h, completes, lessonKey(l))]),
+      ),
     };
   });
 });
@@ -282,6 +284,7 @@ const {
   isPiano,
   pianoRange,
   lessonPitches,
+  pitchNames,
   totalLoops,
   linkQuantum,
   sheetAvailable,
@@ -1792,6 +1795,7 @@ watch(
             :low-note="pianoRange[0]"
             :high-note="pianoRange[1]"
             :used="lessonPitches"
+            :names="pitchNames"
             :pops="pops"
             @note-on="(n, v) => noteOn(n, v, 'click')"
             @note-off="noteOff"
@@ -1863,6 +1867,7 @@ watch(
       :attempts="runResult.attempts"
       :step="runResult.step"
       :lanes="runResult.lanes"
+      :pitch-names="pitchNames"
       :base-bpm="lesson.bpm"
       @again="onPlay"
       @step="playStep"

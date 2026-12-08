@@ -4,6 +4,7 @@ import {
   applyEdit,
   authoredKey,
   clampTempo,
+  lessonKey,
   usableEdits,
 } from "../src/engine/lesson-edit";
 import { usableCourses } from "../src/engine/course";
@@ -103,5 +104,21 @@ describe("a song's description", () => {
   it("is simply absent when never written", () => {
     const saved = [{ id: "c", name: "Song", lessonIds: ["a", "b"] }];
     expect("hint" in usableCourses(saved, ["a", "b"])[0]).toBe(false);
+  });
+});
+
+describe("lessonKey", () => {
+  const cMinor = [60, 62, 63, 65, 67, 68, 70, 71].map((pitch, i) => ({ time: i, pitch }));
+
+  it("reads the key off the notes when none was set", () => {
+    expect(lessonKey({ notes: cMinor })).toBe(-3);
+  });
+
+  it("takes the key set in edit mode over the notes", () => {
+    expect(lessonKey({ notes: cMinor, key: 2 })).toBe(2);
+  });
+
+  it("goes back to the notes for a key that is not one", () => {
+    expect(lessonKey({ notes: cMinor, key: 99 })).toBe(-3);
   });
 });

@@ -16,7 +16,7 @@
  */
 import type { NoteEvent } from "./types";
 import { CLEF_STEP_OFFSET, ledgerSteps, staffStep, type Clef } from "./notation";
-import { noteName } from "./pitch";
+import { noteNameIn } from "./notation";
 import { gridFor, momentsOf, snapLength, snapTo } from "./quantize";
 
 export type Hand = "R" | "L";
@@ -449,11 +449,14 @@ export function handFacts(notes: readonly NoteEvent[], hand: Hand): HandFacts | 
  * The step card's second line: "Single notes on top · 38 notes, C4 to A5",
  * "Chords underneath · 12 chords, F2 to B3", or for both hands what passing
  * it does — `completes` is what it completes, "Part C" or "the song".
+ * `fifths` is the key the part is read in, which is what its lowest and
+ * highest notes are named in.
  */
 export function describeStep(
   notes: readonly NoteEvent[],
   hand: StepHand,
   completes: string,
+  fifths: number,
 ): string {
   if (hand === "BOTH") return `Both hands together · passing this completes ${completes}`;
   const f = handFacts(notes, hand);
@@ -461,5 +464,5 @@ export function describeStep(
   if (!f) return `Nothing for this hand ${where}`;
   const what = f.kind === "chords" ? "Chords" : "Single notes";
   const unit = f.kind === "chords" ? (f.count === 1 ? "chord" : "chords") : f.count === 1 ? "note" : "notes";
-  return `${what} ${where} · ${f.count} ${unit}, ${noteName(f.low)} to ${noteName(f.high)}`;
+  return `${what} ${where} · ${f.count} ${unit}, ${noteNameIn(f.low, fifths)} to ${noteNameIn(f.high, fifths)}`;
 }

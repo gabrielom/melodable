@@ -37,11 +37,11 @@ import {
   beamGroups,
   figureFor,
   silenceRests,
-  spell,
   stemsUp,
   type Clef,
   type Figure,
 } from "./notation";
+import { spellNotes } from "./spelling";
 
 /** A note of the pattern, as the score needs it — a `TargetNote` is one. */
 export interface ScoreNote {
@@ -396,7 +396,9 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
   const rests: ScoreRest[] = [];
   const bars = Math.max(1, Math.round(loopBeats / beatsPerBar));
   const barOf = (beat: number) => Math.floor(beat / beatsPerBar + EPS);
-  const spelt = notes.map((n) => spell(n.lane, keyFifths));
+  // Every note's name, read off the music once for the whole pattern: which
+  // of a black key's two names it takes is a matter of the bar it is in.
+  const spelt = spellNotes(notes, keyFifths, beatsPerBar);
 
   staves.clefs.forEach((clef, staff) => {
     const mine: number[] = [];

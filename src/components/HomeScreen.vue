@@ -8,11 +8,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import type { Lesson } from "@/engine/types";
 import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
 import { noteToPad, PADS } from "@/engine/gm";
-import { noteName } from "@/engine/pitch";
 import { lessonRepeats } from "@/engine/scoring";
 import { type Course, stepLabel } from "@/engine/course";
-import { keyName, keySignatureFor } from "@/engine/notation";
-import { authoredKey, type LessonEdit } from "@/engine/lesson-edit";
+import { keyName, keySignatureFor, noteNameIn } from "@/engine/notation";
+import { authoredKey, lessonKey, type LessonEdit } from "@/engine/lesson-edit";
 import KeyMenu from "@/components/KeyMenu.vue";
 
 const props = defineProps<{
@@ -47,7 +46,8 @@ function summary(lesson: Lesson): string {
   if (lesson.instrument === "piano") {
     const pitches = lesson.notes.map((n) => n.pitch);
     if (!pitches.length) return "";
-    return `${noteName(Math.min(...pitches))} – ${noteName(Math.max(...pitches))}`;
+    const key = lessonKey(lesson);
+    return `${noteNameIn(Math.min(...pitches), key)} – ${noteNameIn(Math.max(...pitches), key)}`;
   }
   const names = new Set<string>();
   for (const n of lesson.notes) {

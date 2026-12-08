@@ -720,13 +720,63 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   fifteen reference files: three change (parts A, B and C, to the print's
   three flats) and one more for the better (Gerudo Valley, six sharps to the
   four of C♯ minor). Major and relative minor
-  share a signature, so there is no mode to guess. `spell` then places and
-  inks each note against it: bare in the key, a natural where the signature
-  would alter it, a sharp or flat outside it — which is what makes flat keys
-  spell as flats instead of the sharp equivalents the key-less pair gave them.
-  `spell(p, 0)` reproduces `staffStep`/`accidentalFor` exactly, and
-  `tests/notation.test.ts` pins that plus a full round trip over every key and
-  every pitch.
+  share a signature, so there is no mode to guess. Every note is then placed
+  and inked against it: bare in the key, and outside it under one of its two
+  names — which one is the next entry.
+  **One function says what key a lesson is in** (`lessonKey`,
+  `engine/lesson-edit.ts`): the one set in edit mode, else the one read off
+  `lesson.notes`. Three places used to ask, and two asked different questions
+  (the raw notes on home, the targets in the trainer).
+- **Which name a note outside the key takes is read off the music**
+  (`spellNotes`, `engine/spelling.ts`). The staff used one rule per key —
+  sharps in a sharp key, flats in a flat one, C counted as sharp — so C major
+  wrote the B♭ of every C7 as A♯ and the A♭ of every F minor bar as G♯, and
+  three flats wrote the F♯ that leads to G as G♭. A printed score is never in
+  doubt because whoever wrote it knew the harmony; this reads the harmony off
+  the notes. **The rule is the line of fifths** (`fifthsOf`): notes that
+  belong together sit close on it and a note's two names are twelve steps
+  apart, so each bar's notes outside the key are named, together, whichever
+  way leaves the bar most compact on that line, the key itself weighing half
+  what the bar's own notes do (`KEY_SHARE`). Per bar and per pitch class, both hands at
+  once. Two things are heard besides, because harmony does not always say:
+  **a note that steps straight up a semitone as a line is a leading note**,
+  settled as one before the harmony is read and left out of it (never a note
+  struck inside a chord, and only if that is all the bar does with that key);
+  and **where a note goes once it stops recurring** (`RISE_COST`,
+  `FALL_COST`) breaks what is otherwise a dead heat, which is the only thing
+  that can name a diminished seventh. There is **no rule going down**, on
+  purpose: a minor key's leading note falls to the seventh under it in every
+  line cliché and is still G♯. With nothing to go on a note takes the key's
+  habit — ♯1 ♭3 ♯4 ♯5 ♭7 (`RAISED_DEGREES`), which is all `spell` knows and
+  what a label for a pitch on its own still gets.
+  **Checked against the print**: the two Ave Maria files come out with the
+  Bach prelude's accidentals bar for bar (F♯ 19–20, B♭ and C♯ 31–32, A♭ 35–36,
+  E♭ and F♯ 51–52 …), the Lavoe keeps its B♮ everywhere, Song of Storms gets
+  the C♯ of its A major bars and Epona's Song its E♯.
+  **Tried and taken out, so do not bring them back to fix a bar**: counting
+  notes that sound *together* a second time (a tune passing over a spread
+  chord is not the chord — it turned the Ave Maria's bar-32 C♯ into D♭);
+  holding a much-used ♯5 to its sharp name (a loop of C and F minor uses A♭
+  exactly as much as one of C minor and G7 uses B♮); a price for stepping
+  *down* a semitone; and the leading note as a price to weigh rather than a
+  note settled first. **What it cannot do**: a bar is read as one harmony, so
+  two chords far apart in one bar pull each other's notes (D♭ then G7 in three
+  flats can come out with a C♭); an augmented sixth is read as a dominant
+  seventh; a blues line G B♭ B C writes its B♭ as A♯. The file's header says
+  the same at more length, and `tests/spelling.test.ts` is written to be read
+  as bars of music.
+  **One note has one name on every surface.** The roll's letters and degrees
+  come from the same answer (`LaneFrame.spelt`, by `NoteInstance.index`). A
+  label for a *key* — on the keyboard, under a lane of the summary, at the
+  ends of a range on a home or step card — goes through `noteNameIn`: a black
+  key takes the way the lesson writes that note most (`commonSpellings`,
+  counted over every octave), or the key's habit where nothing has read the
+  music; **a white key keeps its own letter whatever is written on it**, so
+  the F key is `F4` under a bar that writes its note as E♯ and a range never
+  reads "B#3 to G5". They all said `D#` for the E♭ of a piece in three flats
+  before. **The MIDI monitor and the import sheet still say `D#`**
+  (`noteName`), deliberately: they show what a device or a file sent, before
+  there is a key to read it in.
 - **The `KEY` chip is the design's read-out with a way into the list added.**
   Handoff 11 §1.5 draws a plain `.field`: `gap: 5px`, `0 7px` padding, `KEY` in
   `--txt3` beside the key in `--txt`, 68.4px wide — measured off the frame. Ours
@@ -742,10 +792,17 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   swaps what a note is *called* — colour, geometry, the grid and every
   timing rule are the same run either way. Piano only, like the key chip and
   sheet: a degree is a statement about a scale and a drum pad is not in one.
-  `degreeOf` reads the letter out of `spell`, so the two labellings can never
-  disagree about which note they are naming. Its alteration is **not** the
-  notation accidental: it is measured against the scale's own version of that
-  degree, so an F♮ in E major is written with a natural sign and called `♭2`.
+  A degree is read off the **letter the note is written on** (`degreeAt`) —
+  the staff's own spelling in the sheet's row and in the roll, `spell`'s for a
+  pitch on its own — so the two labellings can never disagree about which
+  note they are naming: an A♭ on the staff is `6b` under it, never `5#`. Its
+  alteration is **not** the notation accidental: it is measured against the
+  scale's own version of that degree, so a G♮ in E major is written with a
+  natural sign and called `♭3`. **The keyboard's white-key column is the one
+  thing that is not a note's name** (`whiteKeyDegree`): it counts the scale
+  along the white keys, so a white key outside the key carries its own
+  letter's digit — asked as a note, E major's F♮ is E♯, the raised 1, and the
+  column would count 1 1 3 4 5 5 7.
   Roll puts the digit inside the notehead where the letter was, and a degree on
   every white key of the rotated gutter with the note name pushed to the edge
   facing the roll — the name stays because it is still the key you press.

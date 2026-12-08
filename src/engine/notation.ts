@@ -335,28 +335,14 @@ export function beatsOf(e: Engraved): number {
 
 // ------------------------------------------------------------------- pitch
 
-/** Diatonic index within an octave, and whether the pitch is a raised note. */
-const PITCH_CLASS: ReadonlyArray<readonly [number, boolean]> = [
-  [0, false], // C
-  [0, true], // C#
-  [1, false], // D
-  [1, true], // D#
-  [2, false], // E
-  [3, false], // F
-  [3, true], // F#
-  [4, false], // G
-  [4, true], // G#
-  [5, false], // A
-  [5, true], // A#
-  [6, false], // B
-];
+/** The white key each pitch class is, or is the sharp of: C C♯ D D♯ E F F♯ G G♯ A A♯ B. */
+const WHITE_KEY = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6] as const;
 
 /**
  * The staff's bottom line in the treble clef is E4 (MIDI 64). Positions are
  * counted from there in **diatonic steps** — one step is half a space, so the
  * five lines are at steps 0, 2, 4, 6, 8.
  */
-export const BOTTOM_LINE_PITCH = 64;
 const BOTTOM_LINE_DIATONIC = 30; // E4: octave 4 × 7 + E's index 2
 
 /** The middle line, which is what decides a stem's direction. */
@@ -383,11 +369,17 @@ export function stemsUp(steps: readonly number[]): boolean {
   return steps.every((s) => Math.abs(s - MIDDLE_LINE_STEP) < furthest || s < MIDDLE_LINE_STEP);
 }
 
-/** Diatonic step of `pitch` above the bottom staff line. Negative is below. */
+/**
+ * Diatonic step of `pitch` above the bottom staff line; negative is below.
+ *
+ * With no key: a black key is read as the sharp of the white key under it.
+ * That is right for asking roughly where a pitch sits — how many ledger lines
+ * a part would need — and for nothing that is drawn; what is drawn is
+ * `spell`'s, which knows the key.
+ */
 export function staffStep(pitch: number): number {
   const octave = Math.floor(pitch / 12) - 1;
-  const [index] = PITCH_CLASS[((pitch % 12) + 12) % 12];
-  return octave * 7 + index - BOTTOM_LINE_DIATONIC;
+  return octave * 7 + WHITE_KEY[((pitch % 12) + 12) % 12] - BOTTOM_LINE_DIATONIC;
 }
 
 /** The two clefs a keyboard part is written in. */
@@ -419,17 +411,6 @@ export const CLEF_STEP_OFFSET: Record<Clef, number> = { treble: 0, bass: 12 };
  */
 export function bassSignatureMarks(fifths: number): SignatureMark[] {
   return signatureMarks(fifths).map((m) => ({ ...m, step: m.step - 2 }));
-}
-
-/**
- * The accidental to draw before `pitch`, in the key of C.
- *
- * Sharps only, which is all the key of C ever needs. `spell` supersedes this
- * for a lesson in any other key — it is kept because it is the honest answer
- * for C, and `spell(pitch, 0)` is pinned against it.
- */
-export function accidentalFor(pitch: number): "sharp" | null {
-  return PITCH_CLASS[((pitch % 12) + 12) % 12][1] ? "sharp" : null;
 }
 
 // --------------------------------------------------------- key signatures
@@ -502,48 +483,156 @@ export interface Spelling {
   alter: number;
 }
 
+/** A letter, C to B as 0 to 6, and how it is altered: −1 flat, 0 natural, +1 sharp. */
+export interface Written {
+  letter: number;
+  alter: number;
+}
+
+/**
+ * Where a written note sits on the **line of fifths** — … B♭ F C G D A E B F♯
+ * C♯ … with C at 0, a flat seven steps down and a sharp seven up.
+ *
+ * It is the one measure on which a harmony's notes sit close together: a
+ * triad spans four steps, a seventh chord six, a whole key seven. The two
+ * ways of writing a black key are twelve steps apart on it, which is what
+ * lets the notes around one say which is meant (`spellNotes`).
+ */
+const LETTER_FIFTHS = [0, 2, 4, -1, 1, 3, 5] as const;
+export function fifthsOf(w: Written): number {
+  return LETTER_FIFTHS[w.letter] + 7 * w.alter;
+}
+
+const mod12 = (n: number): number => ((n % 12) + 12) % 12;
+
+/**
+ * The ways a pitch can be written in a key, with one accidental at most.
+ *
+ * In the key there is one: its own letter, as the signature has it. Outside
+ * it there are two — the scale note below **raised**, or the one above
+ * **lowered** — and one of them can be missing where it would take a double
+ * accidental (the tonic of F♯ major, raised, is F𝄪). Never both: a signature
+ * is all sharps or all flats.
+ */
+export function writingsOf(
+  pitch: number,
+  fifths: number,
+): { inKey: Written | null; raised: Written | null; lowered: Written | null } {
+  const alters = signatureAlters(fifths);
+  const pc = mod12(pitch);
+  const find = (shift: number): Written | null => {
+    for (let letter = 0; letter < 7; letter++) {
+      const alter = alters[letter] + shift;
+      if (Math.abs(alter) <= 1 && mod12(LETTER_SEMITONE[letter] + alter) === pc) {
+        return { letter, alter };
+      }
+    }
+    return null;
+  };
+  const inKey = find(0);
+  return inKey
+    ? { inKey, raised: null, lowered: null }
+    : { inKey: null, raised: find(1), lowered: find(-1) };
+}
+
+/** `pitch`, written as `w`: its line or space, and the accidental that takes in this key. */
+export function spellAs(pitch: number, w: Written, fifths: number): Spelling {
+  const inSignature = signatureAlters(fifths)[w.letter];
+  return {
+    // Exact: the octave that puts this letter, so altered, on this pitch — so
+    // B♯ and C♭ land on the letter they are written with, not the one they
+    // sound like.
+    step:
+      ((pitch - w.alter - LETTER_SEMITONE[w.letter]) / 12 - 1) * 7 + w.letter - BOTTOM_LINE_DIATONIC,
+    accidental:
+      w.alter === inSignature ? null : w.alter === 0 ? "natural" : w.alter > 0 ? "sharp" : "flat",
+    alter: w.alter,
+  };
+}
+
+/**
+ * Which of the five notes outside a major key are written **raised** when
+ * nothing around them says, as semitones above the tonic: ♯1, ♯4 and ♯5. The
+ * other two are lowered: ♭3 and ♭7.
+ *
+ * These are the notes a key reaches for most. ♯4 is the leading note of the
+ * dominant and ♭7 belongs to the subdominant's — the two nearest keys, and
+ * the two nearest notes on the line of fifths. ♯5 is the leading note of the
+ * relative minor, which shares the signature (`LEADING_NOTE_COST` charges it
+ * half for the same reason). ♯1 is the third of the chord that leads to ii,
+ * and ♭3 is the blue third. The same five in every key, which is also what
+ * keeps a degree's name from changing with the signature it is read in.
+ */
+const RAISED_DEGREES: ReadonlySet<number> = new Set([1, 6, 8]);
+
+/** Whether a note outside the key is written raised by default — see `RAISED_DEGREES`. */
+export function raisedByDefault(pitch: number, fifths: number): boolean {
+  return RAISED_DEGREES.has(mod12(pitch - fifths * 7));
+}
+
 /**
  * Where `pitch` is written on the staff in a given key, and what accidental it
- * needs there.
+ * needs there — **on its own**, with nothing known about the music around it.
  *
  * The signature does the work: a note the signature already alters is drawn
- * bare, one it alters the *other* way needs a natural, and anything outside
- * the key takes a sharp in a sharp key or a flat in a flat key. This is the
- * difference between a page of E major and the same music in C with a sharp
- * stuck on four notes out of seven.
+ * bare, and one outside the key is written as the scale note below it raised
+ * or the one above it lowered, whichever that degree usually is
+ * (`RAISED_DEGREES`). The accidental then follows from the signature — a
+ * raised note is a sharp, or a natural where the signature had flattened it.
  *
- * The octave comes out of the arithmetic rather than being assumed, so B♯ and
- * C♭ land on the letter they are spelled with and not the one they sound like.
+ * It used to be "sharps in a sharp key, flats in a flat one", with C counted
+ * as sharp. That wrote the B♭ of every C7 in C major as A♯, and the leading
+ * note of D minor as D♭.
+ *
+ * This is the answer for a label that stands for a pitch wherever it occurs —
+ * a key on the keyboard, a degree in the roll. The staff asks `spellNotes`,
+ * which reads the music and falls back to this.
  */
 export function spell(pitch: number, fifths: number): Spelling {
-  const alters = signatureAlters(fifths);
-  const pc = ((pitch % 12) + 12) % 12;
-  const at = (letter: number, alter: number): Spelling => ({
-    // Exact: the octave that puts this letter, so altered, on this pitch.
-    step: ((pitch - alter - LETTER_SEMITONE[letter]) / 12 - 1) * 7 + letter - BOTTOM_LINE_DIATONIC,
-    accidental: alter === alters[letter] ? null : alter === 0 ? "natural" : alter > 0 ? "sharp" : "flat",
-    alter,
-  });
+  const w = writingsOf(pitch, fifths);
+  if (w.inKey) return spellAs(pitch, w.inKey, fifths);
+  const first = raisedByDefault(pitch, fifths) ? w.raised : w.lowered;
+  return spellAs(pitch, (first ?? w.raised ?? w.lowered)!, fifths);
+}
 
-  // In the key, so nothing to draw.
-  for (let l = 0; l < 7; l++) {
-    if (((LETTER_SEMITONE[l] + alters[l]) % 12 + 12) % 12 === pc) return at(l, alters[l]);
-  }
-  // The letter's own natural, which the signature is altering — so, a natural.
-  for (let l = 0; l < 7; l++) {
-    if (LETTER_SEMITONE[l] === pc && alters[l] !== 0) return at(l, 0);
-  }
-  // Outside the key: raise in a sharp key, lower in a flat one.
-  const dir = fifths < 0 ? -1 : 1;
-  for (let l = 0; l < 7; l++) {
-    if (((LETTER_SEMITONE[l] + alters[l] + dir) % 12 + 12) % 12 === pc) {
-      return at(l, alters[l] + dir);
-    }
-  }
-  // Nothing a single accidental can reach (a double alteration). Fall back to
-  // the C-major spelling rather than refusing to draw the note at all.
-  const accidental = accidentalFor(pitch);
-  return { step: staffStep(pitch), accidental, alter: accidental === "sharp" ? 1 : 0 };
+/**
+ * A written note's name as a label sets it: the letter and its mark — "Eb",
+ * "F#" — and the octave when asked, "Eb4".
+ *
+ * ASCII `#`/`b` rather than the music glyphs, for the reason `degreeLabel`
+ * gives: these sit in the mono face beside digits and have to measure the
+ * same. The octave is the **written letter's**, so the C♭ a semitone under
+ * middle C is `Cb4` and not `Cb3` — scientific pitch notation counts the
+ * letter, and that is the line the note is drawn on.
+ */
+export function nameOf(s: Pick<Spelling, "step" | "alter">, octave = false): string {
+  const at = s.step + BOTTOM_LINE_DIATONIC;
+  const mark = s.alter > 0 ? "#" : s.alter < 0 ? "b" : "";
+  return `${LETTER_NAME[((at % 7) + 7) % 7]}${mark}${octave ? Math.floor(at / 7) : ""}`;
+}
+
+/**
+ * What the key that plays `pitch` is called in a piece in this key: "Eb4" in
+ * three flats, where a bare MIDI number can only be called "D#4" (`noteName`,
+ * which is still what the MIDI monitor and the import sheet say — they show
+ * what a device sent, before there is a key to read it in).
+ *
+ * `written` is how the music writes that note, where something has read it
+ * (`commonSpellings`); without it the key's own habit answers (`spell`).
+ *
+ * **A white key keeps its own letter whatever is written on it.** This names
+ * a key — on the keyboard, under a lane of the summary, at the ends of a
+ * range — and the F key is F, also in the bar that writes the note on it as
+ * E♯. A note drawn in the roll or on the staff says E♯; the key under it
+ * says which one that is. It also keeps a range from reading "B#3 to G5".
+ */
+export function noteNameIn(
+  pitch: number,
+  fifths: number,
+  written: Pick<Spelling, "step" | "alter"> = spell(pitch, fifths),
+): string {
+  const white = (LETTER_SEMITONE as readonly number[]).includes(mod12(pitch));
+  return nameOf(white ? { step: staffStep(pitch), alter: 0 } : written, true);
 }
 
 /** One written note, for `barAccidentals`: where it is and how it is altered. */
@@ -624,8 +713,16 @@ export interface Degree {
  * signature's F♯ is what degree 2 is, and this note is a semitone under it.
  */
 export function degreeOf(pitch: number, fifths: number): Degree {
+  return degreeAt(spell(pitch, fifths).step, pitch, fifths);
+}
+
+/**
+ * The same, for a note already written on line or space `step` — the sheet's
+ * degree row names each head as the staff above it spells it, so a note the
+ * music made an A♭ is `♭6` under it and never `♯5`.
+ */
+export function degreeAt(step: number, pitch: number, fifths: number): Degree {
   const alters = signatureAlters(fifths);
-  const step = spell(pitch, fifths).step;
   const letter = (((step + BOTTOM_LINE_DIATONIC) % 7) + 7) % 7;
   const scalePc = (((LETTER_SEMITONE[letter] + alters[letter]) % 12) + 12) % 12;
   const pc = ((pitch % 12) + 12) % 12;
@@ -636,15 +733,35 @@ export function degreeOf(pitch: number, fifths: number): Degree {
 }
 
 /**
+ * The digit on a white key in the keyboard's degree column.
+ *
+ * The column is the scale counted along the white keys, so a white key that is
+ * not in the key still carries **its own letter's** degree: in E major the F
+ * key is the 2 the F♯ beside it is, lowered. Asking `spell` instead names a
+ * note, not a key — it calls that F an E♯, the raised 1 — and the column would
+ * count 1 1 3 4 5 5 7. Only a white key the scale itself reaches under another
+ * letter takes that letter's digit: the F key of F♯ major is E♯, the 7.
+ */
+export function whiteKeyDegree(pitch: number, fifths: number): number {
+  const inKey = writingsOf(pitch, fifths).inKey;
+  const step = inKey ? spellAs(pitch, inKey, fifths).step : staffStep(pitch);
+  return degreeAt(step, pitch, fifths).degree;
+}
+
+/**
  * A degree as the roll writes it inside a notehead: the digit, then its mark.
  *
  * Digit-then-mark, matching `C♯` — the accidental is a qualifier on the
  * degree, not its equal (handoff 11 §1.1). ASCII `#`/`b` rather than the music
  * glyphs, because this is set in the same mono face as the letters it
  * replaces and has to measure the same.
+ *
+ * `step` is the line or space the note is already written on, where a staff
+ * has decided that (`degreeAt`); without it the note is spelled on its own.
  */
-export function degreeLabel(pitch: number, fifths: number): string {
-  const { degree, alter } = degreeOf(pitch, fifths);
+export function degreeLabel(pitch: number, fifths: number, step?: number): string {
+  const { degree, alter } =
+    step === undefined ? degreeOf(pitch, fifths) : degreeAt(step, pitch, fifths);
   return `${degree}${alter > 0 ? "#" : alter < 0 ? "b" : ""}`;
 }
 
@@ -721,9 +838,6 @@ export function keySignatureFor(pitches: readonly number[]): number {
   return best;
 }
 
-/** Steps of the five staff lines, bottom to top. */
-export const LINE_STEPS = [0, 2, 4, 6, 8] as const;
-
 /**
  * Ledger line positions for a note at `step`, as diatonic steps.
  *
@@ -760,9 +874,10 @@ export interface BeamCandidate {
 /**
  * Which runs of short notes are beamed together.
  *
- * Beamed within a beat, never across one: that is what makes a bar's pulse
- * readable, and it is the rule beginner notation is engraved by. Anything a
- * quarter or longer breaks a group, because it carries no beam to share.
+ * Beamed within a beat — that is what makes a bar's pulse readable — and then
+ * plain eighths are joined on to the half-bar, as print beams a running
+ * passage (`joinEighths`). Anything a quarter or longer breaks a group,
+ * because it carries no beam to share.
  *
  * A lone eighth is left out — it wears a flag instead.
  *
@@ -898,14 +1013,6 @@ export function degreeRowDrop(
 
 // ------------------------------------------------------------------- zoom
 
-/**
- * Horizontal room a notehead needs before its neighbour, in pixels.
- *
- * A notehead is 19px wide at the drawn staff size and needs air either side,
- * or consecutive notes touch. Handoff 10 §1.7 measures the collision: at the
- * drawn zoom of 60px per beat a sixteenth falls 15px after its neighbour and
- * overlaps.
- */
 /**
  * The closest two onsets may be drawn, in pixels — **two staff spaces**.
  *

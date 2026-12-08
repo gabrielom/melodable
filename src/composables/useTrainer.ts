@@ -15,7 +15,7 @@ import { useChords } from "@/stores/chords";
 import { useCourses } from "@/stores/courses";
 import { qualifies, stepKey, stepReport, type StepReport } from "@/engine/course";
 import { handsOf, staffPlan, stepHandsFor, type StaffPlan, type StepHand } from "@/engine/hands";
-import { authoredKey } from "@/engine/lesson-edit";
+import { lessonKey } from "@/engine/lesson-edit";
 import type { HoldResult, LinkState, Rating } from "@/engine/types";
 import {
   Transport,
@@ -45,8 +45,9 @@ import { PadLanes } from "@/views/pads/PadLanes";
 import { PianoRoll } from "@/views/piano/PianoRoll";
 import { SheetStaff } from "@/views/sheet/SheetStaff";
 import { useNotationFont } from "@/composables/useNotationFont";
-import { keySignatureFor } from "@/engine/notation";
+import { noteNameIn } from "@/engine/notation";
 import { buildScore } from "@/engine/score";
+import { commonSpellings, spellNotes } from "@/engine/spelling";
 import { chordsForLoop, diatonicTriad, hasHarmony } from "@/engine/harmony";
 import {
   clampRegion,
@@ -337,10 +338,7 @@ export function useTrainer(
    * read the staff would be a worse trade than getting it right from the
    * notes. Pads have no pitch, so there is nothing to derive.
    */
-  const derivedKey = computed(() => {
-    if (!isPiano.value) return 0;
-    return authoredKey(lesson.value) ?? keySignatureFor(targets.value.map((t) => t.lane));
-  });
+  const derivedKey = computed(() => (isPiano.value ? lessonKey(lesson.value) : 0));
   /**
    * The key everything reads from: the staff's signature, the degree labels
    * and the chord ribbon. Hand-set when the player has said otherwise —
@@ -350,6 +348,27 @@ export function useTrainer(
   const keyFifths = computed(() =>
     isPiano.value && settings.keyOverride !== null ? settings.keyOverride : derivedKey.value,
   );
+  /**
+   * Piano: how each of the lesson's notes is written — E♭ or D♯ — read off
+   * the music around it (`spellNotes`), index for index with `targets`. The
+   * staff asks the same question of the same notes (`buildScore`), so every
+   * name on the screen is the one drawn on the staff.
+   */
+  const lessonSpelt = computed(() =>
+    isPiano.value ? spellNotes(targets.value, keyFifths.value, lesson.value.beatsPerBar) : [],
+  );
+  /**
+   * Piano: what the key for each pitch the lesson uses is called — on the
+   * keyboard, and under a lane in the summary. One name a key, so a black key
+   * takes the way the lesson writes that note most (`commonSpellings`).
+   */
+  const pitchNames = computed(() => {
+    const names = new Map<number, string>();
+    for (const [pitch, written] of commonSpellings(targets.value, lessonSpelt.value)) {
+      names.set(pitch, noteNameIn(pitch, keyFifths.value, written));
+    }
+    return names;
+  });
   /**
    * The harmony under the lesson, derived from its notes (handoff 11 §1.5).
    *
@@ -592,6 +611,19 @@ export function useTrainer(
     });
   });
 
+  /**
+   * The roll's half of the same thing: how each note of the pattern on the
+   * lane is written, which is what its label names it by. A loop region is
+   * spelled as the stretch it is, exactly as its score would be.
+   */
+  const spelt = computed(() => {
+    if (!isPiano.value || sheetOn.value) return null;
+    const p = onLane.value;
+    return p.targets === targets.value
+      ? lessonSpelt.value
+      : spellNotes(p.targets, keyFifths.value, lesson.value.beatsPerBar);
+  });
+
   /** Build the renderer matching the current lesson and view mode. */
   function buildRenderer(): void {
     const el = canvasEl.value;
@@ -733,6 +765,7 @@ export function useTrainer(
       // cannot forget to do it: it is one question, asked once.
       wrongMarks: pos ? wrongMarks : NO_MARKS,
       keyFifths: keyFifths.value,
+      spelt: spelt.value,
       labelMode: isPiano.value ? settings.noteLabel : "note",
       chords: chords.value,
       instrument: lesson.value.instrument,
@@ -1492,6 +1525,7 @@ export function useTrainer(
     isPiano,
     pianoRange,
     lessonPitches,
+    pitchNames,
     totalLoops,
     loopBeats,
     linkQuantum,

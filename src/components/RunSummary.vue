@@ -71,6 +71,8 @@ const props = defineProps<{
    * lane stack and reads as that lane without needing to be read.
    */
   lanes: readonly (WeakLane & { hue: number })[];
+  /** Piano: what the key for each pitch is called, as the keyboard labels it. */
+  pitchNames: ReadonlyMap<number, string>;
   /**
    * Where the run left its song, when the lesson is a step of one. Present,
    * the song's progress is shown under the run-history chart — which a section
@@ -291,7 +293,9 @@ const slowNote = computed(() =>
  * short of the run as a whole.
  */
 const laneName = (lane: number) =>
-  props.instrument === "piano" ? noteName(lane) : (PADS[lane]?.name ?? `PAD ${lane + 1}`).toUpperCase();
+  props.instrument === "piano"
+    ? (props.pitchNames.get(lane) ?? noteName(lane))
+    : (PADS[lane]?.name ?? `PAD ${lane + 1}`).toUpperCase();
 /** The lane's own dimmed hue — the swatch it wears on the lane stack and the strip. */
 const laneColour = (hue: number) => hueOf(palette.value, props.instrument, hue).dim;
 /**

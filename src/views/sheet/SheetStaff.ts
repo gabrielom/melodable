@@ -731,7 +731,7 @@ export class SheetStaff implements LaneRenderer {
         for (const b of beams) this.beam(score.beams[b], placed, size, sys);
         this.rests(f, score, staff, origin, from, to, xOfBeat, size, sys);
       }
-      if (f.labelMode === "degree") this.degreeRow(f, placed.values(), hues, this.degreeRowY(f, sys));
+      if (f.labelMode === "degree") this.degreeRow(f, placed.values(), hues, sys);
     }
   }
 
@@ -1108,25 +1108,30 @@ export class SheetStaff implements LaneRenderer {
    * sounding, not what is written where, so a two-hand unison rightly shows
    * both digits. A chord's digits are set side by side — the frames do not
    * draw that case, and stacking them was not an option in a one-line row.
+   *
+   * **A digit names the note as the staff above it writes it**: a head on A's
+   * line with a flat is `6b`, and the same key written as G♯ is `5#`. So the
+   * degree is read off the head's own step, never spelled a second time.
    */
   private degreeRow(
     f: LaneFrame,
     placed: Iterable<Placed>,
     hues: ReadonlyMap<number, number>,
-    y: number,
+    sys: System,
   ): void {
     const ctx = this.ctx;
+    const y = this.degreeRowY(f, sys);
     ctx.save();
     ctx.font = `700 ${DEGREE_SIZE}px ${MONO}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
 
-    const flush = (column: number, lanes: number[]) => {
-      if (lanes.length === 0) return;
-      const parts = lanes
-        .sort((a, b) => a - b)
-        .map((lane) => ({
-          text: degreeLabel(lane, f.keyFifths),
+    const flush = (column: number, struck: { lane: number; step: number }[]) => {
+      if (struck.length === 0) return;
+      const parts = struck
+        .sort((a, b) => a.lane - b.lane)
+        .map(({ lane, step }) => ({
+          text: degreeLabel(lane, f.keyFifths, step),
           // The note's own hue, walked toward the paper's opposite until it is
           // readable — a dimmed instrument tint on staff paper fails outright.
           ink: readableInk(
@@ -1147,17 +1152,20 @@ export class SheetStaff implements LaneRenderer {
 
     // The chords arrive in time order, so one beat's are together.
     let column = NaN;
-    let lanes: number[] = [];
+    let struck: { lane: number; step: number }[] = [];
     for (const p of placed) {
       if (!p.chord.struck) continue;
       if (p.column !== column) {
-        flush(column, lanes);
+        flush(column, struck);
         column = p.column;
-        lanes = [];
+        struck = [];
       }
-      for (const g of p.heads) lanes.push(g.inst.lane);
+      // A head's step counts from its own staff's bottom line; a degree is
+      // read off the letter, which the treble staff's steps are.
+      const rebase = CLEF_STEP_OFFSET[sys.staves[p.chord.staff].clef];
+      p.heads.forEach((g, i) => struck.push({ lane: g.inst.lane, step: p.chord.heads[i].step - rebase }));
     }
-    flush(column, lanes);
+    flush(column, struck);
     ctx.restore();
   }
 

@@ -3,7 +3,6 @@ import {
   keyGeometry,
   isWhiteKey,
   noteName,
-  pitchLetter,
   countWhiteKeys,
   normalizeRange,
 } from "../src/engine/pitch";
@@ -123,18 +122,11 @@ describe("pad positions", () => {
   });
 });
 
-describe("pitchLetter", () => {
-  it("names the pitch class without the octave", () => {
-    expect(pitchLetter(60)).toBe("C"); // C4
-    expect(pitchLetter(72)).toBe("C"); // C5 — same letter, different octave
-    expect(pitchLetter(61)).toBe("C#");
-    expect(pitchLetter(71)).toBe("B");
-  });
-
-  it("agrees with noteName minus the octave", () => {
-    for (let n = 21; n <= 108; n++) {
-      expect(noteName(n).startsWith(pitchLetter(n))).toBe(true);
-      expect(noteName(n).slice(pitchLetter(n).length)).toMatch(/^-?\d+$/);
-    }
+describe("noteName", () => {
+  it("names a bare MIDI number, in sharps, with middle C as C4", () => {
+    expect(noteName(60)).toBe("C4");
+    expect(noteName(61)).toBe("C#4");
+    expect(noteName(71)).toBe("B4");
+    expect(noteName(21)).toBe("A0");
   });
 });

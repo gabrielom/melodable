@@ -11,6 +11,7 @@
 
 import type { NoteInstance } from "@/engine/scoring";
 import type { Score } from "@/engine/score";
+import type { Spelling } from "@/engine/notation";
 import type { Palette, Theme } from "@/engine/theme";
 import type { InstrumentType } from "@/engine/types";
 import type { WrongMark } from "@/views/lane-geometry";
@@ -55,10 +56,21 @@ export interface LaneFrame {
   chordOverrides: Readonly<Record<number, number>>;
 
   /**
-   * The lesson's key signature, as its place on the circle of fifths. Sheet
-   * only; the falling views have no clef to put it after.
+   * The key the lesson is read in, as its place on the circle of fifths: the
+   * staff's signature, and what the roll's degrees and the chord ribbon are
+   * counted from.
    */
   keyFifths: number;
+
+  /**
+   * Piano roll: how each note of the pattern on the lane is written — its
+   * letter and its alteration, read off the music (`spellNotes`) — by
+   * `NoteInstance.index`. What the roll's labels name a note by, so a note
+   * the staff writes as E♭ is `Eb` and `3b` here too and never `D#`. Null
+   * for pads, which have no names, and for the sheet, whose `score` carries
+   * the same answer head by head.
+   */
+  spelt: readonly Spelling[] | null;
 
   /**
    * Name each note by its letter, or by its degree in the key (handoff 11 §1).

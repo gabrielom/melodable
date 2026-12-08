@@ -8,6 +8,7 @@
  * material itself and are not editable here.
  */
 
+import { keySignatureFor } from "./notation";
 import type { Lesson } from "./types";
 import { TEMPO_MAX, TEMPO_MIN } from "./types";
 
@@ -36,6 +37,19 @@ function isKey(v: unknown): v is number {
  */
 export function authoredKey(lesson: Pick<Lesson, "key">): number | null {
   return isKey(lesson.key) ? lesson.key : null;
+}
+
+/**
+ * The key a lesson is read in before anything on the bar overrides it: the
+ * one set in edit mode, else the one its own notes are in (`keySignatureFor`).
+ *
+ * One function because three places asked — the trainer, the home card and
+ * the song picker — and two of them had come to ask slightly different
+ * questions (the lesson's notes, and its targets after doubled notes were
+ * merged), which could name one clip two ways on two screens.
+ */
+export function lessonKey(lesson: Pick<Lesson, "key" | "notes">): number {
+  return authoredKey(lesson) ?? keySignatureFor(lesson.notes.map((n) => n.pitch));
 }
 
 /** A tempo the transport can play, as a whole number inside the one range. */

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  BOTTOM_LINE_PITCH,
   FIGURE_BEAMS,
   FIGURE_BEATS,
   ACCIDENTAL_EM_CENTRE,
@@ -19,8 +18,13 @@ import {
   MIN_NOTE_GAP_PX,
   NOTEHEAD_EM_CENTRE,
   NOTEHEAD_EM_HEIGHT,
-  accidentalFor,
+  degreeAt,
+  degreeLabel,
   degreeOf,
+  nameOf,
+  noteNameIn,
+  whiteKeyDegree,
+  fifthsOf,
   degreeRowDrop,
   CLEF_STEP_OFFSET,
   bassSignatureMarks,
@@ -30,6 +34,8 @@ import {
   signatureAlters,
   signatureMarks,
   spell,
+  spellAs,
+  writingsOf,
   barAccidentals,
   beatsOf,
   silenceRests,
@@ -41,6 +47,7 @@ import {
   smallestGap,
   staffStep,
 } from "@/engine/notation";
+import { noteName } from "@/engine/pitch";
 
 /**
  * These two came off the font binary — the glyph bounds of U+1D15D at
@@ -231,7 +238,7 @@ describe("figureFor", () => {
 
 describe("staffStep", () => {
   it("puts E4 on the bottom line", () => {
-    expect(staffStep(BOTTOM_LINE_PITCH)).toBe(0);
+    expect(staffStep(64)).toBe(0); // E4, the treble staff's bottom line
   });
 
   it("walks diatonically, not chromatically", () => {
@@ -252,21 +259,6 @@ describe("staffStep", () => {
 
   it("keeps an octave exactly seven steps", () => {
     expect(staffStep(76) - staffStep(64)).toBe(7);
-  });
-});
-
-describe("accidentalFor", () => {
-  it("marks the raised notes and nothing else", () => {
-    expect(accidentalFor(61)).toBe("sharp"); // C#
-    expect(accidentalFor(66)).toBe("sharp"); // F#
-    expect(accidentalFor(60)).toBeNull(); // C
-    expect(accidentalFor(64)).toBeNull(); // E
-  });
-
-  it("agrees with the position: a sharp shares its natural's step", () => {
-    for (let p = 60; p < 84; p++) {
-      if (accidentalFor(p) === "sharp") expect(staffStep(p)).toBe(staffStep(p - 1));
-    }
   });
 });
 
@@ -564,11 +556,41 @@ describe("keySignatureFor", () => {
 });
 
 describe("spell", () => {
-  it("agrees with the C-major answer when there is no signature", () => {
-    // `staffStep` and `accidentalFor` are the old, key-less pair. In C they
-    // are still right, and this pins that nothing moved for existing lessons.
+  it("leaves a white key in C where the key-less reading has it", () => {
     for (let p = 36; p <= 96; p++) {
-      expect(spell(p, 0)).toMatchObject({ step: staffStep(p), accidental: accidentalFor(p) });
+      if ([1, 3, 6, 8, 10].includes(p % 12)) continue;
+      expect(spell(p, 0)).toEqual({ step: staffStep(p), accidental: null, alter: 0 });
+    }
+  });
+
+  it("names C major's black keys the way C major uses them", () => {
+    // C♯ D♯ F♯ G♯ A♯ is how a keyboard is labelled, not how music is written:
+    // the E♭ of a C minor chord and the B♭ of a C7 are flats in any score.
+    expect(spell(61, 0)).toEqual({ step: -2, accidental: "sharp", alter: 1 }); // C♯4
+    expect(spell(63, 0)).toEqual({ step: 0, accidental: "flat", alter: -1 }); // E♭4
+    expect(spell(66, 0)).toEqual({ step: 1, accidental: "sharp", alter: 1 }); // F♯4
+    expect(spell(68, 0)).toEqual({ step: 2, accidental: "sharp", alter: 1 }); // G♯4
+    expect(spell(70, 0)).toEqual({ step: 4, accidental: "flat", alter: -1 }); // B♭4
+  });
+
+  it("has the same habit in every key: ♯1 ♭3 ♯4 ♯5 ♭7", () => {
+    for (let fifths = -4; fifths <= 4; fifths++) {
+      const tonic = 60 + (((fifths * 7) % 12) + 12) % 12;
+      expect(degreeOf(tonic + 1, fifths)).toEqual({ degree: 1, alter: 1 });
+      expect(degreeOf(tonic + 3, fifths)).toEqual({ degree: 3, alter: -1 });
+      expect(degreeOf(tonic + 6, fifths)).toEqual({ degree: 4, alter: 1 });
+      expect(degreeOf(tonic + 8, fifths)).toEqual({ degree: 5, alter: 1 });
+      expect(degreeOf(tonic + 10, fifths)).toEqual({ degree: 7, alter: -1 });
+    }
+  });
+
+  it("takes the other name sooner than write a double sharp or flat", () => {
+    // F♯ major raises its tonic to F𝄪, which nobody wants to read: G♮.
+    expect(spell(67, 6)).toEqual({ step: 2, accidental: "natural", alter: 0 });
+    // G♭ major's lowered third would be B𝄫: A♮.
+    expect(spell(69, -6)).toEqual({ step: 3, accidental: "natural", alter: 0 });
+    for (let fifths = -7; fifths <= 7; fifths++) {
+      for (let p = 36; p <= 96; p++) expect(Math.abs(spell(p, fifths).alter)).toBeLessThanOrEqual(1);
     }
   });
 
@@ -584,15 +606,14 @@ describe("spell", () => {
   });
 
   it("asks for a natural where the signature would sharpen", () => {
-    // F♮5 in E major: the signature says F♯, so the F has to be cancelled.
-    expect(spell(77, 4)).toEqual({ step: 8, accidental: "natural", alter: 0 });
+    // G♮5 in E major: the signature says G♯, so the G has to be cancelled.
+    expect(spell(79, 4)).toEqual({ step: 9, accidental: "natural", alter: 0 });
   });
 
   it("spells a flat key with flats, not their sharp equivalents", () => {
     // B♭4 in F major is a B on the third line, covered by the signature —
     // not the A♯ the key-less spelling gave it.
     expect(spell(70, -1)).toEqual({ step: 4, accidental: null, alter: -1 });
-    expect(spell(70, 0).accidental).toBe("sharp");
   });
 
   it("lands every pitch on a line or space the signature agrees with", () => {
@@ -628,6 +649,66 @@ describe("spell", () => {
     expect(spell(71, -3)).toMatchObject({ step: 4, accidental: "natural", alter: 0 });
     // E♭4, covered by the signature, is still a flattened E.
     expect(spell(63, -3)).toMatchObject({ step: 0, accidental: null, alter: -1 });
+  });
+});
+
+describe("writingsOf and spellAs", () => {
+  it("gives a note of the key its one name", () => {
+    expect(writingsOf(64, 0)).toEqual({ inKey: { letter: 2, alter: 0 }, raised: null, lowered: null });
+    // E♭ in three flats is in the key, as E lowered.
+    expect(writingsOf(63, -3).inKey).toEqual({ letter: 2, alter: -1 });
+  });
+
+  it("gives a note outside it two: the scale note below raised, the one above lowered", () => {
+    // G♯ / A♭ in C.
+    expect(writingsOf(68, 0)).toEqual({
+      inKey: null,
+      raised: { letter: 4, alter: 1 },
+      lowered: { letter: 5, alter: -1 },
+    });
+    // In three flats B♮ is the key's B♭ raised, or its C lowered.
+    expect(writingsOf(71, -3)).toEqual({
+      inKey: null,
+      raised: { letter: 6, alter: 0 },
+      lowered: { letter: 0, alter: -1 },
+    });
+  });
+
+  it("offers no name that needs a double accidental, and always offers one", () => {
+    for (let fifths = -7; fifths <= 7; fifths++) {
+      for (let p = 60; p < 72; p++) {
+        const w = writingsOf(p, fifths);
+        const names = [w.inKey, w.raised, w.lowered].filter((n) => n !== null);
+        expect(names.length).toBeGreaterThan(0);
+        for (const n of names) expect(Math.abs(n.alter)).toBeLessThanOrEqual(1);
+        if (w.inKey) expect(names).toHaveLength(1);
+      }
+    }
+  });
+
+  it("puts the two names of one key twelve fifths apart", () => {
+    for (let fifths = -5; fifths <= 5; fifths++) {
+      for (let p = 60; p < 72; p++) {
+        const w = writingsOf(p, fifths);
+        if (w.raised && w.lowered) expect(fifthsOf(w.raised) - fifthsOf(w.lowered)).toBe(12);
+      }
+    }
+    // The line itself: F C G D A E B, then the sharps, a fifth at a time.
+    expect([3, 0, 4, 1, 5, 2, 6].map((letter) => fifthsOf({ letter, alter: 0 }))).toEqual([-1, 0, 1, 2, 3, 4, 5]);
+    expect(fifthsOf({ letter: 3, alter: 1 })).toBe(6); // F♯
+    expect(fifthsOf({ letter: 6, alter: -1 })).toBe(-2); // B♭
+  });
+
+  it("writes a name on its own line, in the octave the pitch is in", () => {
+    // A♭4 is on A's space, G♯4 on G's line: one key, two places.
+    expect(spellAs(68, { letter: 5, alter: -1 }, 0)).toEqual({ step: 3, accidental: "flat", alter: -1 });
+    expect(spellAs(68, { letter: 4, alter: 1 }, 0)).toEqual({ step: 2, accidental: "sharp", alter: 1 });
+    // C♭5 is the key B4 written in C's space, an octave "up" on paper.
+    expect(spellAs(71, { letter: 0, alter: -1 }, -3)).toEqual({ step: 5, accidental: "flat", alter: -1 });
+    // B♯3 is the key C4 written under it.
+    expect(spellAs(60, { letter: 6, alter: 1 }, 3)).toEqual({ step: -3, accidental: "sharp", alter: 1 });
+    // And a name the signature already gives takes no accidental.
+    expect(spellAs(68, { letter: 5, alter: -1 }, -3).accidental).toBeNull();
   });
 });
 
@@ -698,10 +779,23 @@ describe("degreeOf", () => {
     // C major: C♯ is the tonic raised.
     expect(degreeOf(61, 0)).toEqual({ degree: 1, alter: 1 });
     expect(degreeOf(68, 0)).toEqual({ degree: 5, alter: 1 }); // G♯
-    // E major: the signature makes F♯ the second degree, so an F natural —
-    // which notation writes with a *natural* sign — is a flattened second.
-    expect(spell(77, 4).accidental).toBe("natural");
-    expect(degreeOf(77, 4)).toEqual({ degree: 2, alter: -1 });
+    // E major: the signature makes G♯ the third degree, so a G natural —
+    // which notation writes with a *natural* sign — is a flattened third.
+    expect(spell(79, 4).accidental).toBe("natural");
+    expect(degreeOf(79, 4)).toEqual({ degree: 3, alter: -1 });
+  });
+
+  it("names a note by the line it was written on, where a staff has decided", () => {
+    // The key G♯ / A♭ in C: on G's line it is the fifth raised, on A's space
+    // the sixth lowered — and the label says whichever the staff says.
+    expect(degreeAt(2, 68, 0)).toEqual({ degree: 5, alter: 1 });
+    expect(degreeAt(3, 68, 0)).toEqual({ degree: 6, alter: -1 });
+    expect(degreeLabel(68, 0, 2)).toBe("5#");
+    expect(degreeLabel(68, 0, 3)).toBe("6b");
+    // Left to itself the label takes the key's habit.
+    expect(degreeLabel(68, 0)).toBe("5#");
+    // Any octave of the line reads the same.
+    expect(degreeAt(3 - 7, 56, 0)).toEqual({ degree: 6, alter: -1 });
   });
 
   it("never invents a degree outside 1..7 or an alteration beyond a semitone", () => {
@@ -725,6 +819,86 @@ describe("degreeOf", () => {
         expect(degreeOf(p, fifths).degree).toBe(expected);
       }
     }
+  });
+});
+
+describe("the keyboard's degree column", () => {
+  const whites = (from: number) =>
+    Array.from({ length: 12 }, (_, i) => from + i).filter((p) =>
+      [0, 2, 4, 5, 7, 9, 11].includes(p % 12),
+    );
+
+  it("counts the white keys 1 to 7 from the tonic's letter, in every key but the extremes", () => {
+    for (let fifths = -5; fifths <= 5; fifths++) {
+      const digits = whites(60).map((p) => whiteKeyDegree(p, fifths));
+      // Seven white keys, seven different digits.
+      expect([...digits].sort(), `fifths ${fifths}`).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      // And they climb by one from wherever the tonic's letter is.
+      digits.forEach((d, i) => expect(d, `fifths ${fifths}`).toBe(((digits[0] - 1 + i) % 7) + 1));
+    }
+  });
+
+  it("gives a white key outside the key its own letter's digit, not a neighbour's", () => {
+    // E major. The F key is the F♯ beside it lowered — the 2 — though the
+    // note F♮ on its own is spelled E♯, the raised 1.
+    expect(degreeOf(65, 4)).toEqual({ degree: 1, alter: 1 });
+    expect(whiteKeyDegree(65, 4)).toBe(2);
+    // A♭ major: B♮ on its own is C♭, the lowered 3; the B key is the 2.
+    expect(degreeOf(71, -4)).toEqual({ degree: 3, alter: -1 });
+    expect(whiteKeyDegree(71, -4)).toBe(2);
+  });
+
+  it("lets the scale claim a white key under another letter", () => {
+    // F♯ major's seventh degree is E♯, and the key that plays it is F.
+    expect(whiteKeyDegree(65, 6)).toBe(7);
+    // G♭ major's fourth is C♭, played on B.
+    expect(whiteKeyDegree(71, -6)).toBe(4);
+  });
+});
+
+describe("nameOf and noteNameIn", () => {
+  it("names a written note by its letter and an ASCII mark", () => {
+    expect(nameOf(spell(60, 0))).toBe("C");
+    expect(nameOf(spell(61, 0))).toBe("C#");
+    expect(nameOf(spell(63, 0))).toBe("Eb");
+    expect(nameOf(spell(63, 0), true)).toBe("Eb4");
+  });
+
+  it("counts the octave by the written letter", () => {
+    // B♯ and C♭ sit across the octave line from the key that plays them.
+    expect(nameOf({ step: -2, alter: -1 }, true)).toBe("Cb4"); // sounds B3
+    expect(nameOf({ step: -3, alter: 1 }, true)).toBe("B#3"); // sounds C4
+  });
+
+  it("names a black key in the key the piece is in", () => {
+    // Three flats: the keys a bare number calls D#, G# and A#.
+    expect(noteNameIn(63, -3)).toBe("Eb4");
+    expect(noteNameIn(68, -3)).toBe("Ab4");
+    expect(noteNameIn(70, -3)).toBe("Bb4");
+    // Four sharps.
+    expect(noteNameIn(66, 4)).toBe("F#4");
+    expect(noteNameIn(63, 4)).toBe("D#4");
+  });
+
+  it("takes the music's own writing of a black key over the key's habit", () => {
+    // C major calls the key G♯ left to itself; a piece that writes it A♭ has an A♭ key.
+    expect(noteNameIn(68, 0)).toBe("G#4");
+    expect(noteNameIn(68, 0, { step: 3, alter: -1 })).toBe("Ab4");
+  });
+
+  it("calls a white key by its own letter, whatever is written on it", () => {
+    // In every key: the same name a bare MIDI number has.
+    for (let fifths = -7; fifths <= 7; fifths++) {
+      for (let p = 21; p <= 108; p++) {
+        if (![0, 2, 4, 5, 7, 9, 11].includes(p % 12)) continue;
+        expect(noteNameIn(p, fifths), `${p} in ${fifths}`).toBe(noteName(p));
+      }
+    }
+    // E major spells C♮ as B♯ on its own, a letter and an octave away: the key is C4.
+    expect(nameOf(spell(60, 4), true)).toBe("B#3");
+    expect(noteNameIn(60, 4)).toBe("C4");
+    // And the F key stays F under a bar that writes its note as E♯.
+    expect(noteNameIn(65, 2, { step: 0, alter: 1 })).toBe("F4");
   });
 });
 

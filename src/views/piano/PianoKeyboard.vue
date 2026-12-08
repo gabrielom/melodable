@@ -6,11 +6,11 @@
  * up with the canvas above it.
  */
 import { computed } from "vue";
-import { keyGeometry, isWhiteKey, noteName, normalizeRange } from "@/engine/pitch";
+import { keyGeometry, isWhiteKey, normalizeRange } from "@/engine/pitch";
 import { PALETTE } from "@/engine/theme";
 import { useSettings } from "@/stores/settings";
 import type { RatingPop } from "@/composables/useTrainer";
-import { degreeOf } from "@/engine/notation";
+import { noteNameIn, whiteKeyDegree } from "@/engine/notation";
 
 const settings = useSettings();
 /** Rating colours follow the active theme. */
@@ -26,6 +26,11 @@ const props = withDefaults(
     pops?: RatingPop[];
     /** The pitches this lesson actually asks for. Only these are named. */
     used?: number[];
+    /**
+     * What each of those keys is called, a black key as the lesson writes it
+     * — `Eb4` in a piece in three flats, where it used to be `D#4`.
+     */
+    names?: ReadonlyMap<number, string>;
     /** Stand the keyboard on its side, for the horizontal roll. */
     rotated?: boolean;
     /** Name keys by degree as well as by letter (handoff 11 §1.1). */
@@ -79,8 +84,11 @@ function blackStyle(n: number) {
  * Rotated only. Standing up, a white key is 14px wide with the note name
  * already in it, and no frame draws a second label there.
  */
-const degreeDigit = (n: number): string =>
-  String(degreeOf(n, props.keyFifths ?? 0).degree);
+const degreeDigit = (n: number): string => String(whiteKeyDegree(n, props.keyFifths ?? 0));
+
+/** A used key's name: as the lesson writes it, else as its key would. */
+const labelOf = (n: number): string =>
+  props.names?.get(n) ?? noteNameIn(n, props.keyFifths ?? 0);
 
 const flashColor = (n: number): string | null => {
   const pop = props.pops?.find((p) => p.lane === n);
@@ -111,7 +119,7 @@ const isUsed = (n: number) => usedSet.value.has(n);
       @pointerleave="emit('noteOff', n)"
     >
       <span v-if="degrees && rotated" class="deg">{{ degreeDigit(n) }}</span>
-      <span v-if="isUsed(n)" class="label">{{ noteName(n) }}</span>
+      <span v-if="isUsed(n)" class="label">{{ labelOf(n) }}</span>
     </button>
 
     <!-- black keys overlaid -->
@@ -125,7 +133,7 @@ const isUsed = (n: number) => usedSet.value.has(n);
       @pointerup="emit('noteOff', n)"
       @pointerleave="emit('noteOff', n)"
     >
-      <span v-if="isUsed(n)" class="label black-label">{{ noteName(n) }}</span>
+      <span v-if="isUsed(n)" class="label black-label">{{ labelOf(n) }}</span>
     </button>
   </div>
 </template>

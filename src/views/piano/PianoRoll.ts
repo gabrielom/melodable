@@ -34,8 +34,8 @@ import {
   paintWrong,
 } from "@/views/lane-geometry";
 import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame";
-import { countWhiteKeys, isWhiteKey, keyGeometry, pitchLetter, pitchClass } from "@/engine/pitch";
-import { degreeLabel } from "@/engine/notation";
+import { countWhiteKeys, isWhiteKey, keyGeometry, pitchClass } from "@/engine/pitch";
+import { degreeLabel, nameOf, spell } from "@/engine/notation";
 
 /**
  * No gutter: the rotated keyboard sits beside the roll and names the pitches,
@@ -121,9 +121,17 @@ const INK = { dark: "#08131a", light: "#f2f2f2" } as const;
  * One function so the two orientations cannot drift apart, and so the shape of
  * the string is the same either way — a character and an optional mark, which
  * is exactly what `label` already knows how to set.
+ *
+ * **As the music writes it** (`LaneFrame.spelt`), which is the staff's own
+ * answer: the roll said `D#` for every E♭ of a piece in three flats, and `5#`
+ * for the A♭ of an F minor bar the sheet beside it had just drawn as a flat.
+ * A note the frame has no writing for is named on its own.
  */
-function noteLabelOf(f: LaneFrame, pitch: number): string {
-  return f.labelMode === "degree" ? degreeLabel(pitch, f.keyFifths) : pitchLetter(pitch);
+function noteLabelOf(f: LaneFrame, inst: LaneFrame["instances"][number]): string {
+  const written = f.spelt?.[inst.index];
+  return f.labelMode === "degree"
+    ? degreeLabel(inst.lane, f.keyFifths, written?.step)
+    : nameOf(written ?? spell(inst.lane, f.keyFifths));
 }
 
 export class PianoRoll implements LaneRenderer {
@@ -273,7 +281,7 @@ export class PianoRoll implements LaneRenderer {
         const x = g.x + (g.width - d) / 2;
         this.note(f, x, y - d / 2, d, d, noteInk(f, inst, this.rankOf(f, inst.lane)), d / 2);
         // Skipped when the circle is too small to hold the text.
-        if (d >= LABEL_MIN_W) this.label(f, noteLabelOf(f, inst.lane), x + d / 2, y);
+        if (d >= LABEL_MIN_W) this.label(f, noteLabelOf(f, inst), x + d / 2, y);
       }
     }
     this.endLabels();
@@ -388,7 +396,7 @@ export class PianoRoll implements LaneRenderer {
       const cy = rowY(inst.lane) + rowH / 2;
       const d = NOTE_DIAMETER;
       this.note(f, x - d / 2, cy - d / 2, d, d, noteInk(f, inst, this.rankOf(f, inst.lane)), d / 2);
-      this.label(f, noteLabelOf(f, inst.lane), x, cy);
+      this.label(f, noteLabelOf(f, inst), x, cy);
     }
     this.endLabels();
 
