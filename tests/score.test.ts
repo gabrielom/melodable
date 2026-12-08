@@ -483,3 +483,61 @@ describe("beams", () => {
     expect(s.beams[0].chords.every((i) => s.chords[i].figure === "eighth")).toBe(true);
   });
 });
+
+describe("the degree row", () => {
+  /** The row as it reads: one string of digits per struck beat. */
+  const row = (s: Score): string[] =>
+    s.degrees.map((d) => `${d.beat}:${d.parts.map((q) => q.label).join(" ")}`);
+
+  it("names what is struck at each beat, low to high", () => {
+    // C major, then its dominant: 1 3 5, and 5 7 2 read up from the G.
+    const s = write([n(60, 0, 2), n(64, 0, 2), n(67, 0, 2), n(67, 2, 2), n(71, 2, 2), n(74, 2, 2)]);
+    expect(row(s)).toEqual(["0:1 3 5", "2:5 7 2"]);
+  });
+
+  it("names each degree once, however many octaves it is struck in", () => {
+    // A montuno's chord: both hands, the same three notes an octave apart.
+    const notes = [48, 51, 55].flatMap((lane) => [n(lane, 0, 0.5, "L"), n(lane + 12, 0, 0.5, "R")]);
+    const s = write(notes, { keyFifths: -3, staves: GRAND });
+    // C minor in three flats: 6 1 3 of E♭.
+    expect(row(s)).toEqual(["0:6 1 3"]);
+    // Each named for the lowest note that has it.
+    expect(s.degrees[0].parts.map((q) => notes[q.note].lane)).toEqual([48, 51, 55]);
+  });
+
+  it("names a beat once for both staves", () => {
+    // The left hand's bass note and the right hand's third are one group.
+    const s = write([n(48, 0, 1, "L"), n(64, 0, 1, "R"), n(67, 0, 1, "R")], { staves: GRAND });
+    expect(row(s)).toEqual(["0:1 3 5"]);
+  });
+
+  it("says nothing where a note is only held", () => {
+    // A note tied over the barline is struck once.
+    const s = write([n(60, 3, 2), n(64, 5, 1)], { loopBeats: 8 });
+    expect(row(s)).toEqual(["3:1", "5:3"]);
+  });
+
+  it("calls a note what the staff above it writes", () => {
+    // In C: the A♭ of an F minor bar is 6b, and the G♯ that leads to A is 5#.
+    expect(row(write([n(65, 0, 2), n(68, 0, 2), n(72, 0, 2)]))).toEqual(["0:4 6b 1"]);
+    expect(row(write([n(68, 0, 1), n(69, 1, 3)]))).toEqual(["0:5#", "1:6"]);
+  });
+
+  it("names a degree for the player's own note where the other hand has it too", () => {
+    // A right-hand step: the left hand's C is the app's, the right hand's is asked for.
+    const notes: ScoreNote[] = [
+      { ...n(48, 0, 1, "L"), accompaniment: true },
+      n(60, 0, 1, "R"),
+      n(64, 0, 1, "R"),
+    ];
+    const s = write(notes, { staves: GRAND });
+    expect(row(s)).toEqual(["0:1 3"]);
+    expect(s.degrees[0].parts.map((q) => q.note)).toEqual([1, 2]);
+    // With only the other hand on a degree, it is named for that hand's note.
+    const alone: ScoreNote[] = [{ ...n(43, 0, 1, "L"), accompaniment: true }, n(60, 0, 1, "R")];
+    expect(write(alone, { staves: GRAND }).degrees[0].parts).toEqual([
+      { label: "5", note: 0 },
+      { label: "1", note: 1 },
+    ]);
+  });
+});

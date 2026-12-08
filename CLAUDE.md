@@ -595,19 +595,24 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   it goes below `strayLine`, half way between where the two hands play.
   **A note is placed on its own staff, never on one ladder.** The staves of a
   grand staff are not diatonically continuous — E4 and A3 are four steps
-  apart but a whole staff apart on the page — so `CLEF_STEP_OFFSET` (12 for
+  apart but five spaces apart on the page — so `CLEF_STEP_OFFSET` (12 for
   the bass clef, E4 over G2) rebases a note into its own staff's coordinates
   and *everything* under it works there unchanged: ledgers, the accidental,
-  the stem's direction, the degree row's collision test. The whole system is
-  **centred as one**, so a second staff lifts the first rather than pushing
-  the music off the bottom.
+  the stem's direction. The whole system is **centred as one**, so a second
+  staff lifts the first rather than pushing the music off the bottom — unless
+  the score itself would leave the field (the degree row's entry below).
+  **The staves are five spaces apart** (`GRAND_GAP`). It was four, one staff
+  height; the printed Lavoe transcription sets its staves 5.7 and 5.8 apart
+  on the systems measured, and in the middle of every bar of a montuno the
+  left hand reaches three spaces above its staff while the right hand's
+  down-stems and their beam hang under the other. At four they met.
   **A stem belongs to one staff.** Two hands strike together constantly, so
   keying a column on the beat alone made those notes one chord: a single stem
   ran from the right hand's head down through the gap into the left hand's,
   and a beam joined them across it. The score writes each staff on its own —
   chords, beams, rests and accidentals all belong to one — and only the
   **degree row spans both**, because it names what is *struck* and not what
-  is written where — a two-hand unison rightly shows both digits.
+  is written where.
   Barlines and the playhead span the system; beat hairlines do too, which is
   why a grand staff can look "continuous" in a screenshot when the staves are
   in fact a clean `GRAND_GAP` apart. Measure before believing it.
@@ -615,6 +620,36 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   (`bassSignatureMarks`), which keeps every accidental on the staff up to six
   either way; the seventh flat lands a space under the bottom line and is left
   there, no lesson having ever derived it.
+- **A barline stands before its bar's first note; the hairline is what
+  stands on the beat.** Both used to be drawn at the bar's first beat, so
+  every barline ran straight through the note it introduces — the one thing
+  on the staff no printed page does. They are different things. A hairline is
+  **time**: on every beat, the first of the bar like any other, and the note
+  struck there is drawn on it. A barline is **notation**, and stands clear of
+  that note (`leadOf`). The distance is the page's, measured off the printed
+  Lavoe transcription (a 23.5px staff space at 300dpi): `1.23` spaces before
+  a plain notehead and `0.34` before an accidental's ink, which come to
+  nearly the same place — the accidental fits in the room a plain note
+  leaves.
+  **This staff cannot do the other half of what the page does**, which is
+  stretch the room before the line: a note is drawn where its beat is,
+  because the playhead is the grading line. So where the music before the
+  line leaves less room than that — quavers either side at the zoom's 34px —
+  the line stands **half way between the two inks** (`barlineLead`). And
+  where an accidental on the downbeat already meets the note before it, the
+  line goes down the seam between them: the least bad place for a line that
+  has to go somewhere, and the one spot where this still falls short of the
+  page. Don't fix that spot by moving a note or changing the zoom; the user
+  chose the existing spacing (`MIN_NOTE_GAP_PX`).
+  Where the ink stands either side of each barline is worked out **once per
+  score and zoom** (`barEdges`), never from what is on screen, so a line
+  keeps its place from the moment it scrolls in to the moment it leaves. A
+  flag and a tie do not hold the line off — a tie is meant to cross it — and
+  the count-in's bars, having no music, take the distance a plain note would.
+  **Where the run ends there is a final barline**, thin then thick in the
+  page's proportions (`FINAL_BAR_W`, `FINAL_BAR_GAP`); a loop region never
+  ends and has none. The chord ribbon's blocks stay on the beat: they are
+  time, like the hairlines.
 - **The hands are read off the music, not divided by a line** (`inferHands`).
   The user put the printed Lavoe transcription beside the sheet and asked for
   it "written the same way", and the parts they practise are Ableton clip
@@ -1114,15 +1149,53 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   staff line, which is right until the music goes under the staff: A3 puts its
   notehead *centre* 34px down, a pixel off the row's centre, so the note and
   the digit naming it are drawn on top of each other. `degreeRowDrop` keeps 35
-  unless the lesson's lowest note would collide, then moves the smallest amount
-  that clears — the same trade `sheetPxPerBeat` makes. **`DEGREE_CLEAR` is
-  3.5px because that is the gap 35 already leaves at C4**, one ledger down and
-  much the commonest note under the staff; deriving it that way means every
-  lesson the design drew stays exactly where it drew them, and the built-in
-  `First Chords` bottoms out on precisely C4 and does not move. Off the
-  *lesson's* lowest note (`hueOrder[0]`), never the lowest on screen: the row
-  has to hold still while the music scrolls, and one that jumped whenever a low
-  note came into view would be worse than one sitting on a notehead.
+  unless what the score writes under the staff would collide, then moves the
+  smallest amount that clears — the same trade `sheetPxPerBeat` makes.
+  **`DEGREE_CLEAR` is 3.5px because that is the gap 35 already leaves at C4**,
+  one ledger down and much the commonest note under the staff; deriving it
+  that way means every lesson the design drew stays exactly where it drew
+  them, and the built-in `First Chords` bottoms out on precisely C4 and does
+  not move.
+  **What the row clears is the score's lowest ink, not its lowest notehead**
+  (`reach`). Once a staff could hold two voices the lower one's stems point
+  down whatever its notes are, so a held middle C under a melody hangs three
+  and a half spaces under the staff with its ties beside it, and the row sat
+  across all of it — the last four bars of the imported Ave Maria arpeggio.
+  `reach` measures everything the score writes outside its staves (heads,
+  stems and their beams, ties, accidentals, dots, rests) with the functions
+  that draw them, once per score and zoom. The price is that one low passage
+  moves the row for the whole lesson; a row that moved only while the passage
+  was on screen would be worse. Off the whole score, never what is on screen:
+  the row has to hold still while the music scrolls.
+  **The system is placed by the same measure.** Centred in the field, unless
+  the score's highest ink, its lowest or the degree row would leave it — a
+  part four ledger lines above its staff had its top notes cut off at the
+  window's floor. Then it moves the least that keeps them in
+  (`SYSTEM_MARGIN`), and where the field cannot hold everything it centres
+  what there is. A loop region is a score of its own, so the staff and the
+  row can sit a little differently in a region than in the whole lesson;
+  they never move within a run.
+- **The degree row is written by the score and set once for the lesson.**
+  `Score.degrees` is a group for every struck beat: what is struck there on
+  either staff, low to high, **each degree once**, named as the staff above
+  spells it. The row named every note until it was put beside a montuno,
+  which doubles each note at the octave in both hands: six digits on every
+  quaver, on beats 34px apart, each group printed over the next. The octave
+  is on the staff above; what the row adds is the degree, and `6 1 3` says
+  everything `6 1 3 6 1 3` did. (It reverses an earlier line here, that a
+  two-hand unison rightly shows both digits.) A degree is named for the
+  lowest note that has it — in a one-hand step, the lowest the player is
+  asked for — and wears that note's hue.
+  **How it is set is `degreeRowFit`**: the design's 12px digits 4px apart
+  wherever every beat's group stands clear of the next, which is every lesson
+  the design drew, and otherwise the least squeeze that clears — the gap
+  between a chord's digits first, down to 2px, and only then the type, down
+  to 9px. **One setting for the whole row**, off the whole pattern: digits
+  that tightened only where the music was dense would read as two kinds of
+  label. The Lavoe intro's `3 5# 7` on each quaver sets its row at about
+  10px. Past the floor the row is left to collide; nothing readable is
+  smaller. Not designed — the frames draw one digit a beat — so this wants
+  drawing like the calibration dialog does.
 - **What a note is worth on the staff comes from its written length, never
   from the gap to the next onset.** `TargetNote` carries **two** lengths:
   `duration`, which answers "is this a hold and how long must I keep it down"

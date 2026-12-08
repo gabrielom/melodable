@@ -26,6 +26,8 @@ import {
   whiteKeyDegree,
   fifthsOf,
   degreeRowDrop,
+  degreeRowFit,
+  barlineLead,
   CLEF_STEP_OFFSET,
   bassSignatureMarks,
   keyName,
@@ -1077,9 +1079,10 @@ describe("beamGroups", () => {
 });
 
 describe("degreeRowDrop", () => {
-  // The renderer's own numbers: half a 17px staff space, the handoff's 35px
-  // drop, its own 3.5px of clearance and a 12px digit.
-  const drop = (step: number) => degreeRowDrop(step, 8.5, 35, 3.5, 12);
+  // The renderer's own numbers: the handoff's 35px drop, its own 3.5px of
+  // clearance and a 12px digit, under a staff whose half space is 8.5px. What
+  // the row clears here is a notehead at `step`: its bottom edge is the ink.
+  const drop = (step: number) => degreeRowDrop(Math.max(0, (1 - step) * 8.5), 35, 3.5, 12);
 
   it("leaves the row where the handoff puts it when the music stays clear", () => {
     // Everything from C4 up, C4 included — its head bottoms out 25.5px down
@@ -1113,6 +1116,119 @@ describe("degreeRowDrop", () => {
 
   it("is never above the handoff's own drop, however high the music sits", () => {
     for (const step of [10, 14, 20]) expect(drop(step)).toBe(35);
+  });
+
+  it("clears whatever hangs lowest, not only a notehead", () => {
+    // A lower voice's middle C: the head ends 25.5px down and the row would
+    // stay, but its stem goes on to 76 — and the row goes under that.
+    expect(degreeRowDrop(76, 35, 3.5, 12)).toBeCloseTo(76 + 3.5 + 6, 6);
+  });
+});
+
+describe("degreeRowFit", () => {
+  // The renderer's own numbers: the design's 12px digits 4px apart, squeezed
+  // no further than 9px and 2px, in a face whose characters are 0.6 of its
+  // size wide, at the zoom's 34 pixels between the closest two beats.
+  const ideal = { size: 12, gap: 4 };
+  const least = { size: 9, gap: 2 };
+  const fit = (groups: { beat: number; count: number; chars: number }[], pxPerBeat = 68) =>
+    degreeRowFit(groups, 4, pxPerBeat, 0.6, ideal, least);
+  /** A group of `count` digits, `sharps` of them with an accidental after. */
+  const at = (beat: number, count: number, sharps = 0) => ({ beat, count, chars: count + sharps });
+  /** How much clear space a setting leaves between two neighbouring groups. */
+  const clear = (
+    s: { size: number; gap: number },
+    a: { count: number; chars: number },
+    b: { count: number; chars: number },
+    apart: number,
+  ) => {
+    const width = (g: { count: number; chars: number }) =>
+      g.chars * 0.6 * s.size + (g.count - 1) * s.gap;
+    return apart - (width(a) + width(b)) / 2;
+  };
+
+  it("is the design's own setting wherever the digits have room", () => {
+    // A melody in quavers: one digit a beat, 34px apart.
+    expect(fit([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((b) => at(b, 1)))).toEqual(ideal);
+    // Triads a beat apart, which is what the design drew.
+    expect(fit([0, 1, 2, 3].map((b) => at(b, 3)))).toEqual(ideal);
+    // Nothing struck at all.
+    expect(fit([])).toEqual(ideal);
+  });
+
+  it("closes a chord's digits up before it touches the type", () => {
+    // A triad on each quaver: `3 6 1` is 29.6px wide at the design's setting
+    // and the next one starts 34px on — one long number. The gap gives.
+    const s = fit([at(0, 3), at(0.5, 3)]);
+    expect(s.size).toBe(12);
+    expect(s.gap).toBeLessThan(4);
+    expect(s.gap).toBeGreaterThanOrEqual(2);
+    // And what it gives is exactly enough: half the type's size between them.
+    expect(clear(s, at(0, 3), at(0.5, 3), 34)).toBeCloseTo(6, 6);
+  });
+
+  it("only then sets the type smaller", () => {
+    // `3 5# 7` on each quaver — the dominant of a minor key, which is in every
+    // other bar of the montuno this was written for. No gap is small enough.
+    const s = fit([at(0, 3, 1), at(0.5, 3, 1)]);
+    expect(s.gap).toBe(2);
+    expect(s.size).toBeLessThan(12);
+    expect(s.size).toBeGreaterThan(9);
+    expect(clear(s, at(0, 3, 1), at(0.5, 3, 1), 34)).toBeCloseTo(s.size / 2, 6);
+  });
+
+  it("is one setting for the whole row, decided by its tightest place", () => {
+    // Fifteen bars of crotchets and one pair of crowded quavers: the row is
+    // set for the pair, everywhere.
+    const tight = fit([at(0, 3, 1), at(0.5, 3, 1)]);
+    expect(fit([at(0, 1), at(1, 1), at(2, 3, 1), at(2.5, 3, 1), at(3, 1)])).toEqual(tight);
+  });
+
+  it("counts the pattern's last beat against its first, which follows it", () => {
+    // A chord on the last quaver and one on the downbeat are neighbours every
+    // time the pattern comes round.
+    const wrapped = fit([at(0, 3), at(3.5, 3)]);
+    expect(wrapped).toEqual(fit([at(0, 3), at(0.5, 3)]));
+    // One chord in a four-beat pattern has only itself to clear, four beats on.
+    expect(fit([at(0, 5, 2)])).toEqual(ideal);
+  });
+
+  it("stops at the least readable setting and lets the row collide", () => {
+    // Six digits on each quaver do not fit at any size worth reading.
+    expect(fit([at(0, 6, 2), at(0.5, 6, 2)])).toEqual(least);
+  });
+});
+
+describe("barlineLead", () => {
+  it("stands at the page's distance where the music before it leaves room", () => {
+    // A crotchet before the barline: its ink ends 58px back.
+    expect(barlineLead(31.7, 9.9, 58)).toBe(31.7);
+    // Nothing before it at all — the count-in, or the run's first bar.
+    expect(barlineLead(31.7, 9.9, Infinity)).toBe(31.7);
+  });
+
+  it("stands half way between the two inks where it does not", () => {
+    // Quavers either side at the zoom's 34px: one head ends 24.1px back and
+    // the next starts 9.9px back, and the line splits what is between them.
+    expect(barlineLead(31.7, 9.9, 24.1)).toBeCloseTo(17, 6);
+    // Which is always clear of both.
+    const lead = barlineLead(31.7, 9.9, 24.1);
+    expect(lead).toBeGreaterThan(9.9);
+    expect(lead).toBeLessThan(24.1);
+  });
+
+  it("never stands further off than the page's distance", () => {
+    for (const room of [40, 63.4, 80, 500]) {
+      expect(barlineLead(31.7, 9.9, room)).toBeLessThanOrEqual(31.7);
+    }
+    // The changeover is where half way *is* that distance.
+    expect(barlineLead(31.7, 9.9, 53.5)).toBeCloseTo(31.7, 6);
+  });
+
+  it("takes the seam where the two inks already meet", () => {
+    // An accidental reaching 30px back from a downbeat whose neighbour's head
+    // ends 24px back: they overlap, and the line goes down the middle of it.
+    expect(barlineLead(38, 30, 24)).toBe(27);
   });
 });
 

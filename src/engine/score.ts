@@ -35,11 +35,13 @@ import {
   FIGURE_BEATS,
   barAccidentals,
   beamGroups,
+  degreeLabel,
   figureFor,
   silenceRests,
   stemsUp,
   type Clef,
   type Figure,
+  type Spelling,
 } from "./notation";
 import { spellNotes } from "./spelling";
 
@@ -52,6 +54,8 @@ export interface ScoreNote {
   /** The length the clip carries, in beats; 0 when it carries none. */
   written: number;
   hand?: Hand;
+  /** The other hand of a one-hand step: written, and not asked for. */
+  accompaniment?: boolean;
 }
 
 /** One notehead. */
@@ -159,12 +163,26 @@ export interface ScoreRest {
   wholeBar: boolean;
 }
 
+/** What the degree row says under one beat. */
+export interface ScoreDegrees {
+  /** The beat they are struck at. */
+  beat: number;
+  /**
+   * Each degree struck there, on either staff, **once**, low to high: what it
+   * is called, and the note it is named for — the lowest struck with it that
+   * the player is asked for, or failing one the lowest there is.
+   */
+  parts: { label: string; note: number }[];
+}
+
 export interface Score {
   clefs: readonly Clef[];
   /** In time order. */
   chords: ScoreChord[];
   beams: ScoreBeam[];
   rests: ScoreRest[];
+  /** The degree row, a group for every beat something is struck at, in time order. */
+  degrees: ScoreDegrees[];
   /** The distinct beats something is drawn at, ascending — what the zoom has to keep apart. */
   beats: number[];
   /** The pattern's length. Everything above repeats every this many beats. */
@@ -629,11 +647,51 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
     chords,
     beams,
     rests,
+    degrees: writeDegrees(chords, notes, spelt, keyFifths),
     beats: [...new Set([...chords.map((c) => c.beat), ...rests.map((r) => r.beat)])].sort(
       (x, y) => x - y,
     ),
     loopBeats,
   };
+}
+
+/**
+ * The degree row: what is struck at each beat, named by degree.
+ *
+ * The row names what is **struck**, on either staff — it is not written on
+ * one — as the staff above spells it: a head on A's line with a flat is `6b`
+ * and the same key written as G♯ is `5#`.
+ *
+ * **Each degree once.** A montuno doubles every note at the octave in both
+ * hands; named note for note that is six digits on each quaver, which do not
+ * fit between one quaver and the next at any size worth reading. The octave
+ * is on the staff above. What the row adds is the degree, and `6 1 3` says
+ * everything `6 1 3 6 1 3` did.
+ */
+function writeDegrees(
+  chords: readonly ScoreChord[],
+  notes: readonly ScoreNote[],
+  spelt: readonly Spelling[],
+  keyFifths: number,
+): ScoreDegrees[] {
+  const struck: { beat: number; notes: number[] }[] = [];
+  for (const c of chords) {
+    if (!c.struck) continue;
+    let at = struck[struck.length - 1];
+    if (!at || c.beat - at.beat > EPS) struck.push((at = { beat: c.beat, notes: [] }));
+    at.notes.push(...c.heads.map((h) => h.note));
+  }
+  return struck.map(({ beat, notes: here }) => {
+    const parts: { label: string; note: number }[] = [];
+    for (const note of here.sort((a, b) => notes[a].lane - notes[b].lane || a - b)) {
+      const label = degreeLabel(notes[note].lane, keyFifths, spelt[note].step);
+      const named = parts.find((q) => q.label === label);
+      if (!named) parts.push({ label, note });
+      // Named for a note the other hand plays, and this one is the player's own.
+      else if (notes[named.note].accompaniment && !notes[note].accompaniment) named.note = note;
+    }
+    return { beat, parts };
+  });
 }
 
 /**

@@ -93,6 +93,13 @@ export const WHOLE_NOTE_EM = { dx: 0.257, halfWidth: 0.207 } as const;
  * not: its bowl hangs below a stem that rises out of the way, so centring it
  * like the others lifts it off its own line.
  */
+/**
+ * How far right of its pen an accidental's ink starts — its left bearing, the
+ * same `0.05em` for all three. What stands clear of an accidental stands
+ * clear of its ink.
+ */
+export const ACCIDENTAL_EM_BEARING = 0.05;
+
 export const ACCIDENTAL_EM_CENTRE = {
   sharp: 0.134,
   natural: 0.134,
@@ -984,31 +991,116 @@ function joinEighths(
 }
 
 /**
- * How far below the bottom staff line the degree row sits.
+ * How far below the bottom staff line the degree row's centre sits.
  *
- * Handoff 11 §1.2 puts it 35px down, and that is where it goes when the music
- * leaves room. A note a few ledger lines below the staff does not: A3 puts its
- * notehead *centre* 34px down, a pixel off the row's own centre, so the note
- * and the digit naming it are drawn on top of each other.
+ * Handoff 11 §1.2 puts it 35px down (`drop`), and that is where it goes when
+ * the music leaves room. Music under the staff does not: A3 puts its notehead
+ * *centre* 34px down, a pixel off the row's own centre, so the note and the
+ * digit naming it are drawn on top of each other. Then the row moves the
+ * least that clears.
  *
- * Read off the *lesson's* lowest step, never the lowest on screen: the row has
- * to hold still while the music scrolls past it, and one that jumped whenever
- * a low note came into view would be worse than one sitting on a notehead.
+ * `ink` is how far below the bottom line the score's writing reaches: its
+ * lowest notehead, and what hangs from one — a tie curving under it, the stem
+ * of a lower voice, a rest moved down out of another voice's way.
+ *
+ * Off the whole score, never what is on screen: the row has to hold still
+ * while the music scrolls past it, and one that jumped whenever a low note
+ * came into view would be worse than one sitting on a notehead.
  *
  * Same trade `sheetPxPerBeat` makes — the design's number unless the material
  * collides with it, then the smallest move that clears.
  */
-export function degreeRowDrop(
-  lowestStep: number,
-  halfSpace: number,
-  drop: number,
-  clear: number,
-  size: number,
-): number {
-  // The bottom edge of the lowest notehead. Its ledger line sits at the head's
-  // own step or above it, so the head is what governs.
-  const ink = -lowestStep * halfSpace + halfSpace;
+export function degreeRowDrop(ink: number, drop: number, clear: number, size: number): number {
   return Math.max(drop, ink + clear + size / 2);
+}
+
+/** How the degree row is set: the size of its digits, and the gap between one beat's. */
+export interface DegreeSetting {
+  size: number;
+  gap: number;
+}
+
+/**
+ * The least clear space between one beat's digits and the next beat's, as a
+ * share of the type size. A row whose groups stand no further apart than
+ * their own digits do is one long number.
+ */
+const DEGREE_APART = 0.5;
+
+/**
+ * How the sheet's degree row is set for one score at one zoom.
+ *
+ * The design's own figures (`ideal`) wherever every beat's digits stand clear
+ * of the next beat's, which is every lesson the design drew. Where they would
+ * not — a chord on each quaver, at the zoom's 34 pixels — the row gives the
+ * least that clears: first the gap between a chord's digits, down to
+ * `least.gap`, and only then the size of the type, down to `least.size`.
+ * Past that it is left to collide; nothing readable is smaller.
+ *
+ * **One setting for the whole row**, off the whole pattern and never what is
+ * on screen: digits that tightened where the music was dense and loosened
+ * where it was not would read as two kinds of label, and a row whose type
+ * changed size as a chord scrolled in would be worse than either. The same
+ * trade `sheetPxPerBeat` and `degreeRowDrop` make.
+ *
+ * `groups` is each struck beat in time order — how many digits it has and how
+ * many characters they come to — and `advance` one character's width as a
+ * share of the type size (the row is set in a monospace face). The pattern
+ * repeats, so its last group also has to clear its first.
+ */
+export function degreeRowFit(
+  groups: readonly { beat: number; count: number; chars: number }[],
+  loopBeats: number,
+  pxPerBeat: number,
+  advance: number,
+  ideal: DegreeSetting,
+  least: DegreeSetting,
+): DegreeSetting {
+  // Per neighbouring pair: `size * a + gap * b <= apart` is what clearing means.
+  const pairs = groups.map((g, i) => {
+    const next = groups[(i + 1) % groups.length];
+    const wrap = i + 1 === groups.length ? loopBeats : 0;
+    return {
+      apart: (next.beat + wrap - g.beat) * pxPerBeat,
+      a: (advance * (g.chars + next.chars)) / 2 + DEGREE_APART,
+      b: (g.count + next.count - 2) / 2,
+    };
+  });
+  const fits = (s: DegreeSetting) => pairs.every((p) => s.size * p.a + s.gap * p.b <= p.apart + 1e-9);
+  if (fits(ideal)) return ideal;
+
+  const gap = Math.min(
+    ideal.gap,
+    ...pairs.filter((p) => p.b > 0).map((p) => (p.apart - ideal.size * p.a) / p.b),
+  );
+  if (gap >= least.gap) return { size: ideal.size, gap };
+
+  const size = Math.min(ideal.size, ...pairs.map((p) => (p.apart - least.gap * p.b) / p.a));
+  return { size: Math.max(least.size, size), gap: least.gap };
+}
+
+// --------------------------------------------------------------- barlines
+
+/**
+ * How far before its bar's first beat a barline stands, in pixels from that
+ * beat's column to the line's centre.
+ *
+ * A barline is not *on* the downbeat — the first note of the bar is. The page
+ * sets the line a fixed distance before that note (`ideal`) and lets the room
+ * before it stretch. This staff cannot stretch: a note is drawn where its
+ * beat is, because the playhead is the grading line. So the line takes the
+ * page's distance where the music before it leaves room, and otherwise
+ * stands **half way between** the two things it separates.
+ *
+ * `ink` is how far left of the column the bar's first ink reaches (a head's
+ * edge, or its accidental), and `room` how far back the ink before the
+ * barline ends — both from the column, in pixels. With nothing before it
+ * (`Infinity`) the line is at `ideal`. Where the two inks already meet or
+ * overlap, half way is the seam between them, which is the least bad place
+ * for a line that has to go somewhere.
+ */
+export function barlineLead(ideal: number, ink: number, room: number): number {
+  return Math.min(ideal, (ink + room) / 2);
 }
 
 // ------------------------------------------------------------------- zoom
