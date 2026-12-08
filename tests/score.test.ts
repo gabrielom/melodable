@@ -196,12 +196,12 @@ describe("a staff's rhythm", () => {
   it("writes a silent bar as a bar's rest, and says that is what it is", () => {
     const s = write([n(60, 0, 4)], { loopBeats: 12 });
     expect(s.rests).toEqual([
-      { staff: 0, beat: 4, figure: "whole", shift: 0, wholeBar: true },
-      { staff: 0, beat: 8, figure: "whole", shift: 0, wholeBar: true },
+      { staff: 0, beat: 4, figure: "whole", shift: 0, wholeBar: true, accompaniment: false },
+      { staff: 0, beat: 8, figure: "whole", shift: 0, wholeBar: true, accompaniment: false },
     ]);
     // A rest inside a bar that has notes is an ordinary one.
     expect(write([n(60, 0, 2)]).rests).toEqual([
-      { staff: 0, beat: 2, figure: "half", shift: 0, wholeBar: false },
+      { staff: 0, beat: 2, figure: "half", shift: 0, wholeBar: false, accompaniment: false },
     ]);
   });
 
@@ -370,7 +370,9 @@ describe("two hands", () => {
       staves: GRAND,
       loopBeats: 8,
     });
-    expect(s.rests).toEqual([{ staff: 1, beat: 4, figure: "whole", shift: 0, wholeBar: true }]);
+    expect(s.rests).toEqual([
+      { staff: 1, beat: 4, figure: "whole", shift: 0, wholeBar: true, accompaniment: false },
+    ]);
   });
 });
 
@@ -541,3 +543,30 @@ describe("the degree row", () => {
     ]);
   });
 });
+
+describe("the other hand's silences", () => {
+  const theirs = (lane: number, beat: number, written: number): ScoreNote => ({
+    ...n(lane, beat, written, "L"),
+    accompaniment: true,
+  });
+  const quiet = (s: Score, staff: number): boolean[] =>
+    s.rests.filter((r) => r.staff === staff).map((r) => r.accompaniment);
+
+  it("are that hand's, on the staff it has to itself", () => {
+    // A right-hand step: both hands rest on beat two, and the left hand's bar
+    // two is empty. The left hand's rests are marked; the right hand's are not.
+    const s = write(
+      [n(72, 0, 1, "R"), n(72, 2, 2, "R"), n(72, 4, 4, "R"), theirs(48, 0, 1), theirs(48, 2, 2)],
+      { staves: GRAND, loopBeats: 8 },
+    );
+    expect(quiet(s, 0)).toEqual([false]);
+    expect(quiet(s, 1)).toEqual([true, true]);
+    expect(s.rests.filter((r) => r.staff === 1).map((r) => r.wholeBar)).toEqual([false, true]);
+  });
+
+  it("are nobody's in a lesson played with both hands", () => {
+    const s = write([n(72, 0, 1, "R"), n(48, 0, 1, "L")], { staves: GRAND });
+    expect(s.rests.every((r) => !r.accompaniment)).toBe(true);
+  });
+});
+

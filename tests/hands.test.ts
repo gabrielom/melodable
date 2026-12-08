@@ -263,7 +263,7 @@ describe("the other hand of a one-hand step", () => {
       for (const colourMode of ["all", "results", "mono"] as const) {
         const f = { palette: PALETTE[theme], instrument: "piano" as const, countIn: false, colourMode };
         expect(noteInk(f, { resolved: false, rating: null, accompaniment: true }, 2)).toBe(
-          PALETTE[theme].txt3,
+          PALETTE[theme].otherHand,
         );
       }
     }

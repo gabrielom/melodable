@@ -161,6 +161,11 @@ export interface ScoreRest {
    * statement about the bar and nothing happens on the downbeat.
    */
   wholeBar: boolean;
+  /**
+   * A silence of the other hand's, in a one-hand step: its voice has nothing
+   * in this bar that the player is asked for. Drawn in that hand's ink.
+   */
+  accompaniment: boolean;
 }
 
 /** What the degree row says under one beat. */
@@ -423,6 +428,8 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
     notes.forEach((n, i) => {
       if (n.beat < loopBeats - EPS && staffOf(staves, n.hand, n.lane) === staff) mine.push(i);
     });
+    const theirs = (is: readonly number[]) =>
+      is.length > 0 && is.every((i) => notes[i].accompaniment === true);
 
     // What each note is worth: its written length, or — carrying none, like a
     // pad hit or a clip whose note-offs never came — the gap to the next onset.
@@ -465,7 +472,15 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
       const barStart = bar * beatsPerBar;
       const here = pieces[bar].sort((a, b) => a.beat - b.beat);
       if (here.length === 0) {
-        rests.push({ staff, beat: barStart, figure: "whole", shift: 0, wholeBar: true });
+        // An empty bar is the staff's own silence, and the staff is one hand's.
+        rests.push({
+          staff,
+          beat: barStart,
+          figure: "whole",
+          shift: 0,
+          wholeBar: true,
+          accompaniment: theirs(mine),
+        });
         continue;
       }
       const used = [0, 1].filter((v) => here.some((p) => p.group.voice === v));
@@ -485,6 +500,7 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
         const voiceDrafts: Draft[] = [];
         // The silences around this voice's notes, within the bar.
         const silent: ScoreRest[] = [];
+        const accompaniment = theirs(mineHere.flatMap((p) => p.group.notes));
         let cursor = barStart;
         const rest = (from: number, to: number) => {
           for (const r of silenceRests(from, to, beatsPerBar)) {
@@ -494,6 +510,7 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
               figure: r.figure,
               shift: role * VOICE_REST_SHIFT,
               wholeBar: false,
+              accompaniment,
             });
           }
         };

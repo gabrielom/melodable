@@ -1374,7 +1374,9 @@ export class SheetStaff implements LaneRenderer {
    * instance, because a rest is not a note: nothing spawns it, nothing scores
    * it, and it has no rating to wear. It takes `palette.txt` for the same
    * reason — a silence is notation, never a result, so it stays outside the
-   * two colour languages entirely.
+   * two colour languages entirely. The other hand's silences, in a one-hand
+   * step, are that hand's and take its ink: a staff of faint notes with
+   * black rests among them read as two parts.
    */
   private rests(
     f: LaneFrame,
@@ -1388,13 +1390,13 @@ export class SheetStaff implements LaneRenderer {
     sys: System,
   ): void {
     const ctx = this.ctx;
-    ctx.fillStyle = f.palette.txt;
     ctx.font = `${size}px ${MUSIC}`;
     for (const r of score.rests) {
       if (r.staff !== staff) continue;
       const beat = origin + r.beat;
       if (beat < from || beat > to) continue;
       const seat = REST_SEAT[r.figure];
+      ctx.fillStyle = r.accompaniment ? f.palette.otherHand : f.palette.txt;
       // A bar's rest sits in the middle of its bar, not on its first beat: it
       // says the whole bar is silent, and nothing happens on the downbeat.
       const x = xOfBeat(r.wholeBar ? beat + f.beatsPerBar / 2 : beat);
@@ -1452,13 +1454,17 @@ export class SheetStaff implements LaneRenderer {
       const total = widths.reduce((a, b) => a + b, 0) + gap * (group.parts.length - 1);
       let x = xOfBeat(beat) - total / 2;
       group.parts.forEach((q, i) => {
+        const inst = insts[q.note];
         // The note's own hue, walked toward the paper's opposite until it is
         // readable — a dimmed instrument tint on staff paper fails outright.
-        ctx.fillStyle = readableInk(
-          hueOf(f.palette, f.instrument, hues.get(insts[q.note].lane) ?? 0).full,
-          f.theme,
-          f.palette.lane,
-        );
+        // A degree only the other hand strikes is that hand's, and as faint.
+        ctx.fillStyle = inst.accompaniment
+          ? f.palette.otherHand
+          : readableInk(
+              hueOf(f.palette, f.instrument, hues.get(inst.lane) ?? 0).full,
+              f.theme,
+              f.palette.lane,
+            );
         ctx.fillText(q.label, x, sys.degreeRow);
         x += widths[i] + gap;
       });
@@ -1495,9 +1501,12 @@ export class SheetStaff implements LaneRenderer {
     return setting;
   }
 
-  /** The note under the playhead, before it has been judged. */
+  /**
+   * The note under the playhead, before it has been judged — a note to
+   * strike, so never one of the other hand's, which the app plays.
+   */
   private highlight(f: LaneFrame, g: PlacedHead): void {
-    if (g.inst.resolved) return;
+    if (g.inst.resolved || g.inst.accompaniment) return;
     if (Math.abs(g.inst.time - f.now) > f.secPerBeat * 0.25) return;
     const ctx = this.ctx;
     ctx.globalAlpha = HIGHLIGHT_ALPHA;

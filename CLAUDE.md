@@ -478,8 +478,24 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   `accompaniment`, so the lane, staff, key, hues and range are exactly the
   both-hands ones. The scorer never hits, misses or counts them; striking
   one near its time is `along` — no charge, **no dot** (it is not a mistake);
-  far from any note it is wrong as ever. `noteInk` greys it (`txt3`) in
-  every colour mode, the overview strip too. **Playback is in the guide's
+  far from any note it is wrong as ever. `noteInk` greys it
+  (`palette.otherHand`) in every colour mode, the overview strip too.
+  **That grey is fainter than any note still to be played** — the user's
+  answer to the question the first build left open. It wore `txt3`, the
+  quietest ink there was, and that is not quiet beside a *dimmed hue*:
+  against the lane bed `txt3` is 3.27:1 in dark where the dimmed hues run 1.5
+  to 2.3, so the hand nobody was playing was the loudest thing on the lane,
+  and one of the fourteen hues is a neutral grey (`stone`) it could not be
+  told from. `otherHand` is `txt3` carried 0.6 of the way to the bed
+  (`OTHER_HAND_FADE`, derived like the dimmed hues and canvas-only): half
+  way, by contrast, between the bed and the dimmed stone, about 1.5:1 from
+  each in both themes and under every dimmed hue. `tests/theme.test.ts` pins
+  both ends. On the sheet the whole of that hand takes it — stems, beams,
+  ties, accidentals, **its rests** (`ScoreRest.accompaniment`; faint notes
+  with black rests among them read as two parts) and its digits in the
+  degree row — and none of its notes is ringed at the playhead, the ring
+  being a cue to strike. The roll's letters fade with their notes, on
+  purpose. **Playback is in the guide's
   own voice** (`playNote` at 0.4 for 0.9s, the guide bus) so a one-hand step
   with nobody playing sounds exactly like the both-hands lesson with the
   guide up — the user heard the first version (louder, cut to written

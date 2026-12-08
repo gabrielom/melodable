@@ -305,7 +305,7 @@ export class Overview {
         // the other hand of a one-hand step is greyed here too, as `noteInk`
         // greys it there.
         ctx.fillStyle = t.accompaniment
-          ? p.txt3
+          ? p.otherHand
           : rating
             ? p.rating[rating]
             : hueOf(p, f.instrument, hueIndex(row)).dim;
