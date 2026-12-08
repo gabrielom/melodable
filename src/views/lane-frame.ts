@@ -10,7 +10,7 @@
  */
 
 import type { NoteInstance } from "@/engine/scoring";
-import type { Engraved, Rest } from "@/engine/notation";
+import type { Score } from "@/engine/score";
 import type { Palette, Theme } from "@/engine/theme";
 import type { InstrumentType } from "@/engine/types";
 import type { WrongMark } from "@/views/lane-geometry";
@@ -121,30 +121,22 @@ export interface LaneFrame {
   highNote: number;
 
   /**
-   * Sheet: the engraved value of each onset in the loop, keyed by beat.
+   * Sheet: the pattern written out as a score (`buildScore`) — its chords,
+   * ties, beams, rests, dots and accidentals — or null in the falling views,
+   * which have no use for one.
    *
-   * Computed from the whole lesson rather than from `instances`, which only
-   * carries what is on screen — a note's value depends on the gap to the note
-   * *after* it, and that one may not be visible yet.
+   * Worked out from the whole pattern and passed in, never read off
+   * `instances`: what a note is written as depends on its bar, its voice and
+   * its neighbours, and those are not all on screen. Each head names the note
+   * of the pattern it stands for, which is how the renderer finds the
+   * instance that inks it (`NoteInstance.index`) — so the score must be the
+   * score **of the pattern the instances were spawned from**.
    */
-  noteValues: ReadonlyMap<number, Engraved>;
-
+  score: Score | null;
   /**
-   * Sheet: the silences, as rests, **per staff** — index for index with
-   * `staves.clefs`.
-   *
-   * A list each because the hands rest independently — deriving one set from
-   * the merged onsets would only find the silences both hands happen to
-   * share. Computed once per lesson beside `noteValues`, and repeated per
-   * loop by the renderer the way the barlines are.
-   */
-  rests: readonly (readonly Rest[])[];
-  /** Sheet: the playing pattern's length, which is what a rest's beat is within. */
-  loopBeats: number;
-  /**
-   * Sheet: how many times the pattern plays — `Infinity` while looping. Rests
-   * are drawn for these passes only, never into the count-in before the run
-   * or past its end.
+   * Sheet: how many times the pattern plays — `Infinity` while looping. The
+   * score is drawn for these passes only, never into the count-in before the
+   * run or past its end.
    */
   passes: number;
 }

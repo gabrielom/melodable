@@ -311,6 +311,32 @@ const median = (sorted: readonly number[]): number =>
   sorted.length === 0 ? CENTRE : sorted[Math.floor((sorted.length - 1) / 2)];
 
 /**
+ * When a second hand is only a **guest** on the first one's staff: it plays in
+ * under an eighth of the clip's beats, and never further than two ledger lines
+ * from that staff.
+ *
+ * The imported Ave Maria arpeggio is one hand for seventy-two bars, and then
+ * holds a C under its last four — which takes a second hand, and that is all
+ * it takes it for. A staff of its own would be seventy-two bars of rests over
+ * a handful of notes, some of them four ledger lines above it. Written where
+ * the other hand already is, as a second voice, they are simply the held
+ * notes they are.
+ */
+const GUEST_SHARE = 1 / 8;
+const GUEST_LEDGERS = 2;
+
+/** The whole beats a set of notes sounds in. */
+function beatsOf(notes: readonly NoteEvent[]): Set<number> {
+  const out = new Set<number>();
+  for (const n of notes) {
+    const first = Math.floor(n.time + 1e-6);
+    const last = Math.max(first, Math.ceil(n.time + (n.duration ?? 0) - 1e-6) - 1);
+    for (let b = first; b <= last; b++) out.add(b);
+  }
+  return out;
+}
+
+/**
  * The staves a lesson is written on.
  *
  * **Two hands, two staves; one hand, one staff.** A piano part for both hands
@@ -320,6 +346,7 @@ const median = (sorted: readonly number[]): number =>
  * for fewer ledger lines (the treble on a tie): a melody that dips under
  * middle C stays on the treble staff with a ledger or two, and a bass line
  * gets the bass clef rather than a ladder of ledgers under the treble one.
+ * A hand that is only a guest (above) does not open a staff either.
  *
  * This used to be decided by range (two ledgers either side of the treble
  * staff), which is a property of the notes and not of how they are played: a
@@ -329,16 +356,27 @@ export function staffPlan(
   notes: readonly NoteEvent[],
   hands: readonly Hand[] = handsOf(notes),
 ): StaffPlan {
-  const left = notes.filter((_, i) => hands[i] === "L").map((n) => n.pitch);
-  const right = notes.filter((_, i) => hands[i] === "R").map((n) => n.pitch);
-  if (left.length > 0 && right.length > 0) {
-    left.sort((a, b) => a - b);
-    right.sort((a, b) => a - b);
-    return { clefs: ["treble", "bass"], strayLine: (median(left) + median(right)) / 2 };
-  }
   const all = notes.map((n) => n.pitch);
   const clef: Clef = ledgersIn(all, "bass") < ledgersIn(all, "treble") ? "bass" : "treble";
-  return { clefs: [clef], strayLine: CENTRE };
+  const one: StaffPlan = { clefs: [clef], strayLine: CENTRE };
+
+  const left = notes.filter((_, i) => hands[i] === "L");
+  const right = notes.filter((_, i) => hands[i] === "R");
+  if (left.length === 0 || right.length === 0) return one;
+
+  const sounding = beatsOf(notes).size;
+  for (const guest of [left, right]) {
+    const brief = beatsOf(guest).size < sounding * GUEST_SHARE;
+    const near = guest.every(
+      (n) => ledgerSteps(staffStep(n.pitch) + CLEF_STEP_OFFSET[clef]).length <= GUEST_LEDGERS,
+    );
+    if (brief && near) return one;
+  }
+  const pitches = (ns: readonly NoteEvent[]) => ns.map((n) => n.pitch).sort((a, b) => a - b);
+  return {
+    clefs: ["treble", "bass"],
+    strayLine: (median(pitches(left)) + median(pitches(right))) / 2,
+  };
 }
 
 /**

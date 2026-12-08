@@ -76,6 +76,37 @@ describe("lessonTargets", () => {
       { lane: 13, beat: 1, duration: 0, written: 0 },
     ]);
   });
+
+  it("keeps one note where a clip has the same one twice", () => {
+    // Two layers drawn on top of each other, as both imported I Follow Rivers
+    // clips have. A key is struck once: the strike takes one of the pair and
+    // the other was swept as a miss on every pass, however well it was played.
+    const doubled: Lesson = {
+      ...lesson,
+      instrument: "piano",
+      notes: [
+        { time: 0, pitch: 60, duration: 0.5 },
+        { time: 0, pitch: 60, duration: 2 },
+        { time: 0, pitch: 64, duration: 1 },
+        { time: 2, pitch: 60, duration: 1 },
+      ],
+    };
+    const targets = lessonTargets(doubled, (p) => p);
+    // One C at beat 0, as long as the longer of the two; the E beside it and
+    // the C two beats on are different notes and stay.
+    expect(targets).toEqual([
+      { lane: 60, beat: 0, duration: 2, written: 2 },
+      { lane: 64, beat: 0, duration: 1, written: 1 },
+      { lane: 60, beat: 2, duration: 1, written: 1 },
+    ]);
+
+    // And so a clean pass of it is a clean pass.
+    const scorer = new Scorer(targets);
+    scorer.spawnLoop(0, (_, beat) => 10 + beat);
+    for (const t of targets) expect(scorer.hit(t.lane, 10 + t.beat).kind).toBe("hit");
+    expect(scorer.sweepMisses(100)).toEqual([]);
+    expect(scorer.accuracy).toBe(1);
+  });
 });
 
 // one kick lane note per beat, spb = 0.5 (times 0, 0.5s style via timeOf below)
@@ -479,10 +510,18 @@ describe("previewInstances", () => {
     expect(out.every((i) => i.loopIndex === 0)).toBe(true);
   });
 
-  it("survives an endless run without hanging", () => {
+  it("fills the lane with an endless run, and stops there", () => {
+    // A loop region never ends: the lane shows as many passes as it has room
+    // for — ten of a four-beat pattern in forty beats, and the note that
+    // starts the eleventh on the window's edge.
     const out = previewInstances(pattern, 4, Infinity, SPB, 100, 40);
-    expect(out.length).toBeGreaterThan(0);
-    expect(out.every((i) => i.loopIndex === 0)).toBe(true);
+    expect(Math.max(...out.map((i) => i.loopIndex))).toBe(10);
+    expect(out.filter((i) => i.loopIndex === 10).map((i) => i.beat)).toEqual([0]);
+  });
+
+  it("numbers each instance by its place in the pattern", () => {
+    const out = previewInstances(pattern, 4, 8, SPB, 100, 10);
+    for (const i of out) expect(pattern[i.index]).toMatchObject({ lane: i.lane, beat: i.beat });
   });
 
   it("produces nothing resolved — the preview is never graded", () => {

@@ -54,6 +54,12 @@ export interface TargetNote {
 /** One occurrence of a target note in a specific loop, in clock time. */
 export interface NoteInstance {
   id: string;
+  /**
+   * Which note of the pattern this is an occurrence of — its place in the
+   * list the scorer was built from. The sheet's score names its noteheads by
+   * the same number, which is how a head finds the instance that inks it.
+   */
+  index: number;
   lane: number;
   beat: number;
   loopIndex: number;
@@ -197,22 +203,39 @@ export function lessonTargets(
 ): TargetNote[] {
   const grid = gridFor(momentsOf(lesson.notes));
   const out: TargetNote[] = [];
+  /** The note already standing on a lane at a beat, by `lane:beat`. */
+  const standing = new Map<string, TargetNote>();
   lesson.notes.forEach((n, i) => {
     const lane = laneOf(n.pitch);
-    // A length under the floor is an ornament, not a hold — normalised away
-    // here so nothing downstream has to keep re-deciding.
-    if (lane !== null) {
-      const written = snapLength(n.time, n.duration ?? 0, grid);
-      out.push({
-        lane,
-        beat: snapTo(n.time, grid),
-        duration: written >= HOLD_MIN_BEATS ? written : 0,
-        written,
-        // `accompany` and `hands` are index for index with the notes.
-        ...(accompany?.[i] ? { accompaniment: true } : {}),
-        ...(hands?.[i] ? { hand: hands[i] } : {}),
-      });
+    if (lane === null) return;
+    const beat = snapTo(n.time, grid);
+    const written = snapLength(n.time, n.duration ?? 0, grid);
+    // **One note per lane and beat.** A clip can carry the same note twice —
+    // two layers drawn on top of each other, or a flam that snaps onto one
+    // beat — and a key can only be struck once at a time: the first strike
+    // takes one of the pair and the other is swept as a miss, on every pass,
+    // however well it is played. The pair is one note, as long as the longer
+    // of the two.
+    const key = `${lane}:${beat}`;
+    const twin = standing.get(key);
+    if (twin) {
+      twin.written = Math.max(twin.written, written);
+      // A length under the floor is an ornament, not a hold — normalised away
+      // here so nothing downstream has to keep re-deciding.
+      twin.duration = twin.written >= HOLD_MIN_BEATS ? twin.written : 0;
+      return;
     }
+    const target: TargetNote = {
+      lane,
+      beat,
+      duration: written >= HOLD_MIN_BEATS ? written : 0,
+      written,
+      // `accompany` and `hands` are index for index with the notes.
+      ...(accompany?.[i] ? { accompaniment: true } : {}),
+      ...(hands?.[i] ? { hand: hands[i] } : {}),
+    };
+    standing.set(key, target);
+    out.push(target);
   });
   return out.sort((a, b) => a.beat - b.beat);
 }
@@ -261,7 +284,13 @@ export function weakestLanes(stats: readonly LaneStat[], limit = WEAKEST_LANES):
 }
 
 export class Scorer {
-  private targets: TargetNote[];
+  /**
+   * The pattern being graded. Public because it is also the pattern on the
+   * lane while a run is going or held: whatever describes that picture — the
+   * sheet's score, the playback — has to be read off the same list the
+   * instances were spawned from, not off whatever is selected by now.
+   */
+  readonly targets: readonly TargetNote[];
   private all: NoteInstance[] = [];
   private spawned = new Set<number>();
 
@@ -305,7 +334,7 @@ export class Scorer {
   /** Notes currently being held, at most one per lane. */
   private open = new Map<number, NoteInstance>();
 
-  constructor(targets: TargetNote[]) {
+  constructor(targets: readonly TargetNote[]) {
     this.targets = targets;
   }
 
@@ -368,6 +397,7 @@ export class Scorer {
       const t = this.targets[i];
       this.all.push({
         id: `${loopIndex}:${i}`,
+        index: i,
         lane: t.lane,
         beat: t.beat,
         loopIndex,
@@ -608,21 +638,6 @@ export interface LoopSpan {
 }
 
 /**
- * Which repeats need instances for the lane to be able to draw them.
- *
- * The lane shows a fixed number of bars either side of the playhead, and the
- * pattern is usually shorter than that — a one-bar groove in a five-bar lane
- * fits five times over. Spawning a fixed "current and next" left the rest of
- * the track empty, so notes appeared partway across it rather than scrolling
- * in from the edge.
- *
- * `behind`/`ahead` come from the renderer's own last-drawn window, so what is
- * spawned and what is drawn are derived from the same numbers. The current
- * repeat and the one after it are always included: during a count-in the
- * window is not meaningful yet, and a strike landing just before a repeat's
- * first note still needs that instance to exist to be graded against.
- */
-/**
  * The run parked at its first beat, for the lane to draw before the transport
  * starts — so opening a lesson shows what you are about to play instead of an
  * empty field.
@@ -634,6 +649,9 @@ export interface LoopSpan {
  * `now` is the clock time the playhead sits at, so beat 0 lands exactly on it
  * and everything after it falls to the right. That is the same position the
  * lane reaches the instant the count-in ends.
+ *
+ * `totalLoops` may be `Infinity` — a loop region never ends — and the lane
+ * then shows as many passes as it has room for, which is what will scroll in.
  */
 export function previewInstances(
   targets: readonly TargetNote[],
@@ -645,7 +663,7 @@ export function previewInstances(
 ): NoteInstance[] {
   const lb = Math.max(1e-9, loopBeats);
   const ahead = Math.max(0, aheadBeats);
-  const loops = Number.isFinite(totalLoops) ? Math.max(1, Math.floor(totalLoops)) : 1;
+  const loops = Number.isNaN(totalLoops) ? 1 : Math.max(1, Math.floor(totalLoops));
   const lastLoop = Math.min(loops - 1, Math.floor(ahead / lb));
   const out: NoteInstance[] = [];
   for (let l = 0; l <= lastLoop; l++) {
@@ -654,6 +672,7 @@ export function previewInstances(
       if (beat > ahead) continue;
       out.push({
         id: `${l}:${i}`,
+        index: i,
         lane: targets[i].lane,
         beat: targets[i].beat,
         loopIndex: l,
@@ -673,6 +692,21 @@ export function previewInstances(
   return out;
 }
 
+/**
+ * Which repeats need instances for the lane to be able to draw them.
+ *
+ * The lane shows a fixed number of bars either side of the playhead, and the
+ * pattern is usually shorter than that — a one-bar groove in a five-bar lane
+ * fits five times over. Spawning a fixed "current and next" left the rest of
+ * the track empty, so notes appeared partway across it rather than scrolling
+ * in from the edge.
+ *
+ * `behind`/`ahead` come from the renderer's own last-drawn window, so what is
+ * spawned and what is drawn are derived from the same numbers. The current
+ * repeat and the one after it are always included: during a count-in the
+ * window is not meaningful yet, and a strike landing just before a repeat's
+ * first note still needs that instance to exist to be graded against.
+ */
 export function visibleLoopSpan(
   absBeat: number,
   loopBeats: number,

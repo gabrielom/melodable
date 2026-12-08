@@ -55,20 +55,6 @@ export const NOTEHEAD_EM_HEIGHT = 0.252;
 export const NOTEHEAD_EM_CENTRE = 0.134;
 
 /**
- * How far right of the glyph's origin the *notehead* sits, in em.
- *
- * Handoff 11 §1.2: derive from this, never from measured ink bounds. An
- * eighth note's flag extends its ink to the right, so ink-centre puts a label
- * ~8px off while its head is at the same offset as a quarter's.
- *
- * The whole note's `0.2570` is measured off the font binary and agrees with
- * the handoff exactly. The stemmed figure is the handoff's, corroborated
- * against the half note — the one stemmed glyph whose head is a separate
- * contour — which measures `0.1975`, within 0.003em.
- */
-export const NOTEHEAD_EM_DX = { stemmed: 0.2006, whole: 0.257 } as const;
-
-/**
  * Half a notehead's width, in em — and therefore where its stem attaches.
  *
  * Rasterised from the font at the drawn size: a stemmed head spans `0.0519`
@@ -76,15 +62,26 @@ export const NOTEHEAD_EM_DX = { stemmed: 0.2006, whole: 0.257 } as const;
  * edge. So the same number places a bare head in a chord *and* the stem beside
  * it, which is what keeps the two touching.
  *
- * The bare heads have to match the glyph's, because a chord's heads and a
- * single note's glyph appear side by side on the same staff.
+ * Measured off the font's stemmed glyphs because the stem and flag metrics
+ * (`STEM_EM_LEN`, `FLAG_EM_TIP`) are read off the same ones: a note assembled
+ * from a drawn head, a drawn stem and a combining flag is the glyph's twin.
  */
 export const NOTEHEAD_EM_HALF_WIDTH = 0.1464;
 
-/** That offset for a given figure. */
-export function noteheadDx(figure: Figure): number {
-  return figure === "whole" ? NOTEHEAD_EM_DX.whole : NOTEHEAD_EM_DX.stemmed;
-}
+/**
+ * The whole note, the one figure still drawn from the font's own glyph: it
+ * has no stem to point, and its head is a good deal wider than a stemmed one
+ * (`0.414em` against `0.293`), a difference the glyph carries and a drawn
+ * ellipse would not.
+ *
+ * `dx` is how far right of the pen the head's **centre** sits, measured off
+ * the font binary (handoff 11 §1.2 names the same figure) — the glyph is
+ * drawn that far left of its beat. `halfWidth` is what anything set beside it
+ * has to clear: the other note of a second, a voice stepping aside, the end
+ * of a tie.
+ */
+export const WHOLE_NOTE = "\u{1D15D}";
+export const WHOLE_NOTE_EM = { dx: 0.257, halfWidth: 0.207 } as const;
 
 /**
  * Where an accidental's own centre sits, in em above the baseline.
@@ -103,15 +100,6 @@ export const ACCIDENTAL_EM_CENTRE = {
 } as const;
 
 /** Codepoints, all verified present in the bundled Noto Music. */
-export const GLYPH: Record<Figure, string> = {
-  whole: "\u{1D15D}",
-  half: "\u{1D15E}",
-  quarter: "\u{1D15F}",
-  eighth: "\u{1D160}",
-  sixteenth: "\u{1D161}",
-  thirtysecond: "\u{1D162}",
-};
-
 export const REST_GLYPH: Record<Figure, string> = {
   whole: "\u{1D13B}",
   half: "\u{1D13C}",
@@ -168,19 +156,7 @@ const REST_FIGURES: readonly Figure[] = [
 const REST_EPS = 1e-6;
 
 /**
- * The silences in one staff's worth of music, as rests.
- *
- * **Per staff, never per system.** The two hands rest independently and
- * constantly: in the imported Lavoe the right hand has 14 silences and the
- * left 38, and almost none of them line up. Deriving from the merged onsets
- * would have found the 14 the hands happen to share and drawn nothing for the
- * rest — which is worse than drawing none at all, because the page would look
- * finished.
- *
- * A note with **no written length** ends where the next one starts, so it
- * leaves no silence — that is the pad case, and a clip whose note-offs never
- * arrived. Everything else is the gap between a note's written end and the
- * next onset.
+ * A silence from `from` to `to`, as the rests it is written in.
  *
  * Two rules shape the decomposition, and both are what an engraver does:
  * a rest **never crosses a barline**, and it never crosses a metrical
@@ -193,37 +169,12 @@ const REST_EPS = 1e-6;
  * A silence covering a whole bar is a **bar rest** — one whole rest, whatever
  * the metre. In 4/4 the greedy fill arrives there anyway; in 3/4 it would
  * otherwise write a minim and a crotchet, which is wrong.
+ *
+ * Which stretches are silent is the score's to say (`buildScore`): silence
+ * belongs to a voice on a staff, never to the system.
  */
-export function restsFor(
-  notes: readonly { beat: number; written: number }[],
-  beatsPerBar: number,
-  loopBeats: number,
-): Rest[] {
-  const at = new Map<number, number>();
-  for (const n of notes) at.set(n.beat, Math.max(at.get(n.beat) ?? 0, n.written));
-  const onsets = [...at.keys()].sort((a, b) => a - b);
-
+export function silenceRests(from: number, to: number, beatsPerBar: number): Rest[] {
   const out: Rest[] = [];
-  const fill = (from: number, to: number) => fillSilence(from, to, beatsPerBar, out);
-
-  if (onsets.length === 0) {
-    fill(0, loopBeats);
-    return out;
-  }
-  // A pattern that starts after beat 0 starts with a silence, and one that
-  // ends early ends with one — both are real rests on the page.
-  fill(0, onsets[0]);
-  for (let i = 0; i < onsets.length; i++) {
-    const written = at.get(onsets[i]) ?? 0;
-    const next = i + 1 < onsets.length ? onsets[i + 1] : loopBeats;
-    if (written <= 0) continue; // no length to end: it runs to the next onset
-    fill(Math.min(onsets[i] + written, next), next);
-  }
-  return out;
-}
-
-/** Split a silence at every barline, then fill each piece. */
-function fillSilence(from: number, to: number, beatsPerBar: number, out: Rest[]): void {
   let t = from;
   while (t < to - REST_EPS) {
     const barEnd = (Math.floor(t / beatsPerBar + REST_EPS) + 1) * beatsPerBar;
@@ -236,6 +187,7 @@ function fillSilence(from: number, to: number, beatsPerBar: number, out: Rest[])
     }
     t = end;
   }
+  return out;
 }
 
 /** Largest value that both fits and may legally start here, until it is full. */
@@ -271,12 +223,13 @@ export const ACCIDENTAL = { sharp: "♯", flat: "♭", natural: "♮" } as const
  * The **combining** flags, indexed by how many the figure carries.
  *
  * These are what make a stem-down note drawable at all. The font's composed
- * figures (`GLYPH`) are stem-**up** only, so for years every note on the staff
- * pointed up whatever its position — which is the single thing that most made
- * the trainer's staff not look like engraved music. The flags have no advance
- * width and are drawn to hang off a stem whose tip is at `FLAG_EM_TIP`; for a
- * down-stem the same glyph is mirrored about the tip, which is how it curls
- * the right way.
+ * figures (U+1D15E and on) are stem-**up** only, so for years every note on
+ * the staff pointed up whatever its position — which is the single thing that
+ * most made the trainer's staff not look like engraved music. Nothing is
+ * drawn from them any more: a note is a head, a stem and one of these. They
+ * have no advance width and are drawn to hang off a stem whose tip is at
+ * `FLAG_EM_TIP`; for a down-stem the same glyph is mirrored about the tip,
+ * which is how it curls the right way.
  */
 export const FLAG = ["", "\u{1D16E}", "\u{1D16F}", "\u{1D170}"] as const;
 
@@ -378,51 +331,6 @@ export function figureFor(beats: number): Engraved {
 /** Beats a figure is worth once its dot is counted. */
 export function beatsOf(e: Engraved): number {
   return FIGURE_BEATS[e.figure] * (e.dotted ? 1.5 : 1);
-}
-
-/**
- * The engraved value of every distinct onset in a loop.
- *
- * Read from `written`, the length the clip actually carries, **not** from
- * `duration`, which answers how long you must hold a note and is zeroed below
- * `HOLD_MIN_BEATS` because a short note is not a hold.
- *
- * That zeroing is why this used to fall back to the **gap to the next onset**,
- * and the fallback is wrong wherever a note is shorter than its slot. Every
- * quaver at every tempo is under the hold floor, so on a montuno of running
- * quaver chords — `Ⓑ 0, 0.5, 1.5, 2.0 …` — the note at 0.5 was a quaver
- * followed by a quaver rest and came out a **crotchet**, because that is the
- * distance to the next one. Crotchets carry no beam, so a passage printed as
- * beamed fours was drawn as alternating quavers and crotchets, and no amount
- * of fixing the beaming rules could have reached it.
- *
- * The gap survives only as the answer for a note with no length at all — a
- * pad hit, or a clip whose note-offs never arrived.
- *
- * Notes struck together are one onset and take one value — a chord is a
- * column, and its longest written note speaks for it.
- */
-export function engraveOnsets(
-  notes: readonly { beat: number; written: number }[],
-  loopBeats: number,
-): Map<number, Engraved> {
-  const held = new Map<number, number>();
-  for (const n of notes) {
-    held.set(n.beat, Math.max(held.get(n.beat) ?? 0, n.written));
-  }
-  const onsets = [...held.keys()].sort((a, b) => a - b);
-
-  const out = new Map<number, Engraved>();
-  for (let i = 0; i < onsets.length; i++) {
-    const beat = onsets[i];
-    // The last onset runs to the end of the loop, where the pattern repeats.
-    const next = i + 1 < onsets.length ? onsets[i + 1] : loopBeats;
-    const gap = Math.max(0, next - beat);
-    const written = held.get(beat) ?? 0;
-    const value = written > 0 ? Math.min(written, loopBeats) : gap;
-    out.set(beat, figureFor(value));
-  }
-  return out;
 }
 
 // ------------------------------------------------------------------- pitch
@@ -844,19 +752,9 @@ export interface BeamGroup {
 
 /** What `beamGroups` needs to know about a note. */
 export interface BeamCandidate {
-  /**
-   * Beats from the start of the loop — the note's *written* position.
-   *
-   * Exact lesson data, never a position reconstructed from the clock. A beat
-   * recomputed each frame jitters in its last bits, and a note sitting on a
-   * beat line then falls either side of `Math.floor` from one frame to the
-   * next: the group breaks and reforms, and the note is seen to flick between
-   * a beam and a flag.
-   */
+  /** Beats from the start of the pattern — the note's *written* position. */
   beat: number;
   figure: Figure;
-  /** Which repeat of the pattern. A group never spans two. */
-  loop?: number;
 }
 
 /**
@@ -866,8 +764,10 @@ export interface BeamCandidate {
  * readable, and it is the rule beginner notation is engraved by. Anything a
  * quarter or longer breaks a group, because it carries no beam to share.
  *
- * A lone eighth is left out — it keeps its own flag from the font, which is
- * the one case where the single-note glyph is usable (handoff 10 §1.4.2).
+ * A lone eighth is left out — it wears a flag instead.
+ *
+ * `notes` is one voice's figures in time order, tied continuations included,
+ * and `restBeats` where that voice's rests start: a beam stops at a silence.
  */
 export function beamGroups(
   notes: readonly BeamCandidate[],
@@ -877,7 +777,6 @@ export function beamGroups(
   const groups: BeamGroup[] = [];
   let run: number[] = [];
   let runBeat = -1;
-  let runLoop = -1;
 
   // A run of one is kept this far so `joinEighths` can still pair it with the
   // next beat's; what cannot be beamed to anything is dropped at the end.
@@ -898,26 +797,20 @@ export function beamGroups(
       flush();
       continue;
     }
-    // Which beat of the bar this note falls in; a new beat starts a new group,
-    // and so does a new repeat of the pattern.
-    const inBar = ((n.beat % beatsPerBar) + beatsPerBar) % beatsPerBar;
-    const beatIndex = Math.floor(inBar + 1e-9);
-    const loop = n.loop ?? 0;
+    // Which beat this note falls in; a new beat starts a new group.
+    const beatIndex = Math.floor(n.beat + 1e-9);
     // A silence ends a beam. The printed score breaks its beam either side of
     // a quaver rest rather than carrying one over the top of it, and a beam
     // spanning a rest reads as a run of notes that is not there.
     const prev = run.length > 0 ? notes[run[run.length - 1]] : undefined;
     const rested =
       prev !== undefined && restBeats.some((r) => r > prev.beat + 1e-9 && r < n.beat - 1e-9);
-    if (run.length > 0 && (beatIndex !== runBeat || loop !== runLoop || rested)) flush();
-    if (run.length === 0) {
-      runBeat = beatIndex;
-      runLoop = loop;
-    }
+    if (run.length > 0 && (beatIndex !== runBeat || rested)) flush();
+    if (run.length === 0) runBeat = beatIndex;
     run.push(i);
   }
   flush();
-  // A lone note has no beam — it wears the font's flag instead.
+  // A lone note has no beam — it wears a flag instead.
   return joinEighths(groups, notes, beatsPerBar, restBeats).filter((g) => g.members.length > 1);
 }
 
@@ -948,10 +841,9 @@ function joinEighths(
 ): BeamGroup[] {
   if (beatsPerBar % BEAM_SPAN_BEATS !== 0) return groups;
   const plain = (g: BeamGroup) => g.members.every((m) => FIGURE_BEAMS[notes[m].figure] === 1);
-  const halfBarOf = (m: number) => {
-    const inBar = ((notes[m].beat % beatsPerBar) + beatsPerBar) % beatsPerBar;
-    return Math.floor(inBar / BEAM_SPAN_BEATS + 1e-9);
-  };
+  // Counted from the start of the pattern, which is a barline: in a metre the
+  // half-bar divides, every barline is a half-bar boundary too.
+  const halfBarOf = (m: number) => Math.floor(notes[m].beat / BEAM_SPAN_BEATS + 1e-9);
 
   const out: BeamGroup[] = [];
   for (const g of groups) {
@@ -963,7 +855,6 @@ function joinEighths(
       // Adjacent in the music, not merely adjacent in the list: a rest or a
       // longer note between them has already ended the beam.
       prev.members[prev.members.length - 1] + 1 === g.members[0] &&
-      (notes[g.members[0]].loop ?? 0) === (notes[prev.members[0]].loop ?? 0) &&
       halfBarOf(g.members[0]) === halfBarOf(prev.members[0]) &&
       // …and nothing rests between them, for the reason above.
       !restBeats.some(

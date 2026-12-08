@@ -272,6 +272,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   decision, a position out of room is only a limit. Resizing clamps the
   *dragged edge* to the run in the handler instead, because `clampRegion`'s
   rule would haul the far edge along behind it. Whole bars throughout.
+  **The pattern a run is going round and the one the strip now selects are
+  two things**, and the trainer keeps both: `selected` is what the next Start
+  will play, `running` is the pattern the scorer was actually given, and
+  `onLane` is the run's own while one is going or held and the selection
+  otherwise. They part company whenever the region is dragged, or the button
+  pressed, during a run or over a held frame. Everything that describes *the
+  music under the playhead* — the score, the ribbon and its overrides, what
+  is played back, where a rating lands on the strip — reads the lane's;
+  reading the selection instead played the **new** region's guide and
+  other-hand notes over the old region for as long as a drag lasted, and
+  rewrote a held frame's figures from a pattern that was not the one frozen
+  on it. Parked, the lane previews `selected`: with LOOP on that is the
+  region from its first bar, where it used to show the lesson's opening bars
+  under a strip pointing somewhere else.
   Loop mode drops on a lesson change: a region is placed in *this* run's bars
   and means nothing in another's. The ribbon and the chord overrides are
   region-aware — the ribbon describes the region, since that is the pattern
@@ -507,6 +521,57 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   about a drum pad, and no percussion staff was ever drawn. Six of the seven
   built-ins are pads, so for most of the library the pair is simply absent —
   `sheetAvailable` is the gate.
+- **The staff is drawn from a score, and the score is written once**
+  (`buildScore`, `engine/score.ts`). This is the root cause behind every round
+  of "the sheet does not match the PDF": for as long as the sheet existed it
+  had **no model of the music**. Each frame it took the notes on screen and
+  re-derived, piece by piece, how each might be written — a figure per onset
+  (one, for both hands), rests from the gaps, beams from the figures,
+  accidentals from the bar so far — and every piece had its own shortcut. A
+  note held over a barline was one figure that does not fit its bar; a note
+  held under moving ones lent its length to all of them; the two hands shared
+  a rhythm; and what was drawn could change with what happened to be on
+  screen. A fix to one piece could not reach the others, which is why none of
+  them held.
+  Now the pattern on the lane is written out in the engine, as data, the way
+  an engraver would write it: per staff, chords with their figure and stem
+  direction, each head with its accidental (and the column it stands in), its
+  side of the stem, its dot's space and its tie onwards; beams with their
+  strokes and stubs; rests with their seat. **`SheetStaff` only draws it** —
+  it decides pixels and ink, never what is written. A head knows which note
+  of the pattern it stands for (`ScoreHead.note`), an instance knows the same
+  (`NoteInstance.index`), and that pair is the whole link between the page
+  and the run: the renderer lays the score over each pass on screen and inks
+  every head from its instance, through `noteInk` as before.
+  **If the staff is wrong, fix what the score says** — `tests/score.test.ts`
+  is written to be read like a page of music for that reason — and do not
+  teach the renderer another exception. The reference is the user's printed
+  Lavoe transcription: its parts A to D come out bar for bar in rhythm,
+  beams, rests, dots, ties, stems and accidentals. Their MIDI and PDF are
+  not in the repo (it is public and they are someone's transcription), so
+  the tests carry bars of it written out by hand.
+- **A staff holds one voice, and a second only where the music overlaps**
+  (`assignVoices`). Most of a piano part is one thing at a time per hand, and
+  writing that as two voices — a bass note in one, the chord after it in the
+  other, each trailing rests — is correct and unreadable. Notes struck
+  together with one length are a chord and share a stem. A second voice opens
+  only where something is held while other notes move against it, and then
+  the higher takes stems up and the lower stems down, which is the whole of
+  how a reader tells them apart. **Running into the next note by less than
+  half your own length is legato, not a second voice**: the note is written
+  at the length it was meant (`TRIM`). Two voices is all a staff gets — a
+  third length struck with two others takes the nearer one's (`MERGE`), and
+  only when both voices are truly busy is a note cut short to let the next
+  one in (`CUT`). The prices are an order, each well clear of the one below,
+  so the order is the rule and no number is tuned to a file.
+  In a bar with two voices, **a voice that sounds for under half the bar is a
+  visitor**: its notes are written and its rests are not, as a piano score
+  leaves them out. Otherwise each voice's rests sit two spaces off the middle
+  line, up or down, further where they must clear the other voice's heads; a
+  silence the two share is said once, in the usual place. Where the lower
+  voice's heads would land on the upper's, its chord steps to the right
+  (`shifted`) — except the same pitch with the same kind of head, which is
+  one head with two stems and is drawn as exactly that.
 - **Two hands, two staves; one hand, one staff** (`staffPlan`). A lesson
   played with both hands is written on a grand staff whatever its range, the
   right hand on the treble staff and the left on the bass, **each wherever it
@@ -514,7 +579,12 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   one staff, in whichever clef asks for fewer ledger lines, the treble on a
   tie: a melody that dips under middle C keeps the treble staff and its
   ledgers, and a bass line or triads around F3 get a **lone bass staff**
-  rather than a ladder under the treble one.
+  rather than a ladder under the treble one. **A hand that only visits does
+  not open a staff**: one that plays in under an eighth of the clip's beats
+  (`GUEST_SHARE`) and never further than two ledger lines from the other
+  hand's staff is written there, as a second voice. The imported Ave Maria
+  arpeggio is one hand for seventy-two bars and then holds a C under its last
+  four, and a staff for that would be seventy-two bars of rests.
   This used to be decided by range — a bass staff once the notes passed two
   ledgers either side of the treble (`needsBassStaff`) — which is a property
   of the notes and not of how they are played: it drew the two I Follow Rivers
@@ -534,8 +604,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **A stem belongs to one staff.** Two hands strike together constantly, so
   keying a column on the beat alone made those notes one chord: a single stem
   ran from the right hand's head down through the gap into the left hand's,
-  and a beam joined them across it. `columnsOf` is run per staff and only the
-  **degree row spans both**, because it names what is *sounding* and not what
+  and a beam joined them across it. The score writes each staff on its own —
+  chords, beams, rests and accidentals all belong to one — and only the
+  **degree row spans both**, because it names what is *struck* and not what
   is written where — a two-hand unison rightly shows both digits.
   Barlines and the playhead span the system; beat hairlines do too, which is
   why a grand staff can look "continuous" in a screenshot when the staves are
@@ -596,11 +667,24 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   on one G7 chord bar — where the score marks the first and lets it stand.
   Each bar starts over from the signature, so the next bar's first B♮ is
   marked again, as printed. A note returning to the key's alteration in the
-  same bar gets its cancelling accidental.
-- **Rests are drawn for the run's own passes only** (`LaneFrame.passes`).
-  The sheet repeated the pattern's rests for every pass the window touched,
-  the count-in's included, so the piece's last bar of rests appeared in the
-  bar before its first.
+  same bar gets its cancelling accidental. **A tied head is the same note
+  still sounding**: it shows no accidental and changes nothing that is in
+  force. Notes struck together share **columns** (`accidentalColumn`): taken
+  from the top note down, each accidental stands in the nearest column where
+  nothing nearer than a seventh already is, so a chord's sharps step out to
+  the left as on the page instead of printing on top of each other.
+- **The score is laid over the run's own passes only** (`LaneFrame.passes`).
+  The sheet once repeated the pattern's rests for every pass the window
+  touched, the count-in's included, so the piece's last bar of rests appeared
+  in the bar before its first. Nothing of the score is drawn before pass 0 or
+  after the last; a loop region's passes are `Infinity`. Within a pass, what
+  is drawn is everything within **a bar's margin** of the window: a beam lives
+  inside one bar and a tie reaches no further than the next, so anything with
+  a part on screen is drawn whole and the canvas clips the rest. The trainer
+  spawns instances a bar further ahead than the lane can see for the same
+  reason (`loopSpan`, and the parked preview's `reach`) — a note is wider
+  than its beat, and a repeat spawned only as its first beat reached the edge
+  had its first notehead and accidental pop in rather than scroll in.
 - **Three more numbers measured off Noto Music, and one of them is a bearing.**
   The bass clef is seated on the **midpoint of its two dots** (`0.6445em`) —
   the dots straddle the F line, and that is the font saying where the clef
@@ -678,14 +762,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   1.61:1 dark — so `readableInk` walks the hue toward black on light paper or
   white on dark and stops at the first step clearing 4.5:1. Smallest shift
   that works, so the hue stays recognisable.
-- **Everything under a notehead is anchored on `NOTEHEAD_EM_DX`, never on ink
-  bounds** (§1.2). An eighth note's flag reaches right, so an ink-centred label
-  lands pixels off a note whose head is exactly where a quarter's is. The whole
-  note's `0.257em` is measured off the font and matches the handoff exactly;
-  the stemmed `0.2006em` is the handoff's, corroborated against the half note.
-  `SheetStaff.headHalfWidth` was a single fudged `0.13em` before this, which
-  put every glyph-drawn note about 5px right of the bare heads a chord or a
-  beamed group draws — the two paths disagreed about the same beat.
+- **Everything is anchored on the notehead's centre, never on ink bounds**
+  (§1.2). An eighth note's flag reaches right, so an ink-centred label lands
+  pixels off a note whose head is exactly where a quarter's is. Every stemmed
+  note is assembled — a drawn head centred on its beat, a stem at `stemX`, a
+  flag at the tip — so there is **one path**, and everything else is measured
+  from the beat's column and the head's centre on it (`headX`): the ledger
+  through a head, the dot after it, the tie leaving it, the accidentals before
+  the column and the degree digits under it. The whole note is the one glyph
+  left, seated by `WHOLE_NOTE_EM`: its head's centre is `0.257em` right of
+  the pen (measured off the font; the handoff names the same figure) and its
+  half-width is `0.207em`, a good deal wider than a stemmed head's `0.1464`.
+  When lone notes were glyphs and chords were drawn, a single fudged `0.13em`
+  put every glyph note about 5px right of the bare heads beside it — two
+  paths that disagreed about the same beat, which is the reason there is one.
 - **The chord ribbon is derived, and it is a map rather than a score.**
   `chordsForLoop` costs every diatonic triad by how much of a bar it accounts
   for — a note on a chord tone counts for it, one off it counts against — and
@@ -869,8 +959,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   Every stem went up before this, whatever the note, which was the single
   thing that most kept the staff from reading like a piano part: the user put
   a real engraved score beside a screenshot and asked for the score.
-  The font cannot do it — `GLYPH` is stem-up — so everything but the whole
-  note is **assembled**: a bare head, a drawn stem, and a combining flag
+  The font cannot do it — its composed figures are stem-up — so everything
+  but the whole note is **assembled**: a bare head, a drawn stem, and a combining flag
   (`FLAG`, U+1D16E…) mirrored about the tip when the stem is down. The whole
   note keeps its glyph, having no stem to point and a head a good deal wider
   than a stemmed one. An up-stem leaves the head's right edge and a down-stem
@@ -899,7 +989,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   ours is already the more generous. Every stem simply being half again too
   long was. The clamp is the other half: a chord wider than a stem is long
   still has to pass its far head, so it grows to `STEM_MIN_PAST` past it and
-  no further.
+  no further. And a stem from far outside the staff **reaches the middle
+  line**, as every engraved one does: a note four ledger lines up whose stem
+  ends in mid-air above the staff reads as belonging to nothing.
   A **single** note is unaffected either way — one head is both ends — which
   is why this survived the check that an assembled note matches the glyph.
 - **The beam's weight is the printed page's; every other rule on the staff is
@@ -929,9 +1021,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the clamp existed to keep: at one space past the head a `0.553` beam leaves
   `0.45` of visible stem, and the group reads as heads stuck to a slab. That
   is what "on no one it looked odd with the notes that were close to the
-  glyph" was. `beamGroup` passes the whole stack's depth — `BEAM_H +
-  (beams - 1) * BEAM_GAP`, so a semiquaver group clears as well as a quaver
-  one — and the clear stem is then the same whatever the beam weighs.
+  glyph" was. The beam passes the whole stack's depth — `BEAM_H +
+  (depth - 1) * BEAM_GAP`, `ScoreBeam.depth` being the most strokes on any one
+  stem, so a semiquaver group clears as well as a quaver one — and the clear
+  stem is then the same whatever the beam weighs.
+  **In two voices the direction is not the note's to choose**: the upper
+  voice's stems go up and the lower's down wherever they sit, and `stemsUp`
+  decides only for a voice alone in its bar.
 - **Beams run to the half-bar for plain eighths, and to the beat for
   everything else.** Beaming by the beat is what `beamGroups` builds, and it
   is correct — but a running quaver passage engraved that way comes out as a
@@ -948,9 +1044,14 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   how two eighths straddling beat 1 come to be beamed at all.
 - **The augmentation dot was inside its own notehead.** `DOT_GAP` was 7px from
   the head's **centre** and a head's half-width is 9.88px at this staff size.
-  It is measured off the head's right edge now (`DOT_CLEAR`). Nothing caught
-  it because a dotted figure needs an onset gap of exactly 1.5 beats and no
-  built-in lesson has one — it took a probe written for the stem work.
+  It is measured off the head's right edge now (`DOT_CLEAR`) — the rightmost
+  head's, so a chord with a second in it keeps its dots in one column.
+  Nothing caught it because a dotted figure needs an onset gap of exactly 1.5
+  beats and no built-in lesson has one — it took a probe written for the stem
+  work. **Which space a dot sits in is the score's** (`ScoreHead.dot`): a note
+  in a space keeps its dot beside it, and a note on a line takes the space
+  above — a dot on a line cannot be seen — or the one below when a
+  neighbour's is already there.
 - **The degree row's drop is derived too, and its clearance is read off the
   design's own number.** Handoff 11 §1.2 puts the row 35px below the bottom
   staff line, which is right until the music goes under the staff: A3 puts its
@@ -969,7 +1070,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   from the gap to the next onset.** `TargetNote` carries **two** lengths:
   `duration`, which answers "is this a hold and how long must I keep it down"
   and is zeroed below `HOLD_MIN_BEATS` because a short note is not a hold; and
-  `written`, the length the clip actually carries. `engraveOnsets` reads
+  `written`, the length the clip actually carries. The score reads
   `written`.
   It used to read `duration` and fall back to the **gap** whenever that was
   zero — which is every quaver at every tempo, since the hold floor is 0.75
@@ -985,20 +1086,36 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   `lesson.notes` rather than `targets` for exactly this reason. The staff
   cannot do that, because a loop region rebases the beats, so both lengths
   travel on the target instead and neither is re-derived.
-- **Silences are drawn, and a rest belongs to a staff.** `restsFor` derives
-  them from the same `written` lengths the figures come from: the gap between
-  a note's written end and the next onset, plus anything before the first
-  onset and after the last.
+  **A length is spelled, not rounded** (`spellLength`). One figure where one
+  fits; otherwise figures tied together: cut at every barline, and inside the
+  bar the longest figure that may stand where it is (`mayStand`) — on its own
+  grid or half way between, and **never hiding a beat twice its size unless
+  it starts on one**. So a crotchet may sit across the middle of a beat pair
+  (quaver, crotchet, quaver: the montuno's own figure), but a note across the
+  half-bar is cut there and tied, because the reader needs to see beat three.
+  Before this a note held over a barline was the nearest single figure, which
+  is a different rhythm, and the bar it started in did not add up.
+  A tie runs from each head to the same note's next figure, curving away from
+  the stem, or away from the other voice when there are two. The tied figure
+  is `struck: false`: drawn, and inked from the note it continues, but not a
+  target, not in the degree row, and silent about its accidental.
+  A length no chain of figures can spell — a triplet's third of a beat —
+  still gets the single figure nearest it. **There are no tuplets**: three
+  tied fragments would misstate the rhythm worse than one approximate quaver,
+  and a bracketed 3 is not built. `mayStand` also assumes beats pair up, which
+  is 4/4 and 2/4; 3/4 is spelled legally but not always as printed.
+- **Silences are drawn, and a rest belongs to a voice on a staff.** The
+  score finds them from the same lengths the figures come from: within each
+  bar, whatever a voice's notes leave uncovered (`silenceRests` writes one
+  stretch out).
   **Per staff, never per system** — the two hands rest independently and
   constantly. In the imported Lavoe the right hand has 14 silences and the
   left 38 and almost none coincide, so one set derived from the merged onsets
-  would find only what both hands happen to share. The corollary bit on the
-  way in: on **one** staff there is no bass half to ask for, and asking
-  anyway hands `restsFor` an empty note set, which correctly answers "a bar
-  rest for every bar" — silence for a staff carrying the whole lesson.
-  `useTrainer` asks once per staff of the plan (`staffOf`), so on one staff
-  the one list holds the whole lesson's silences.
-  Two engraving rules shape the decomposition and both are in `fillSilence`:
+  would find only what both hands happen to share. A staff with nothing in a
+  bar gets that bar's whole rest, **centred in the bar** rather than on its
+  first beat (`wholeBar`): it is a statement about the bar, and nothing
+  happens on the downbeat.
+  Two engraving rules shape the decomposition and both are in `silenceRests`:
   a rest **never crosses a barline**, and never crosses a metrical boundary
   coarser than itself — enforced by only placing a value on a multiple of
   itself, so a silence from beat 0.5 to 2 is a quaver rest then a crotchet
@@ -1007,7 +1124,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   4/4 reaches that by the greedy fill anyway, 3/4 would not. A length no
   undotted figure can spell — a tuplet — draws **nothing**, because the
   nearest figure would misstate the rhythm.
-  **A beam stops at a rest.** `beamGroups` takes the staff's rest beats and
+  **A beam stops at a rest.** `beamGroups` takes the voice's rest beats and
   breaks a run across them, and `joinEighths` will not merge across one
   either. Without it the half-bar rule swept a beam straight over the quaver
   rest in the Lavoe's opening bar, which reads as a run of notes that is not
@@ -1035,8 +1152,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   grid at all, and `sheetPxPerBeat` scales the staff so the *closest* pair of
   onsets clears `MIN_NOTE_GAP_PX`. Its closest pair is a melody note landing
   0.031 beats before the chord under it, which asks for **1090 pixels a
-  beat**: the sheet drew an empty staff and nothing else. `restsFor` and
-  `beamGroups` were wrong on the same clip for the same reason. The chord
+  beat**: the sheet drew an empty staff and nothing else. Its rests and its
+  beams were wrong on the same clip for the same reason. The chord
   ribbon's own `BEAT_TOLERANCE` is this problem solved once, locally, for one
   reader; this is it solved upstream for all of them, and the ribbon's
   workaround stays because it reads the raw notes.
@@ -1073,6 +1190,12 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   The cost is that a clip played with swing or rubato is graded as though it
   were even. For a trainer that is the right way round — the exercise is to
   play in time, not to reproduce someone else's wobble.
+  **The same note twice at one beat is one note** (`lessonTargets`, after the
+  snap): a clip that doubles a note — two takes merged, or two onsets a hair
+  apart that land on one grid point — used to make two targets on one key at
+  one moment. One strike can only ever resolve one of them, so the other was
+  swept as a miss on every pass and **a perfect run could not score 100%**.
+  The twin with the longer written length is the one kept.
 - **`MIN_NOTE_GAP_PX` is two staff spaces, and it was measured.** Taking every
   adjacent pair of note columns across the three pages of a printed piano
   transcription and normalising by its own staff space (23.7px at 300dpi):
@@ -1092,11 +1215,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   a sixteenth falls 15px after its neighbour while a notehead is 19px wide.
   `sheetPxPerBeat` keeps the roll's five bars unless the lesson's closest pair
   would collide, then zooms in until it clears — so nothing is ever drawn
-  colliding and nothing zooms further than it must.
-- The **window floor stays 1052** after adding the `ROLL | SHEET` pair. It was
-  re-measured, per the rule above: the piano-plus-sheet bar fits at 1026px,
-  inside the existing floor, because the floor is set by the longest *pads*
-  title ("Syncopated Groove") and pads never show the pair.
+  colliding and nothing zooms further than it must. The pair is the closest
+  two beats **anything is drawn at** (`Score.beats`): a tied figure and a rest
+  need their room as much as an onset does.
 - **One tempo range, `TEMPO_MIN`/`TEMPO_MAX` in `engine/types.ts`, and both
   controls read it.** There were two: the transport readout clamped to 50-160
   while the import dialog offered 40-240, so a clip could enter the library at

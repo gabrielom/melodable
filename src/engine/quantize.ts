@@ -11,13 +11,13 @@
  *   clip is a melody note landing 0.031 beats before the chord it belongs to,
  *   which asks for **1090 pixels a beat** — four bars wider than the window,
  *   so the sheet draws an empty staff. That is the symptom that sent us here.
- * - **`restsFor` finds silences that are not there**, and misses the ones
- *   that are, because it measures from a written end to the next onset and
- *   both ends wobble.
+ * - **The score finds silences that are not there**, and misses the ones
+ *   that are, because a rest is measured from a written end to the next onset
+ *   and both ends wobble (`buildScore`).
  * - **`beamGroups` breaks runs**, since a note 0.02 beats before the beat is
  *   in the previous beat's group.
- * - **`engraveOnsets` names figures off lengths like 0.583**, which is a
- *   quaver by a hair and a dotted quaver if the player leaned on it.
+ * - **Figures are named off lengths like 0.583**, which is a quaver by a hair
+ *   and a dotted quaver if the player leaned on it.
  *
  * The chord ribbon already works around all of this with its own
  * `BEAT_TOLERANCE`, which is the same problem solved once, locally, for one

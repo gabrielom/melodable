@@ -311,6 +311,32 @@ describe("the staves a lesson is written on", () => {
     expect(staffPlan(run([84, 88, 91])).clefs).toEqual(["treble"]);
   });
 
+  it("does not open a staff for a hand that only visits", () => {
+    // The imported Ave Maria: one hand's arpeggio for bar after bar, and a
+    // low C held under its last one. That takes a second hand, and a staff of
+    // its own for it would be sixty bars of rests over one note.
+    const melody = Array.from({ length: 64 }, (_, i) =>
+      n(i, 72 + (i % 5), { duration: 1, hand: "R" }),
+    );
+    const held = n(60, 60, { duration: 4, hand: "L" });
+    expect(staffPlan([...melody, held]).clefs).toEqual(["treble"]);
+    // Written where the other hand already is, on that staff.
+    expect(staffOf(staffPlan([...melody, held]), "L", 60)).toBe(0);
+  });
+
+  it("gives the visitor a staff once it stays, or strays", () => {
+    const melody = Array.from({ length: 64 }, (_, i) =>
+      n(i, 72 + (i % 5), { duration: 1, hand: "R" }),
+    );
+    // An eighth of the piece is no longer a visit.
+    const staying = [0, 1].map((k) => n(56 + k * 4, 60, { duration: 4, hand: "L" }));
+    expect(staffPlan([...melody, ...staying]).clefs).toEqual(["treble", "bass"]);
+    // And a note far under the staff is not written on it however brief: C2
+    // would hang eight ledger lines down.
+    const low = n(60, 36, { duration: 4, hand: "L" });
+    expect(staffPlan([...melody, low]).clefs).toEqual(["treble", "bass"]);
+  });
+
   it("puts everything on the one staff when there is only one", () => {
     const plan = staffPlan(run([64, 62, 60]));
     expect(staffOf(plan, "L", 40)).toBe(0);

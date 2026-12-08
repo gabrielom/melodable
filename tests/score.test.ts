@@ -1,0 +1,485 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildScore,
+  spellLength,
+  type Score,
+  type ScoreChord,
+  type ScoreNote,
+  type ScoreOptions,
+} from "@/engine/score";
+import type { Hand, StaffPlan } from "@/engine/hands";
+
+/**
+ * The score: a pattern written out once, the way a printed page writes it.
+ *
+ * Everything the sheet draws comes out of this model, so this is where "does
+ * it read like the print" is pinned — which figures, tied to what, in which
+ * voice, with which stems, beams, rests, dots and accidentals. The fixtures
+ * are written by hand; several are bars of the printed Lavoe transcription
+ * the sheet was set beside, re-typed as beats and lengths.
+ */
+
+const TREBLE: StaffPlan = { clefs: ["treble"], strayLine: 60 };
+const GRAND: StaffPlan = { clefs: ["treble", "bass"], strayLine: 60 };
+
+const n = (lane: number, beat: number, written: number, hand?: Hand): ScoreNote => ({
+  lane,
+  beat,
+  written,
+  ...(hand ? { hand } : {}),
+});
+
+/** One bar of 4/4 on a treble staff in C, unless told otherwise. */
+const write = (notes: ScoreNote[], o: Partial<ScoreOptions> = {}): Score =>
+  buildScore(notes, { beatsPerBar: 4, loopBeats: 4, keyFifths: 0, staves: TREBLE, ...o });
+
+/** A chord in a line: `~` for the rest of a tied note, a dot for a dotted figure. */
+const shape = (c: ScoreChord): string =>
+  `${c.struck ? "" : "~"}${c.beat}:${c.figure}${c.dotted ? "." : ""}`;
+const shapes = (s: Score, staff = 0): string[] =>
+  s.chords.filter((c) => c.staff === staff).map(shape);
+const restsOf = (s: Score, staff = 0): string[] =>
+  s.rests
+    .filter((r) => r.staff === staff)
+    .sort((a, b) => a.beat - b.beat)
+    .map((r) => `${r.beat}:${r.figure}${r.shift ? (r.shift > 0 ? "+" : "") + r.shift : ""}`);
+/** The lanes under a chord's heads, low to high. */
+const lanesOf = (notes: ScoreNote[], c: ScoreChord): number[] =>
+  c.heads.map((h) => notes[h.note].lane);
+
+describe("spellLength", () => {
+  const spelt = (beat: number, length: number, beatsPerBar = 4) =>
+    spellLength(beat, length, beatsPerBar).map(
+      (s) => `${s.beat}:${s.figure}${s.dotted ? "." : ""}`,
+    );
+
+  it("writes a length that fits where it stands as one figure", () => {
+    expect(spelt(0, 4)).toEqual(["0:whole"]);
+    expect(spelt(0, 3)).toEqual(["0:half."]);
+    expect(spelt(2, 2)).toEqual(["2:half"]);
+    expect(spelt(0, 1.5)).toEqual(["0:quarter."]);
+    expect(spelt(3, 1)).toEqual(["3:quarter"]);
+    expect(spelt(3.5, 0.5)).toEqual(["3.5:eighth"]);
+    expect(spelt(0, 0.75)).toEqual(["0:eighth."]);
+  });
+
+  it("lets a figure sit across the middle of a pair of beats", () => {
+    // Quaver, crotchet, quaver — and crotchet, minim, crotchet — are written
+    // as they sound. The beat hidden is one the reader does not need.
+    expect(spelt(0.5, 1)).toEqual(["0.5:quarter"]);
+    expect(spelt(2.5, 1)).toEqual(["2.5:quarter"]);
+    expect(spelt(1, 2)).toEqual(["1:half"]);
+    expect(spelt(0.5, 1.5)).toEqual(["0.5:quarter."]);
+  });
+
+  it("ties across the half-bar rather than hiding it", () => {
+    // A crotchet on the last quaver of beat two would hide beat three, which
+    // is the beat a reader steers by. It is cut there and tied.
+    expect(spelt(1.5, 1)).toEqual(["1.5:eighth", "2:eighth"]);
+    // The longer one: a quaver tied to a dotted crotchet.
+    expect(spelt(1.5, 2)).toEqual(["1.5:eighth", "2:quarter."]);
+    // A dotted crotchet on beat two is a crotchet tied to a quaver.
+    expect(spelt(1, 1.5)).toEqual(["1:quarter", "2:eighth"]);
+  });
+
+  it("keeps the beat in sight at the semiquaver too", () => {
+    // The same rule one level down: nothing longer than a quaver may hide a
+    // beat unless it starts on one.
+    expect(spelt(0.25, 1)).toEqual(["0.25:eighth.", "1:sixteenth"]);
+    expect(spelt(0.75, 1)).toEqual(["0.75:sixteenth", "1:eighth."]);
+    expect(spelt(0.5, 0.75)).toEqual(["0.5:eighth", "1:sixteenth"]);
+  });
+
+  it("writes nothing across a barline", () => {
+    expect(spelt(3, 2)).toEqual(["3:quarter", "4:quarter"]);
+    expect(spelt(2, 6)).toEqual(["2:half", "4:whole"]);
+    // Nine beats from the top: two bars and a crotchet.
+    expect(spelt(0, 9)).toEqual(["0:whole", "4:whole", "8:quarter"]);
+  });
+
+  it("fills a bar of three with a dotted minim", () => {
+    expect(spelt(0, 3, 3)).toEqual(["0:half."]);
+    expect(spelt(3, 6, 3)).toEqual(["3:half.", "6:half."]);
+  });
+
+  it("gives a length no chain of figures can spell the one nearest it", () => {
+    // A triplet's third of a beat. There are no tuplets here, and three tied
+    // fragments would misstate the rhythm worse than one approximate figure.
+    expect(spellLength(0, 1 / 3, 4)).toHaveLength(1);
+    expect(spellLength(2 / 3, 1 / 3, 4)).toHaveLength(1);
+  });
+});
+
+describe("a staff's rhythm", () => {
+  // C minor's three flats, as the Lavoe parts are printed.
+  const lavoe = (notes: ScoreNote[], o: Partial<ScoreOptions> = {}) =>
+    write(notes, { keyFifths: -3, ...o });
+
+  it("writes the Lavoe intro's first bar the way it is printed", () => {
+    // Two quaver chords under one beam, a quaver rest, a quaver chord with a
+    // flag, and two crotchet chords — every stem down.
+    const chord = (beat: number, length: number, lanes = [72, 75]) =>
+      lanes.map((lane) => n(lane, beat, length));
+    const notes = [
+      ...chord(0, 0.5),
+      ...chord(0.5, 0.5),
+      ...chord(1.5, 0.5),
+      ...chord(2, 1),
+      ...chord(3, 1, [70, 74]),
+    ];
+    const s = lavoe(notes);
+    expect(shapes(s)).toEqual(["0:eighth", "0.5:eighth", "1.5:eighth", "2:quarter", "3:quarter"]);
+    expect(restsOf(s)).toEqual(["1:eighth"]);
+    expect(s.chords.every((c) => !c.up)).toBe(true);
+    // One beam, over the first two; the quaver after the rest keeps its flag.
+    expect(s.beams).toHaveLength(1);
+    expect(s.beams[0].chords).toEqual([0, 1]);
+    expect(s.beams[0].strokes).toEqual([{ level: 0, from: 0, to: 1, stub: 0 }]);
+    expect(s.chords.map((c) => c.beam)).toEqual([0, 0, -1, -1, -1]);
+    // Chords: both notes on one stem, and nothing tied, shifted or altered.
+    expect(s.chords.every((c) => c.heads.length === 2 && c.struck && !c.shifted)).toBe(true);
+    expect(s.chords.flatMap((c) => c.heads.map((h) => h.accidental))).toEqual(Array(10).fill(null));
+    expect(lanesOf(notes, s.chords[4])).toEqual([70, 74]);
+  });
+
+  it("writes section C's bar with its dotted crotchet and its rest", () => {
+    // Dotted crotchet, quaver, quaver rest, quaver, crotchet. The gap after
+    // the first chord used to decide its figure, and a note shorter than its
+    // slot came out longer than it is written.
+    const pair = (beat: number, length: number, lanes = [65, 68]) =>
+      lanes.map((lane) => n(lane, beat, length));
+    const s = lavoe([
+      ...pair(0, 1.5),
+      ...pair(1.5, 0.5),
+      ...pair(2.5, 0.5),
+      ...pair(3, 1, [68, 72]),
+    ]);
+    expect(shapes(s)).toEqual(["0:quarter.", "1.5:eighth", "2.5:eighth", "3:quarter"]);
+    expect(restsOf(s)).toEqual(["2:eighth"]);
+    // The two quavers stand either side of a rest and of the half-bar: flags.
+    expect(s.beams).toEqual([]);
+    // F and A♭ under the middle line take their stems up; A♭ and C sit level
+    // either side of it, and the tie goes down.
+    expect(s.chords.map((c) => c.up)).toEqual([true, true, true, false]);
+    // A dot beside each head of the dotted chord, each in its own space.
+    expect(s.chords[0].heads.map((h) => h.dot)).toEqual([1, 3]);
+    expect(s.chords[1].heads.map((h) => h.dot)).toEqual([null, null]);
+  });
+
+  it("beams a running montuno in fours, and no further", () => {
+    const s = lavoe([67, 72, 75, 79, 67, 72, 75, 79].map((lane, i) => n(lane, i * 0.5, 0.5)));
+    expect(s.beams.map((b) => b.chords)).toEqual([
+      [0, 1, 2, 3],
+      [4, 5, 6, 7],
+    ]);
+    expect(s.rests).toEqual([]);
+  });
+
+  it("takes a note that carries no length to the next one on its staff", () => {
+    // A clip whose note-offs never came: each note is worth the gap after it,
+    // and the last runs to the end of the pattern.
+    expect(shapes(write([n(60, 0, 0), n(62, 1, 0), n(64, 2, 0), n(65, 3, 0)]))).toEqual([
+      "0:quarter",
+      "1:quarter",
+      "2:quarter",
+      "3:quarter",
+    ]);
+    expect(shapes(write([n(60, 0, 0), n(62, 2, 0)]))).toEqual(["0:half", "2:half"]);
+  });
+
+  it("stops a length at the end of the pattern, where it starts again", () => {
+    const s = write([n(60, 2, 99)]);
+    expect(shapes(s)).toEqual(["2:half"]);
+    expect(restsOf(s)).toEqual(["0:half"]);
+  });
+
+  it("writes a silent bar as a bar's rest, and says that is what it is", () => {
+    const s = write([n(60, 0, 4)], { loopBeats: 12 });
+    expect(s.rests).toEqual([
+      { staff: 0, beat: 4, figure: "whole", shift: 0, wholeBar: true },
+      { staff: 0, beat: 8, figure: "whole", shift: 0, wholeBar: true },
+    ]);
+    // A rest inside a bar that has notes is an ordinary one.
+    expect(write([n(60, 0, 2)]).rests).toEqual([
+      { staff: 0, beat: 2, figure: "half", shift: 0, wholeBar: false },
+    ]);
+  });
+
+  it("lists every beat something is drawn at, once", () => {
+    // What the zoom keeps apart: chords and rests alike.
+    const s = write([n(60, 0, 0.5), n(62, 0.5, 0.5), n(64, 1.5, 0.5), n(65, 2, 2)]);
+    expect(s.beats).toEqual([0, 0.5, 1, 1.5, 2]);
+    expect(s.loopBeats).toBe(4);
+  });
+});
+
+describe("ties", () => {
+  it("ties a note held over the barline to the rest of itself", () => {
+    const s = write([n(72, 3, 2)], { loopBeats: 8 });
+    expect(shapes(s)).toEqual(["3:quarter", "~4:quarter"]);
+    expect(s.chords[0].heads[0].tieTo).toBe(1);
+    expect(s.chords[1].heads[0].tieTo).toBe(-1);
+    // Only the first is struck: the second is the same note, still held.
+    expect(s.chords.map((c) => c.struck)).toEqual([true, false]);
+    expect(restsOf(s)).toEqual(["0:half", "2:quarter", "5:quarter", "6:half"]);
+  });
+
+  it("ties every note of a chord, the upper ones over and the lower under", () => {
+    const notes = [n(72, 3, 2), n(76, 3, 2), n(79, 3, 2)];
+    const s = write(notes, { loopBeats: 8 });
+    expect(s.chords).toHaveLength(2);
+    expect(s.chords[0].heads.map((h) => h.tieTo)).toEqual([1, 1, 1]);
+    expect(s.chords[0].heads.map((h) => h.tieUp)).toEqual([false, false, true]);
+  });
+
+  it("curves a single note's tie away from its stem", () => {
+    // C5 sits above the middle line: stem down, tie over.
+    const high = write([n(72, 1.5, 1)]);
+    expect(high.chords[0].up).toBe(false);
+    expect(high.chords[0].heads[0].tieUp).toBe(true);
+    // F4 sits below it: stem up, tie under.
+    const low = write([n(65, 1.5, 1)]);
+    expect(low.chords[0].up).toBe(true);
+    expect(low.chords[0].heads[0].tieUp).toBe(false);
+  });
+
+  it("beams a tied quaver with its neighbours like any other", () => {
+    // Quaver, then a crotchet off the beat that has to be cut at beat three.
+    const s = write([n(72, 1, 0.5), n(74, 1.5, 1), n(76, 2.5, 0.5)]);
+    expect(shapes(s)).toEqual(["1:eighth", "1.5:eighth", "~2:eighth", "2.5:eighth"]);
+    expect(s.beams.map((b) => b.chords)).toEqual([
+      [0, 1],
+      [2, 3],
+    ]);
+  });
+});
+
+describe("voices", () => {
+  it("keeps a hand that plays one thing at a time in one voice", () => {
+    // Stride: a bass note, then the chord, then the next — nothing overlaps.
+    const s = write(
+      [n(36, 0, 1), n(52, 1, 1), n(55, 1, 1), n(43, 2, 1), n(52, 3, 1), n(55, 3, 1)],
+      { staves: { clefs: ["bass"], strayLine: 60 } },
+    );
+    expect(shapes(s)).toEqual(["0:quarter", "1:quarter", "2:quarter", "3:quarter"]);
+    expect(s.rests).toEqual([]);
+    // One voice: each stem goes the way its own notes ask.
+    expect(s.chords.map((c) => c.up)).toEqual([true, false, true, false]);
+  });
+
+  it("opens a second voice for a note held under moving ones", () => {
+    const notes = [n(60, 0, 4), n(76, 0, 1), n(77, 1, 1), n(79, 2, 1), n(81, 3, 1)];
+    const s = write(notes);
+    // The held note is written at its own length, not at the melody's.
+    expect(shapes(s)).toEqual(["0:whole", "0:quarter", "1:quarter", "2:quarter", "3:quarter"]);
+    expect(lanesOf(notes, s.chords[0])).toEqual([60]);
+    // Upper voice stems up, lower down, whatever the notes would ask alone:
+    // the A above the staff would point down by itself.
+    expect(s.chords.map((c) => c.up)).toEqual([false, true, true, true, true]);
+    expect(s.rests).toEqual([]);
+  });
+
+  it("writes a note that runs a little into the next as legato, not as two voices", () => {
+    const s = write([n(72, 0, 1.25), n(74, 1, 1)]);
+    expect(shapes(s)).toEqual(["0:quarter", "1:quarter"]);
+    expect(restsOf(s)).toEqual(["2:half"]);
+  });
+
+  it("gives a third length struck with two others to the nearer voice", () => {
+    const notes = [n(60, 0, 4), n(64, 0, 2), n(67, 0, 1)];
+    const s = write(notes);
+    expect(s.chords).toHaveLength(2);
+    expect(lanesOf(notes, s.chords[0])).toEqual([60]);
+    // The crotchet joins the minim's stem, and is written a minim.
+    expect(lanesOf(notes, s.chords[1])).toEqual([64, 67]);
+    expect(s.chords[1].figure).toBe("half");
+  });
+
+  it("cuts a note short when a third line arrives over two", () => {
+    const notes = [n(60, 0, 4), n(76, 0, 2), n(79, 1, 1)];
+    const s = write(notes);
+    expect(shapes(s)).toEqual(["0:whole", "0:quarter", "1:quarter"]);
+    expect(lanesOf(notes, s.chords[1])).toEqual([76]);
+  });
+
+  it("leaves a visiting voice's silences unwritten", () => {
+    // A dotted crotchet under a bar of quavers sounds for under half of it:
+    // its notes are written, and the bar's rests are not its to give.
+    const s = write([n(60, 0, 1.5), ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => n(76, i * 0.5, 0.5))]);
+    expect(s.chords[0].figure).toBe("quarter");
+    expect(s.chords[0].dotted).toBe(true);
+    expect(s.rests).toEqual([]);
+  });
+
+  it("moves a voice's rest clear of the other voice while that one sounds", () => {
+    // The lower voice's minim, then its minim of silence under the melody.
+    const s = write([n(60, 0, 2), ...[0, 1, 2, 3].map((i) => n(76, i, 1))]);
+    expect(restsOf(s)).toEqual(["2:half-4"]);
+  });
+
+  it("writes a silence both voices share once, where a rest always sits", () => {
+    const s = write([n(60, 0, 2), n(76, 0, 0.5), n(77, 0.5, 0.5), n(79, 1, 0.5), n(81, 1.5, 0.5)]);
+    expect(restsOf(s)).toEqual(["2:half"]);
+  });
+
+  it("steps the lower voice aside where its head would land on the upper's", () => {
+    // A second apart: D under E.
+    const second = write([n(74, 0, 2), n(76, 0, 0.5), n(76, 0.5, 0.5), n(76, 1, 0.5), n(76, 1.5, 0.5)]);
+    expect(second.chords[0].shifted).toBe(true);
+    expect(second.chords[1].shifted).toBe(false);
+    // The same note in both voices, one hollow and one filled, cannot share a
+    // head either.
+    const unison = write([n(76, 0, 2), n(76, 0, 0.5), n(77, 0.5, 0.5), n(79, 1, 0.5), n(81, 1.5, 0.5)]);
+    expect(unison.chords.find((c) => c.figure === "half")!.shifted).toBe(true);
+    // Far enough apart, nothing moves.
+    const clear = write([n(60, 0, 2), n(76, 0, 0.5), n(76, 0.5, 0.5), n(76, 1, 0.5), n(76, 1.5, 0.5)]);
+    expect(clear.chords.some((c) => c.shifted)).toBe(false);
+  });
+});
+
+describe("two hands", () => {
+  it("writes each hand on its own staff, with its own rhythm", () => {
+    // Right hand in quavers over a left hand in minims. They used to share
+    // one set of figures, keyed by the beat.
+    const s = write(
+      [
+        ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => n(72 + (i % 3), i * 0.5, 0.5, "R")),
+        n(48, 0, 2, "L"),
+        n(43, 2, 2, "L"),
+      ],
+      { staves: GRAND },
+    );
+    expect(shapes(s, 0)).toHaveLength(8);
+    expect(shapes(s, 1)).toEqual(["0:half", "2:half"]);
+    expect(s.rests).toEqual([]);
+    // In time order, upper staff first where they strike together.
+    expect(s.chords.slice(0, 2).map((c) => c.staff)).toEqual([0, 1]);
+  });
+
+  it("puts a note on its hand's staff wherever it reaches", () => {
+    // The left hand's F4 is written on the bass staff, three ledgers up.
+    const s = write([n(65, 0, 4, "L"), n(77, 0, 4, "R")], { staves: GRAND });
+    const left = s.chords.find((c) => c.staff === 1)!;
+    // F4 on the bass staff: its bottom line is G2, so F4 is thirteen steps up.
+    expect(left.heads[0].step).toBe(13);
+    expect(s.chords.find((c) => c.staff === 0)!.heads[0].step).toBe(8);
+  });
+
+  it("rests a hand that has nothing in a bar", () => {
+    const s = write([n(72, 0, 4, "R"), n(72, 4, 4, "R"), n(48, 0, 4, "L")], {
+      staves: GRAND,
+      loopBeats: 8,
+    });
+    expect(s.rests).toEqual([{ staff: 1, beat: 4, figure: "whole", shift: 0, wholeBar: true }]);
+  });
+});
+
+describe("what hangs off a head", () => {
+  it("writes an accidental once a bar, and again in the next", () => {
+    const s = write([n(66, 0, 1), n(66, 1, 1), n(65, 2, 1), n(66, 3, 1), n(66, 4, 4)], {
+      loopBeats: 8,
+    });
+    expect(s.chords.map((c) => c.heads[0].accidental)).toEqual([
+      "sharp",
+      null,
+      "natural",
+      "sharp",
+      "sharp",
+    ]);
+  });
+
+  it("does not repeat an accidental on the rest of a tied note", () => {
+    // F♯ held over the barline, then struck again in the new bar: the tied
+    // head is the same note still sounding, the struck one is a new bar's.
+    const s = write([n(66, 3, 2), n(66, 6, 1)], { loopBeats: 8 });
+    expect(shapes(s)).toEqual(["3:quarter", "~4:quarter", "6:quarter"]);
+    expect(s.chords.map((c) => c.heads[0].accidental)).toEqual(["sharp", null, "sharp"]);
+  });
+
+  it("keeps each staff's accidentals to itself", () => {
+    const s = write([n(66, 0, 2, "R"), n(54, 2, 2, "L")], { staves: GRAND });
+    expect(s.chords.map((c) => c.heads[0].accidental)).toEqual(["sharp", "sharp"]);
+  });
+
+  it("stands close accidentals in columns, from the top note down", () => {
+    // F♯ and A♯ a third apart cannot stand one above the other.
+    const third = write([n(66, 0, 4), n(70, 0, 4)]);
+    expect(third.chords[0].heads.map((h) => h.accidentalColumn)).toEqual([1, 0]);
+    // An octave apart they can.
+    const octave = write([n(66, 0, 4), n(78, 0, 4)]);
+    expect(octave.chords[0].heads.map((h) => h.accidentalColumn)).toEqual([0, 0]);
+    // Three in a stack: the outer two share a column once they are a seventh
+    // apart, and the one between steps out.
+    const three = write([n(61, 0, 4), n(66, 0, 4), n(73, 0, 4)]);
+    expect(three.chords[0].heads.map((h) => h.accidentalColumn)).toEqual([0, 1, 0]);
+  });
+
+  it("sets the other note of a second on the far side of the stem", () => {
+    // Stem up: the upper of the pair goes right of it.
+    const up = write([n(65, 0, 4), n(67, 0, 4)]);
+    expect(up.chords[0].up).toBe(true);
+    expect(up.chords[0].heads.map((h) => h.flipped)).toEqual([false, true]);
+    // Stem down: the lower goes left of it.
+    const down = write([n(72, 0, 4), n(74, 0, 4)]);
+    expect(down.chords[0].up).toBe(false);
+    expect(down.chords[0].heads.map((h) => h.flipped)).toEqual([true, false]);
+    // A third is not a second.
+    expect(write([n(65, 0, 4), n(69, 0, 4)]).chords[0].heads.some((h) => h.flipped)).toBe(false);
+  });
+
+  it("puts every dot in a space of its own", () => {
+    // Notes in spaces keep their dots beside them.
+    expect(write([n(65, 0, 3), n(69, 0, 3)]).chords[0].heads.map((h) => h.dot)).toEqual([1, 3]);
+    // Notes on lines take the space above.
+    expect(write([n(64, 0, 3), n(67, 0, 3)]).chords[0].heads.map((h) => h.dot)).toEqual([1, 3]);
+    // A second: the note in the space keeps its own, so the one on the line
+    // under it has to take the space below.
+    expect(write([n(71, 0, 3), n(72, 0, 3)]).chords[0].heads.map((h) => h.dot)).toEqual([3, 5]);
+    // Undotted figures have none.
+    expect(write([n(65, 0, 2)]).chords[0].heads[0].dot).toBeNull();
+  });
+});
+
+describe("beams", () => {
+  it("points a group by the note furthest from the middle line", () => {
+    // Three low notes and one just over the line: up, all four together.
+    const s = write([60, 62, 64, 72].map((lane, i) => n(lane, i * 0.5, 0.5)));
+    expect(s.beams[0].up).toBe(true);
+    expect(s.chords.every((c) => c.up)).toBe(true);
+  });
+
+  it("stubs the semiquaver of a dotted pair back toward its quaver", () => {
+    const s = write([n(72, 0, 0.75), n(74, 0.75, 0.25)]);
+    expect(s.beams[0].depth).toBe(2);
+    expect(s.beams[0].strokes).toEqual([
+      { level: 0, from: 0, to: 1, stub: 0 },
+      { level: 1, from: 1, to: 1, stub: -1 },
+    ]);
+  });
+
+  it("stubs it forward when the short note comes first", () => {
+    const s = write([n(72, 0, 0.25), n(74, 0.25, 0.75)]);
+    expect(s.beams[0].strokes).toEqual([
+      { level: 0, from: 0, to: 1, stub: 0 },
+      { level: 1, from: 0, to: 0, stub: 1 },
+    ]);
+  });
+
+  it("shares the second stroke between two semiquavers after a quaver", () => {
+    // It used to draw each its own stub.
+    const s = write([n(72, 0, 0.5), n(74, 0.5, 0.25), n(76, 0.75, 0.25)]);
+    expect(s.beams[0].strokes).toEqual([
+      { level: 0, from: 0, to: 2, stub: 0 },
+      { level: 1, from: 1, to: 2, stub: 0 },
+    ]);
+  });
+
+  it("gives each voice its own beams, pointing its own way", () => {
+    const s = write([n(60, 0, 2), ...[0, 1, 2, 3].map((i) => n(76, i * 0.5, 0.5))]);
+    expect(s.beams).toHaveLength(1);
+    expect(s.beams[0].up).toBe(true);
+    // The beam lists its chords by their place in the score.
+    expect(s.beams[0].chords.map((i) => s.chords[i].beat)).toEqual([0, 0.5, 1, 1.5]);
+    expect(s.beams[0].chords.every((i) => s.chords[i].figure === "eighth")).toBe(true);
+  });
+});

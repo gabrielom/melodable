@@ -14,9 +14,8 @@ import {
   CLEF_REF_EM,
   beamGroups,
   type BeamCandidate,
-  NOTEHEAD_EM_DX,
   NOTEHEAD_EM_HALF_WIDTH,
-  noteheadDx,
+  WHOLE_NOTE_EM,
   MIN_NOTE_GAP_PX,
   NOTEHEAD_EM_CENTRE,
   NOTEHEAD_EM_HEIGHT,
@@ -33,8 +32,7 @@ import {
   spell,
   barAccidentals,
   beatsOf,
-  engraveOnsets,
-  restsFor,
+  silenceRests,
   REST_SEAT,
   REST_GLYPH,
   figureFor,
@@ -67,26 +65,17 @@ describe("the font's measured constants", () => {
     // about a centre of 0.1983, and the stem sits on that right edge.
     expect(NOTEHEAD_EM_HALF_WIDTH).toBeCloseTo(0.1464, 4);
     expect(NOTEHEAD_EM_HALF_WIDTH * 2).toBeCloseTo(0.3446 - 0.0519, 3);
-    // Which is also the distance from the head's centre to its stem.
-    expect(NOTEHEAD_EM_DX.stemmed - 0.0519).toBeCloseTo(NOTEHEAD_EM_HALF_WIDTH, 2);
   });
 
-  it("puts a whole note's head further into its glyph box than a stemmed one", () => {
-    // Handoff 11 §1.2's constant, and the anchor everything under a note is
-    // placed from. The whole note's is measured off the font and agrees with
-    // the handoff exactly; the stemmed one is corroborated by the half note,
-    // whose head is the only stemmed contour separable from its stem.
-    expect(NOTEHEAD_EM_DX.whole).toBeCloseTo(0.257, 4);
-    expect(NOTEHEAD_EM_DX.stemmed).toBeCloseTo(0.2006, 4);
-    expect(NOTEHEAD_EM_DX.whole).toBeGreaterThan(NOTEHEAD_EM_DX.stemmed);
-  });
-
-  it("gives every stemmed figure the same anchor, flags and all", () => {
-    // The trap §1.2 names: an eighth's flag reaches right, so anything derived
-    // from ink bounds would place its label pixels off a quarter's.
-    const stemmed = ["half", "quarter", "eighth", "sixteenth", "thirtysecond"] as const;
-    for (const f of stemmed) expect(noteheadDx(f)).toBe(NOTEHEAD_EM_DX.stemmed);
-    expect(noteheadDx("whole")).toBe(NOTEHEAD_EM_DX.whole);
+  it("seats the whole note, the one figure still a glyph, by its own ink", () => {
+    // Rasterised at 400px: the whole note's ink runs 0.05..0.465em from the
+    // pen. Its centre is what the glyph is drawn back by, so the head lands
+    // on its beat like every drawn one — the figure handoff 11 §1.2 names —
+    // and its half-width is what a neighbour has to clear.
+    expect(WHOLE_NOTE_EM.dx).toBeCloseTo((0.05 + 0.465) / 2, 2);
+    expect(WHOLE_NOTE_EM.halfWidth).toBeCloseTo((0.465 - 0.05) / 2, 2);
+    // A good deal wider than a stemmed head, which is why it keeps its glyph.
+    expect(WHOLE_NOTE_EM.halfWidth).toBeGreaterThan(NOTEHEAD_EM_HALF_WIDTH * 1.3);
   });
 
   it("lines the sharp and the natural up with a notehead, and not the flat", () => {
@@ -357,96 +346,6 @@ describe("smallestGap", () => {
   });
 });
 
-/**
- * The bug this fixes: `lessonTargets` zeroes any duration under the hold
- * floor, so every quaver reached the renderer as `duration: 0` and was drawn
- * as a crotchet — no flag, no beam, four times the music in a bar.
- */
-describe("engraveOnsets", () => {
-  /** `[beat, written length]` — the length the clip carries, not the hold. */
-  const at = (spec: Array<[number, number]>) => spec.map(([beat, written]) => ({ beat, written }));
-
-  it("draws a note shorter than its slot at its own length", () => {
-    // The Lavoe montuno: a quaver, then a quaver and a quaver rest, then the
-    // next beat. Reading the *gap* called the note at 0.5 a crotchet, which
-    // carries no beam — so a passage printed as beamed fours came out as
-    // alternating quavers and crotchets. This is the case that could not be
-    // reached by fixing anything in the beaming rules.
-    const v = engraveOnsets(at([[0, 0.5], [0.5, 0.5], [1.5, 0.5], [2, 1]]), 4);
-    expect(v.get(0)).toEqual({ figure: "eighth", dotted: false });
-    expect(v.get(0.5)).toEqual({ figure: "eighth", dotted: false });
-    expect(v.get(1.5)).toEqual({ figure: "eighth", dotted: false });
-    expect(v.get(2)).toEqual({ figure: "quarter", dotted: false });
-  });
-
-  it("falls back to the gap only when a note has no length at all", () => {
-    // A pad hit, or a clip whose note-offs never arrived.
-    const v = engraveOnsets(at([[0, 0], [1, 0], [2, 0], [3, 0]]), 4);
-    for (const beat of [0, 1, 2, 3]) {
-      expect(v.get(beat)).toEqual({ figure: "quarter", dotted: false });
-    }
-  });
-
-  it("reads a bar of quavers as quavers, not crotchets", () => {
-    const notes = at([[0, 0], [0.5, 0], [1, 0], [1.5, 0], [2, 0], [2.5, 0], [3, 0], [3.5, 0]]);
-    const v = engraveOnsets(notes, 4);
-    for (const beat of [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]) {
-      expect(v.get(beat)).toEqual({ figure: "eighth", dotted: false });
-    }
-  });
-
-  it("reads a bar of crotchets as crotchets", () => {
-    const v = engraveOnsets(at([[0, 0], [1, 0], [2, 0], [3, 0]]), 4);
-    for (const beat of [0, 1, 2, 3]) {
-      expect(v.get(beat)).toEqual({ figure: "quarter", dotted: false });
-    }
-  });
-
-  it("keeps a written length", () => {
-    // A half note is a real hold and says so itself.
-    const v = engraveOnsets(at([[0, 2], [2, 2]]), 4);
-    expect(v.get(0)).toEqual({ figure: "half", dotted: false });
-  });
-
-  it("runs the last onset to the end of the loop", () => {
-    expect(engraveOnsets(at([[0, 0], [3.5, 0]]), 4).get(3.5)).toEqual({
-      figure: "eighth",
-      dotted: false,
-    });
-    expect(engraveOnsets(at([[0, 0], [3, 0]]), 4).get(3)).toEqual({
-      figure: "quarter",
-      dotted: false,
-    });
-  });
-
-  it("gives a chord one value, spoken for by its longest note", () => {
-    const v = engraveOnsets(at([[0, 2], [0, 0], [0, 1]]), 4);
-    expect(v.size).toBe(1);
-    expect(v.get(0)).toEqual({ figure: "half", dotted: false });
-  });
-
-  it("reads sixteenths as sixteenths", () => {
-    const v = engraveOnsets(at([[0, 0], [0.25, 0], [0.5, 0], [0.75, 0]]), 4);
-    expect(v.get(0)).toEqual({ figure: "sixteenth", dotted: false });
-    // The last of the run still runs to the next onset, not to the bar end.
-    expect(v.get(0.5)).toEqual({ figure: "sixteenth", dotted: false });
-  });
-
-  it("reads a dotted-quaver against a semiquaver", () => {
-    const v = engraveOnsets(at([[0, 0], [0.75, 0]]), 4);
-    expect(v.get(0)).toEqual({ figure: "eighth", dotted: true });
-  });
-
-  it("never lets a written length outrun the loop", () => {
-    const v = engraveOnsets(at([[0, 99]]), 4);
-    expect(v.get(0)).toEqual({ figure: "whole", dotted: false });
-  });
-
-  it("has an answer for an empty loop", () => {
-    expect(engraveOnsets([], 4).size).toBe(0);
-  });
-});
-
 // ------------------------------------------------------------ key signature
 
 /** Pitch classes of a scale, from a tonic and the major pattern. */
@@ -495,21 +394,16 @@ describe("signatureMarks", () => {
   });
 });
 
-describe("restsFor", () => {
-  /** `[beat, written length]`, the same shape the engraver takes. */
-  const at = (spec: Array<[number, number]>) => spec.map(([beat, written]) => ({ beat, written }));
-
-  it("draws the silence the Lavoe montuno actually has", () => {
-    // Its opening: quaver, quaver + quaver rest, quaver, then crotchets.
-    const v = restsFor(at([[0, 0.5], [0.5, 0.5], [1.5, 0.5], [2, 1], [3, 1]]), 4, 4);
-    expect(v).toEqual([{ beat: 1, figure: "eighth" }]);
+describe("silenceRests", () => {
+  it("writes a quaver's silence as a quaver rest", () => {
+    // The Lavoe intro's: quaver, quaver, this, quaver, then crotchets.
+    expect(silenceRests(1, 1.5, 4)).toEqual([{ beat: 1, figure: "eighth" }]);
   });
 
   it("never crosses a barline", () => {
     // A silence running from the last quaver of one bar into the next is two
-    // rests, not one minim lying across the line.
-    const v = restsFor(at([[0, 3.5], [5, 3]]), 4, 8);
-    expect(v).toEqual([
+    // rests, not one dotted crotchet lying across the line.
+    expect(silenceRests(3.5, 5, 4)).toEqual([
       { beat: 3.5, figure: "eighth" },
       { beat: 4, figure: "quarter" },
     ]);
@@ -518,46 +412,43 @@ describe("restsFor", () => {
   it("never starts a value off its own multiple", () => {
     // 0.5 to 2 is a beat and a half. Printed as a quaver then a crotchet —
     // never one dotted crotchet starting on an offbeat.
-    const v = restsFor(at([[0, 0.5], [2, 2]]), 4, 4);
-    expect(v).toEqual([
+    expect(silenceRests(0.5, 2, 4)).toEqual([
       { beat: 0.5, figure: "eighth" },
       { beat: 1, figure: "quarter" },
+    ]);
+  });
+
+  it("takes the longest rest that fits where it stands", () => {
+    expect(silenceRests(0, 1, 4)).toEqual([{ beat: 0, figure: "quarter" }]);
+    expect(silenceRests(2, 4, 4)).toEqual([{ beat: 2, figure: "half" }]);
+    // A minim rest may not start on beat two: a crotchet, then the minim.
+    expect(silenceRests(1, 4, 4)).toEqual([
+      { beat: 1, figure: "quarter" },
+      { beat: 2, figure: "half" },
     ]);
   });
 
   it("writes a silent bar as one rest, in any metre", () => {
     // 4/4 reaches this by the greedy fill alone; 3/4 would otherwise get a
     // minim and a crotchet, which is not how a silent bar is written.
-    expect(restsFor(at([[0, 4], [8, 4]]), 4, 12)).toEqual([{ beat: 4, figure: "whole" }]);
-    expect(restsFor(at([[0, 3], [6, 3]]), 3, 9)).toEqual([{ beat: 3, figure: "whole" }]);
-  });
-
-  it("rests before the first note and after the last", () => {
-    const v = restsFor(at([[1, 1]]), 4, 4);
-    expect(v).toEqual([
-      { beat: 0, figure: "quarter" },
-      { beat: 2, figure: "half" },
-    ]);
-  });
-
-  it("leaves no silence for a note with no written length", () => {
-    // The pad case, and a clip whose note-offs never arrived: such a note
-    // runs to the next onset, so there is nothing to rest through.
-    expect(restsFor(at([[0, 0], [2, 0]]), 4, 4)).toEqual([]);
-  });
-
-  it("fills an empty pattern", () => {
-    expect(restsFor([], 4, 8)).toEqual([
+    expect(silenceRests(4, 8, 4)).toEqual([{ beat: 4, figure: "whole" }]);
+    expect(silenceRests(3, 6, 3)).toEqual([{ beat: 3, figure: "whole" }]);
+    // Two silent bars are two of them.
+    expect(silenceRests(0, 8, 4)).toEqual([
       { beat: 0, figure: "whole" },
       { beat: 4, figure: "whole" },
     ]);
   });
 
+  it("has nothing to write for no silence", () => {
+    expect(silenceRests(2, 2, 4)).toEqual([]);
+  });
+
   it("says nothing rather than lying about a tuplet", () => {
-    // A third of a beat cannot be spelled by any undotted figure; drawing the
-    // nearest one would misstate the rhythm.
-    const v = restsFor(at([[0, 1 / 3]]), 4, 1 / 3);
-    expect(v).toEqual([]);
+    // A silence starting a third of the way into a beat is on no grid an
+    // undotted rest can stand on; drawing the nearest one would misstate the
+    // rhythm.
+    expect(silenceRests(1 / 3, 1, 4)).toEqual([]);
   });
 });
 
@@ -988,25 +879,20 @@ describe("beamGroups", () => {
     expect(g).toEqual([{ members: [0, 1], beams: 1 }]);
   });
 
-  it("never beams across a repeat, however the beats line up", () => {
-    // The last eighth of one pass and the first of the next share a beat
-    // index; without the loop they would be beamed into each other.
-    const spanning = [
-      { beat: 3.5, figure: "eighth" as const, loop: 0 },
-      { beat: 3.5, figure: "eighth" as const, loop: 1 },
-    ];
-    expect(beamGroups(spanning, 4)).toEqual([]);
-  });
-
-  it("still beams within one repeat when the loop is given", () => {
+  it("counts beats and half-bars from wherever the bar is", () => {
+    // The score hands in one bar's worth at a time, at its place in the
+    // pattern — the third bar's quavers group exactly as the first's do.
     const g = beamGroups(
-      [
-        { beat: 0, figure: "eighth" as const, loop: 2 },
-        { beat: 0.5, figure: "eighth" as const, loop: 2 },
-      ],
+      notes([
+        [8, "eighth"], [8.5, "eighth"], [9, "eighth"], [9.5, "eighth"],
+        [10, "eighth"], [10.5, "eighth"],
+      ]),
       4,
     );
-    expect(g).toEqual([{ members: [0, 1], beams: 1 }]);
+    expect(g).toEqual([
+      { members: [0, 1, 2, 3], beams: 1 },
+      { members: [4, 5], beams: 1 },
+    ]);
   });
 
   it("counts beams per figure the way the font's flags do", () => {
