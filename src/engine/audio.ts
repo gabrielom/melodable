@@ -89,9 +89,9 @@ export class AudioEngine {
     if (this.buses) this.buses[bus].gain.value = level;
   }
 
-  /** Where a voice should land. Falls back to master before `init`. */
+  /** Where a voice should land. The buses are made with the context. */
   private out(bus: Bus): GainNode {
-    return this.buses ? this.buses[bus] : this.master!;
+    return this.buses![bus];
   }
 
   /**
@@ -131,9 +131,16 @@ export class AudioEngine {
     return buf;
   }
 
+  /**
+   * A noise source. **Looped**, because the buffer is half a second and a
+   * voice can be longer: the crash decays over 1.1s and was cut dead at 0.5,
+   * a third of the way down its tail. Every caller stops its source, so a
+   * loop never outlives its voice.
+   */
   private noise(): AudioBufferSourceNode {
     const src = this.ctx!.createBufferSource();
     src.buffer = this.noiseBuffer;
+    src.loop = true;
     return src;
   }
 

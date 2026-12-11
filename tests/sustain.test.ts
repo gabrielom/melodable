@@ -160,11 +160,24 @@ describe("the scorer's holds", () => {
     expect(s.combo).toBe(1);
   });
 
-  it("judges whatever is still held when the run ends", () => {
+  it("counts a note still down when the run ends as held", () => {
+    // The run stopped a beat into a two-beat note with the key still down:
+    // the hand never let go, so nothing was let go early.
     const s = scorer();
     s.hit(60, 0);
-    s.closeAllHolds(1); // stopped a beat in
-    expect(s.instances[0].hold).toBe("short");
+    s.closeAllHolds();
+    expect(s.instances[0].hold).toBe("held");
+    expect(s.holdTally).toEqual({ held: 1, short: 0, dropped: 0 });
+    expect(s.combo).toBe(1);
+  });
+
+  it("has nothing left to close once every hold has been let go", () => {
+    const s = scorer();
+    s.hit(60, 0);
+    s.release(60, 0.5); // let go early: dropped, and that stands
+    s.closeAllHolds();
+    expect(s.instances[0].hold).toBe("dropped");
+    expect(s.holdTally).toEqual({ held: 0, short: 0, dropped: 1 });
   });
 
   it("never opens a hold on an instant note", () => {

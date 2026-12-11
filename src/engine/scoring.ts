@@ -202,6 +202,7 @@ export function lessonTargets(
   hands?: readonly Hand[],
 ): TargetNote[] {
   const grid = gridFor(momentsOf(lesson.notes));
+  const loopBeats = lesson.bars * lesson.beatsPerBar;
   const out: TargetNote[] = [];
   /** The note already standing on a lane at a beat, by `lane:beat`. */
   const standing = new Map<string, TargetNote>();
@@ -209,7 +210,7 @@ export function lessonTargets(
     const lane = laneOf(n.pitch);
     if (lane === null) return;
     const beat = snapTo(n.time, grid);
-    const written = snapLength(n.time, n.duration ?? 0, grid);
+    const written = endWithPattern(beat, snapLength(n.time, n.duration ?? 0, grid), loopBeats);
     // **One note per lane and beat.** A clip can carry the same note twice —
     // two layers drawn on top of each other, or a flam that snaps onto one
     // beat — and a key can only be struck once at a time: the first strike
@@ -238,6 +239,44 @@ export function lessonTargets(
     out.push(target);
   });
   return out.sort((a, b) => a.beat - b.beat);
+}
+
+/**
+ * A note's length, stopped at the end of the pattern it is written in.
+ *
+ * **A note ends with its pattern.** A clip's last chord is often held past
+ * the clip's own last bar — played with a fermata, or simply let ring — and
+ * the pattern is all the run plays: the next pass starts, or the run stops,
+ * exactly there. Left longer than that the note asked for a hold nobody could
+ * give. Releasing it as the run ended read as letting go early (four beats of
+ * a written nine is `dropped`, and that broke the combo on the last note of a
+ * clean run), and each surface drew a different note: the staff has always
+ * cut it at the barline, the roll drew it running on over the start of the
+ * next pass.
+ *
+ * Here, so that the scorer, the roll and the staff are all handed the same
+ * length; `regionTargets` does the same at the end of a loop region.
+ */
+export function endWithPattern(beat: number, length: number, loopBeats: number): number {
+  if (!(loopBeats > 0)) return length;
+  return Math.max(0, Math.min(length, loopBeats - beat));
+}
+
+/**
+ * Whether a strike at clock time `at` belongs to the run, whose first beat
+ * falls at `runStart`, rather than to the count-in before it.
+ *
+ * **Open one loose window early, and judged on the strike's own time.** The
+ * first note of most lessons is on the first beat, and a strike can be graded
+ * from one loose window ahead of its note — so the run has to be taking
+ * strikes from then, not from the beat itself. The gate was the transport
+ * still being in its count-in at the moment the handler ran: every first note
+ * struck a little early — which is about half of them — was thrown away, and
+ * the note it was aimed at was swept as a miss a tenth of a second later.
+ * Anything earlier than that is the count-in, where nothing is judged.
+ */
+export function inRun(at: number, runStart: number): boolean {
+  return at >= runStart - TIMING_WINDOWS.loose;
 }
 
 /** How one lane went over a run. `accuracy` is 0..1, score-weighted like the run's. */
@@ -298,8 +337,6 @@ export class Scorer {
   // accuracy is score-weighted (a "good" is worth less than a "perfect").
   private hitPoints = 0;
   private total = 0;
-  private loopHitPoints = 0;
-  private loopTotal = 0;
 
   combo = 0;
   bestCombo = 0;
@@ -465,7 +502,6 @@ export class Scorer {
       }
       this.wrong += 1;
       this.total += 1;
-      this.loopTotal += 1;
       this.combo = 0;
       return { kind: "wrong" };
     }
@@ -478,8 +514,6 @@ export class Scorer {
     this.countLane(best.lane, rating);
     this.hitPoints += pts;
     this.total += 1;
-    this.loopHitPoints += pts;
-    this.loopTotal += 1;
     this.combo += 1;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
 
@@ -553,11 +587,21 @@ export class Scorer {
     return inst;
   }
 
-  /** End of the run: whatever is still held is judged with what we have. */
-  closeAllHolds(now: number): void {
+  /**
+   * End of the run: a note still down was held for as long as there was a run
+   * to hold it in, and that is all of it.
+   *
+   * It used to be measured to the moment the run stopped, which marks a hand
+   * that never let go as having let go early. A written note cannot outlast
+   * its pattern (`lessonTargets`), so in the ordinary way every hold has
+   * closed itself by now; what is left is a hold whose end was fixed before a
+   * tempo change brought the finish forward (`retime` leaves a sounding note
+   * alone).
+   */
+  closeAllHolds(): void {
     for (const [lane, inst] of this.open) {
       this.open.delete(lane);
-      this.closeHoldAt(inst, Math.min(now, inst.endTime));
+      this.closeHoldAt(inst, inst.endTime);
     }
   }
 
@@ -576,24 +620,11 @@ export class Scorer {
         this.counts.miss += 1;
         this.countLane(inst.lane, "miss");
         this.total += 1;
-        this.loopTotal += 1;
         missed.push(inst);
       }
     }
     if (missed.length > 0) this.combo = 0;
     return missed;
-  }
-
-  /**
-   * Close out the loop that just ended: returns its score-weighted accuracy
-   * 0..1 (1 when the loop had no gradable notes) and resets the per-loop
-   * tally for the next one.
-   */
-  endLoop(): number {
-    const acc = this.loopTotal === 0 ? 1 : this.loopHitPoints / this.loopTotal;
-    this.loopHitPoints = 0;
-    this.loopTotal = 0;
-    return acc;
   }
 
   /**

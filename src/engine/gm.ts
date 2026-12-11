@@ -2,8 +2,8 @@
  * Pad layout, General MIDI drum mapping, and computer-keyboard bindings.
  *
  * The 4x4 grid is laid out MPC-style: visual row 0 is the top row, and the
- * kick sits bottom-left. `outNote` is the GM note we *play*; `gmNotes` are the
- * incoming note numbers that should light this pad.
+ * kick sits bottom-left. `outNote` is the GM note a pad stands for; `GM_TO_PAD`
+ * is every incoming note number that lights it, its own among them.
  */
 
 export type DrumType =
@@ -29,7 +29,7 @@ export interface PadDef {
   type: DrumType;
   /** Computer-keyboard binding for on-screen play. */
   key: string;
-  /** GM note this pad emits/represents. */
+  /** The GM note this pad stands for. Routes back to the pad through `GM_TO_PAD`. */
   outNote: number;
 }
 
@@ -48,7 +48,7 @@ export const PADS: PadDef[] = [
   { name: "Closed Hat", type: "hatClosed", key: "a", outNote: 42 },
   { name: "Shaker", type: "shaker", key: "s", outNote: 82 },
   { name: "Perc", type: "perc", key: "d", outNote: 76 },
-  { name: "Tom Lo", type: "tomLo", key: "f", outNote: 45 },
+  { name: "Tom Lo", type: "tomLo", key: "f", outNote: 41 },
 
   { name: "Kick", type: "kick", key: "z", outNote: 36 },
   { name: "Snare", type: "snare", key: "x", outNote: 38 },
@@ -134,21 +134,13 @@ export function noteToPad(note: number): number | null {
 }
 
 /**
- * Inverse of `GM_TO_PAD`: a canonical GM note that routes *back* to each pad.
- * Prefers the pad's own `outNote` when that round-trips through `GM_TO_PAD`,
- * otherwise the first GM note that maps to the pad. Used by the MIDI importer
- * to place unmapped percussion on spare pads without dropping notes.
+ * Inverse of `GM_TO_PAD`: the GM note that routes *back* to each pad — its own
+ * `outNote`, which `tests/pitch.test.ts` holds to the map. Used by the MIDI
+ * importer to place unmapped percussion on spare pads without dropping notes.
  */
-export const PAD_TO_NOTE: Record<number, number> = (() => {
-  const map: Record<number, number> = {};
-  for (let i = 0; i < PADS.length; i++) {
-    if (GM_TO_PAD[PADS[i].outNote] === i) map[i] = PADS[i].outNote;
-  }
-  for (const [noteStr, pad] of Object.entries(GM_TO_PAD)) {
-    if (map[pad] === undefined) map[pad] = Number(noteStr);
-  }
-  return map;
-})();
+export const PAD_TO_NOTE: Record<number, number> = Object.fromEntries(
+  PADS.map((p, i) => [i, p.outNote]),
+);
 
 /**
  * Computer keyboard -> piano note, one octave starting at C4 (60).
@@ -176,6 +168,6 @@ export const PIANO_KEY_MAP: Record<string, number> = {
 export function looksLikeDrums(notes: number[], channel?: number): boolean {
   if (channel === 9) return true; // MIDI channel 10, zero-indexed
   if (notes.length === 0) return false;
-  const drumHits = notes.filter((n) => n >= 35 && n <= 81 && GM_TO_PAD[n] !== undefined).length;
+  const drumHits = notes.filter((n) => GM_TO_PAD[n] !== undefined).length;
   return drumHits / notes.length > 0.6;
 }

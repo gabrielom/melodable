@@ -11,9 +11,10 @@
  * overridable in the import dialog.
  */
 
-import type { InstrumentType, Lesson, NoteEvent } from "./types";
+import { TEMPO_MAX, TEMPO_MIN, type InstrumentType, type Lesson, type NoteEvent } from "./types";
 import { PADS, PAD_TO_NOTE, looksLikeDrums, noteToPad } from "./gm";
 import { noteName } from "./pitch";
+import { gridFor, momentsOf, snapLength, snapTo } from "./quantize";
 
 export interface RawMidiNote {
   tick: number;
@@ -39,8 +40,71 @@ export interface ParsedMidi {
   ppq: number;
   /** Tempo from the first set-tempo meta, or 120 if the clip carries none. */
   bpm: number;
-  /** Beats per bar from the first time-signature meta (x/4 assumed), else 4. */
+  /** Quarter notes per bar from the first time-signature meta, else 4. */
   beatsPerBar: number;
+}
+
+/**
+ * Quarter notes in a bar of `numer`/`denom`, or null for a signature that
+ * says nothing usable.
+ *
+ * **A beat is a quarter note everywhere in this app** — a note's time is its
+ * tick over the file's pulses per quarter — so a bar is as many quarters as
+ * its signature holds, whatever the signature counts in: 6/8 is three, 12/8
+ * six, 2/2 four. This read 6/8 as two and 2/2 as two, the beats a musician
+ * taps, against times still measured in quarters: every bar line after the
+ * first fell in the wrong place, the count-in was two thirds or half a bar,
+ * and a salsa chart exported in cut time came out as twice as many bars of
+ * half the length.
+ *
+ * A bar that is not a whole number of quarters — 7/8, 9/8, 3/8 — is doubled
+ * until it is, so the bar lines drawn are every second (or fourth) one of
+ * the real ones and still stand on real ones.
+ *
+ * **What this does not do** is count compound time in its own beats: a 6/8
+ * bar is clicked and beamed as three quarters, like 3/4. Bars of the right
+ * length are the part that cannot be done without; a dotted-quarter beat
+ * would be a different beat for the whole engine.
+ */
+export function quartersPerBar(numer: number, denom: number): number | null {
+  if (!(numer >= 1) || !(denom >= 1) || denom > 64) return null;
+  let quarters = (numer * 4) / denom;
+  for (let i = 0; i < 4 && !Number.isInteger(quarters); i++) quarters *= 2;
+  return Number.isInteger(quarters) && quarters >= 1 ? quarters : null;
+}
+
+/**
+ * How many bars a clip is: up to the bar line nearest the end of its last
+ * note, and never short of a bar a note starts in.
+ *
+ * The file does not say. Live writes its end-of-track where the last note
+ * stops, not where the clip does, so a clip's length is only what its notes
+ * show — and this used to look at where they **start**. A clip whose last
+ * bar holds only the rest of a note tied into it came out a bar short: a
+ * four-bar loop imported as three, went round a bar early, and drifted a bar
+ * against the set it was exported from on every pass.
+ *
+ * **The nearest bar line, not the next one.** A chord played and let ring
+ * runs a little past its bar, and a release a beat late is not another bar
+ * of music; a tail that fills half a bar or more is. Read on the clip's own
+ * grid (`gridFor`), as everything else about its timing is, so a last note
+ * struck a hair before a bar line counts in the bar it was aimed at.
+ */
+export function clipBars(
+  notes: readonly { time: number; duration?: number }[],
+  beatsPerBar: number,
+): number {
+  const grid = gridFor(momentsOf(notes));
+  let lastOnset = 0;
+  let lastEnd = 0;
+  for (const n of notes) {
+    const onset = snapTo(n.time, grid);
+    lastOnset = Math.max(lastOnset, onset);
+    lastEnd = Math.max(lastEnd, onset + snapLength(n.time, n.duration ?? 0, grid));
+  }
+  const started = Math.floor(lastOnset / beatsPerBar + 1e-6) + 1;
+  const sounded = Math.round(lastEnd / beatsPerBar);
+  return Math.max(1, started, sounded);
 }
 
 /**
@@ -119,8 +183,6 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
   let beatsPerBar = 4;
   let timeSigSet = false;
   const notes: RawMidiNote[] = [];
-  /** Notes still sounding, so a note-off can date the one it belongs to. */
-  const open = new Map<number, RawMidiNote>();
 
   for (let t = 0; t < ntrks; t++) {
     if (p + 8 > dv.byteLength) break;
@@ -129,13 +191,22 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
     const end = Math.min(p + len, dv.byteLength);
     let tick = 0;
     let running = 0;
+    // Notes still sounding, so a note-off can date the one it belongs to.
+    // Per track: ticks start again with each one, so a note a track never
+    // closed must not be "ended" by a note-off in the next.
+    const open = new Map<number, RawMidiNote>();
 
     while (p < end) {
       tick += vlq();
+      need(1);
       let status = dv.getUint8(p);
       if (status & 0x80) {
         p++;
-        running = status;
+        // Running status is a channel message's to leave behind. A meta or
+        // sysex event is not one: taking it for the running status read the
+        // next event's data bytes as a meta event and lost the rest of the
+        // track, in a file that carries its status across one.
+        if (status < 0xf0) running = status;
       } else {
         status = running; // running status: reuse last, data byte stays
       }
@@ -159,10 +230,7 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
           const denomPow = u8();
           for (let i = 2; i < l; i++) u8();
           if (!timeSigSet) {
-            const denom = 2 ** denomPow;
-            // Beats are quarter notes. x/4 → numer beats; x/8 compound → numer/3.
-            const beats = denom === 4 ? numer : denom === 8 && numer % 3 === 0 ? numer / 3 : numer;
-            beatsPerBar = Math.max(1, Math.round(beats));
+            beatsPerBar = quartersPerBar(numer, 2 ** denomPow) ?? beatsPerBar;
             timeSigSet = true;
           }
         } else {
@@ -281,7 +349,8 @@ export function midiToLesson(
   const raw = parsed.notes.map((n) => ({ ...n, beat: n.tick / parsed.ppq }));
 
   // Drop leading empty bars so the clip starts on a downbeat near 0.
-  const minBeat = Math.min(...raw.map((n) => n.beat));
+  let minBeat = Infinity;
+  for (const n of raw) minBeat = Math.min(minBeat, n.beat);
   const shift = Math.floor(minBeat / beatsPerBar) * beatsPerBar;
 
   const isDrums = looksLikeDrums(
@@ -322,7 +391,6 @@ export function midiToLesson(
       ...(hands ? { hand: hands.get(partOf(n)) } : {}),
       time: Number((n.beat - shift).toFixed(4)),
       pitch: instrument === "pads" ? padPitchFor(n.pitch) : n.pitch,
-      velocity: n.velocity,
       // Pads are struck, not held: a drum has already decayed by the time you
       // could let go of the pad, so a sustain judgement there would grade
       // something the instrument cannot do. Piano keeps what the clip wrote.
@@ -331,8 +399,7 @@ export function midiToLesson(
     }))
     .sort((a, b) => a.time - b.time || a.pitch - b.pitch);
 
-  const maxBeat = Math.max(...notes.map((n) => n.time));
-  const bars = Math.max(1, Math.ceil((maxBeat + 1e-4) / beatsPerBar));
+  const bars = clipBars(notes, beatsPerBar);
 
   const lanes =
     instrument === "pads"
@@ -357,7 +424,10 @@ export function midiToLesson(
       : [];
 
   const cleanName = name.replace(/\.(mid|midi)$/i, "").slice(0, 40).trim() || "Imported clip";
-  const bpm = Math.min(Math.max(Math.round(opts.bpm ?? parsed.bpm ?? 120), 40), 240);
+  const bpm = Math.min(
+    Math.max(Math.round(opts.bpm ?? parsed.bpm ?? 120), TEMPO_MIN),
+    TEMPO_MAX,
+  );
 
   const lesson: Lesson = {
     id: `import-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,

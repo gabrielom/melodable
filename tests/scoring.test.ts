@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import {
   Scorer,
   classify,
+  endWithPattern,
+  inRun,
   lessonTargets,
   lessonRepeats,
   visibleLoopSpan,
@@ -14,6 +16,7 @@ import {
 } from "../src/engine/scoring";
 import { TIMING_WINDOWS } from "../src/engine/types";
 import { noteToPad } from "../src/engine/gm";
+import { Transport } from "../src/engine/transport";
 import type { Lesson } from "../src/engine/types";
 
 /**
@@ -272,23 +275,6 @@ describe("scorer", () => {
     s.hit(12, 10.0); // perfect: 1.0
     s.hit(12, 10.58); // late (0.08 behind): 0.4
     expect(s.accuracy).toBeCloseTo(0.7);
-  });
-
-  it("reports and resets per-loop accuracy", () => {
-    const s = new Scorer(targets);
-    s.spawnLoop(0, timeOf);
-    s.hit(12, 10.0); // perfect
-    s.sweepMisses(12.2); // misses the other two
-    expect(s.endLoop()).toBeCloseTo(1 / 3);
-    // fresh loop tally
-    s.spawnLoop(1, timeOf);
-    s.hit(12, 12.0);
-    expect(s.endLoop()).toBeCloseTo(1);
-  });
-
-  it("returns full accuracy for a loop with nothing graded", () => {
-    const s = new Scorer(targets);
-    expect(s.endLoop()).toBe(1);
   });
 
   it("prunes old loops and can respawn only newer ones", () => {
@@ -619,5 +605,84 @@ describe("weakestLanes", () => {
   it("breaks a tie toward the lane with more notes, then the lower lane", () => {
     const got = weakestLanes([stat(5, 0.7, 0, 0, 4), stat(2, 0.7, 0, 0, 12), stat(1, 0.7, 0, 0, 4)]);
     expect(got.map((l) => l.lane)).toEqual([2, 1, 5]);
+  });
+});
+
+describe("where the count-in ends and the run begins", () => {
+  it("opens one loose window before the first beat", () => {
+    expect(inRun(10, 10)).toBe(true);
+    expect(inRun(10 - TIMING_WINDOWS.loose, 10)).toBe(true);
+    expect(inRun(10 - TIMING_WINDOWS.loose - 0.001, 10)).toBe(false);
+    expect(inRun(9, 10)).toBe(false); // a beat early: the count-in
+    expect(inRun(42, 10)).toBe(true);
+  });
+
+  it("grades a first note struck a little early, which the transport still calls count-in", () => {
+    // 120 BPM, one bar of count-in: the run's first beat falls at 2.15s.
+    const transport = new Transport({ bpm: 120, bars: 1, beatsPerBar: 4, totalLoops: 4 });
+    transport.start(0);
+    const s = new Scorer([{ lane: 60, beat: 0, duration: 0, written: 0 }]);
+    s.spawnLoop(0, (loop, beat) => transport.timeOf(loop, beat));
+
+    const runStart = transport.timeOfAbsBeat(0);
+    const struck = runStart - 0.02;
+    // The old gate: the handler runs before the beat, the transport says
+    // count-in, and the strike was dropped — its note then swept as a miss.
+    expect(transport.position(struck).countIn).toBe(true);
+
+    expect(inRun(struck, runStart)).toBe(true);
+    expect(rate(s.hit(60, struck))).toBe("perfect");
+    expect(s.sweepMisses(runStart + 1)).toEqual([]);
+    expect(s.accuracy).toBe(1);
+  });
+
+  it("still judges nothing in the count-in proper", () => {
+    const transport = new Transport({ bpm: 120, bars: 1, beatsPerBar: 4 });
+    transport.start(0);
+    const runStart = transport.timeOfAbsBeat(0);
+    // Tapping along with the count-in's clicks, a beat and half a beat ahead.
+    expect(inRun(runStart - 0.5, runStart)).toBe(false);
+    expect(inRun(runStart - 0.25, runStart)).toBe(false);
+  });
+});
+
+describe("a note ends with its pattern", () => {
+  it("leaves a note that fits alone, and stops one that does not", () => {
+    expect(endWithPattern(0, 2, 8)).toBe(2);
+    expect(endWithPattern(4, 4, 8)).toBe(4);
+    expect(endWithPattern(6, 4, 8)).toBe(2);
+    expect(endWithPattern(7.5, 9, 8)).toBe(0.5);
+  });
+
+  it("has nothing to stop a note at without a pattern length", () => {
+    expect(endWithPattern(6, 4, 0)).toBe(4);
+    expect(endWithPattern(6, 4, NaN)).toBe(4);
+  });
+
+  it("is applied where a lesson becomes targets, so every reader gets one length", () => {
+    // A clip's last chord, held nine beats from the top of its last bar: the
+    // pattern has four of them. A hold for the bar, not for a length nobody
+    // can give.
+    const lesson: Lesson = {
+      id: "t",
+      name: "t",
+      instrument: "piano",
+      bpm: 100,
+      bars: 2,
+      beatsPerBar: 4,
+      source: "midi-import",
+      notes: [
+        { time: 0, pitch: 60, duration: 4 },
+        { time: 4, pitch: 48, duration: 9 },
+        { time: 7.5, pitch: 72, duration: 3 },
+      ],
+    };
+    const got = lessonTargets(lesson, (p) => p);
+    expect(got.map((t) => [t.lane, t.written, t.duration])).toEqual([
+      [60, 4, 4],
+      [48, 4, 4],
+      // half a beat of room: written as a quaver, and no longer a hold
+      [72, 0.5, 0],
+    ]);
   });
 });

@@ -27,6 +27,7 @@ import {
 import { PALETTE } from "@/engine/theme";
 import {
   Scorer,
+  inRun,
   lessonTargets,
   lessonRepeats,
   visibleLoopSpan,
@@ -50,7 +51,9 @@ import { buildScore } from "@/engine/score";
 import { commonSpellings, spellNotes } from "@/engine/spelling";
 import { chordsForLoop, diatonicTriad, hasHarmony } from "@/engine/harmony";
 import {
+  barsOnLane,
   clampRegion,
+  lessonBarOf,
   regionAt,
   regionBeats,
   regionTargets,
@@ -409,46 +412,27 @@ export function useTrainer(
     // pitch classes — and when it is wrong the player is the only one who
     // knows. The extras go: `V(add6)` is a reading of the notes, and once the
     // chord itself is disputed that reading is not evidence for anything.
+    //
+    // `chordOverrides` is already keyed by the bar on the lane, like `found`.
     const overrides = chordOverrides.value;
     const named = found.map((c, bar) => {
-      const degree = overrides[patternBarToLesson(bar)];
+      const degree = overrides[bar];
       if (degree === undefined) return c;
       return diatonicTriad(degree, keyFifths.value);
     });
     return hasHarmony(named) ? named : [];
   });
 
-  /**
-   * A bar of the playing pattern, as a bar of the *lesson's* pattern.
-   *
-   * An override is a fact about the material, so it is stored against the
-   * lesson's own bar and has to survive being looked at through a region that
-   * starts anywhere. With loop mode off the two are the same bar.
-   */
-  function patternBarToLesson(bar: number): number {
-    const r = onLane.value.region;
-    if (!r) return bar;
-    const bars = Math.max(1, lesson.value.bars);
-    return (r.fromBar + bar) % bars;
-  }
-
   /** Bars this lesson has had named by hand, keyed by the lesson's own bar. */
   const lessonOverrides = computed(() => chords_.forLesson(lesson.value.id));
 
   /**
    * The same, re-keyed to the bars the ribbon is actually drawing, so a named
-   * bar wears its dot wherever the region happens to start.
+   * bar wears its dot — and its chord — wherever the region happens to start.
    */
   const chordOverrides = computed(() => {
-    const src = lessonOverrides.value;
     const { region: r, bars } = onLane.value;
-    if (!r) return src;
-    const out: Record<number, number> = {};
-    for (let bar = 0; bar < bars; bar++) {
-      const degree = src[patternBarToLesson(bar)];
-      if (degree !== undefined) out[bar] = degree;
-    }
-    return out;
+    return barsOnLane(lessonOverrides.value, r, bars, lesson.value.bars);
   });
   const totalLoops = computed(() => lessonRepeats(lesson.value));
   /** The whole run in beats — what the overview strip spans. */
@@ -1020,13 +1004,32 @@ export function useTrainer(
     pops.value = [];
   }
 
+  /**
+   * Give the transport a new tempo; true when the notes' times moved with it.
+   *
+   * Three states, three answers. **Running**, the playhead stays where it is
+   * and every note still to come has to be retimed. **Parked**, the transport
+   * is simply told: the parked lane is drawn from its tempo, and the lead-in
+   * before the count-in is a fixed time, which is a different number of beats
+   * at each tempo — left on the old one, the lane sat a few pixels off where
+   * Start would put it and twitched there on the press. **Held**, it is
+   * left alone: the frozen frame's notes carry the times they were playing
+   * at, and a new tempo under them would stretch the picture. The next Start
+   * builds its transport from `bpm` either way.
+   */
+  function retune(v: number, now: number): boolean {
+    if (playing.value) {
+      transport.setBpm(v, now);
+      return true;
+    }
+    if (!held) transport.setBpm(v);
+    return false;
+  }
+
   /** Manual tempo change (the slider). Keeps the playhead continuous. */
   function setBpm(v: number): void {
     bpm.value = v;
-    if (playing.value) {
-      transport.setBpm(v, audio.now);
-      scorer.retime(timeOf);
-    }
+    if (retune(v, audio.now)) scorer.retime(timeOf);
   }
 
   // ------------------------------------------------------------ Ableton Link
@@ -1071,10 +1074,9 @@ export function useTrainer(
 
     let moved = false;
 
-    if (s.tempo > 0 && Math.abs(s.tempo - transport.bpm) > 0.01) {
+    if (s.tempo > 0 && Math.abs(s.tempo - bpm.value) > 0.01) {
       bpm.value = s.tempo;
-      transport.setBpm(s.tempo, playing.value ? now : undefined);
-      moved = true;
+      moved = retune(s.tempo, now);
     }
 
     if (playing.value && transport.isPlaying) {
@@ -1087,7 +1089,7 @@ export function useTrainer(
     }
 
     // Note times are derived from the anchor, so they move with it.
-    if (moved && playing.value) scorer.retime(timeOf);
+    if (moved) scorer.retime(timeOf);
   }
 
   /** The Link grid to start against, or undefined when there isn't a live one. */
@@ -1109,9 +1111,10 @@ export function useTrainer(
    */
   function strike(lane: number, time?: number): Rating | "wrong" | null {
     if (!playing.value) return null;
-    const now = audio.now;
-    if (transport.position(now).countIn) return null;
-    const at = time ?? now;
+    const at = time ?? audio.now;
+    // Nothing is judged in the count-in — which ends where the first note can
+    // first be graded, not on the first beat (`inRun`).
+    if (!inRun(at, transport.timeOfAbsBeat(0))) return null;
     const res = scorer.hit(lane, at);
     // Played along with the other hand of a one-hand step: no charge, and no
     // dot either — it is not a mistake, only not the hand being learned.
@@ -1173,7 +1176,9 @@ export function useTrainer(
 
   /** Name a bar's chord by hand, or pass null to hand it back to the notes. */
   function setChordOverride(bar: number, degree: number | null): void {
-    chords_.setOverride(lesson.value.id, patternBarToLesson(bar), degree);
+    // Kept against the lesson's own bar, wherever a region is showing it.
+    const lessonBar = lessonBarOf(bar, onLane.value.region, lesson.value.bars);
+    chords_.setOverride(lesson.value.id, lessonBar, degree);
   }
 
   /** Audio-clock time of a hardware hit, from its midir timestamp. */
@@ -1224,10 +1229,9 @@ export function useTrainer(
 
       if (!pos.countIn) {
         if (lastLoop >= 0 && pos.loopIndex > lastLoop) {
-          // Close the repeat's tally and let go of notes that have scrolled
-          // clear of the lane's trailing edge — never nearer than that, or
-          // they would vanish while still on screen.
-          scorer.endLoop();
+          // Let go of notes that have scrolled clear of the lane's trailing
+          // edge — never nearer than that, or they would vanish while still
+          // on screen.
           scorer.pruneBefore(span.first);
         }
         lastLoop = pos.loopIndex;
@@ -1354,10 +1358,10 @@ export function useTrainer(
    */
   function finishRun(): void {
     // Anything still unresolved at the end is a miss, and anything still held
-    // is judged with what we have rather than left ungraded.
+    // was held to the end of the run.
     const missed = scorer.sweepMisses(audio.now + 1);
     for (const m of missed) recordRating(m, "miss");
-    scorer.closeAllHolds(audio.now);
+    scorer.closeAllHolds();
     syncStats();
 
     const acc = scorer.accuracy;

@@ -101,6 +101,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   worth knowing: in a lane whose notes are closer together than twice the
   grace, no strike can ever be wrong, which is right — "completely out of time"
   has to mean completely.
+- **The run takes strikes from one loose window before its first beat**
+  (`inRun`, `engine/scoring.ts`), judged on the strike's own time. Nothing is
+  judged in the count-in — but the count-in, for a strike, ends where the
+  first note can first be graded, not on the beat. The gate was
+  `transport.position(now).countIn` at the moment the handler ran: a first
+  note struck even a few milliseconds early arrived while the transport still
+  said count-in and was **thrown away**, and the note it was aimed at was
+  swept as a miss a tenth of a second later. Most lessons start on their first
+  beat and about half of all strikes are early, so that was the first note of
+  roughly every other run. Reproduced in the app before it was changed (Tauri
+  bridge faked, First Chords, C4 struck 45ms early): graded 0 times in 5
+  before, 5 in 5 after. A strike in that last tenth of a second which hits
+  nothing is a wrong note like any other; anything earlier is still the
+  count-in and costs nothing.
 - **A song is lessons combined into steps, and the steps stay lessons.**
   **Edit mode — the pencil on the home bar — is where songs are made and
   unmade**, and **nothing of it is drawn on home until it is on** (the user's
@@ -290,8 +304,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   and means nothing in another's. The ribbon and the chord overrides are
   region-aware — the ribbon describes the region, since that is the pattern
   under the playhead, and an override is still stored against the *lesson's*
-  bar (`patternBarToLesson`) so it survives being looked at through a region
-  starting anywhere.
+  bar (`lessonBarOf`) so it survives being looked at through a region
+  starting anywhere. **`barsOnLane` re-keys them to the lane's bars once, and
+  whoever reads the result indexes it by the lane's own bar.** The ribbon
+  mapped it a second time, so under a region that started anywhere but a
+  pattern boundary a bar named by hand kept its dot and lost its name — the
+  block went on showing the derived chord (seen in the app: `vi` with a dot
+  before, `ii` with a dot after).
+  **A note ends with the region**, as it ends with its pattern (the sustain
+  entry below): one that starts in the region's last bar stops at the loop
+  point, and is no longer a hold if that leaves it under the floor.
   **The region is edged in `palette.accent`**, which is `--led1`, the amber the
   home screen rings a chosen card with — and the LOOP button's on-state is the
   same amber rather than the bar's usual inverted chip, so the control and the
@@ -327,6 +349,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   Verified in the browser rather than by unit test — the check is that the
   canvas fingerprints identically across seconds while held, differs from the
   parked preview, and returns to the parked one after leaving.
+  **A tempo change reaches the transport by one rule for the three states**
+  (`retune`): running, the playhead stays put and the notes are retimed;
+  parked, the transport is simply told, because the parked lane is drawn from
+  its tempo — the slider used to change `bpm` and leave the transport behind,
+  so the lead-in before the count-in (a fixed time, so a different number of
+  beats at each tempo) was drawn at the old one and the lane twitched a few
+  pixels on Start; held, the transport is left alone, because the frozen
+  frame's notes carry the times they were playing at and Link's tempo used to
+  stretch the picture under them. The next Start builds its transport from
+  `bpm` in every case.
 - **The wrong-note mark is a small dot, and it scrolls with the music.** Not a
   flash at the playhead: that would be gone before you could look at it and
   would say only *that* something was wrong, never *where*. Left in the
@@ -346,6 +378,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   clamped edge would name a note the player did not play. Sheet is never in
   that position, notation having a place for every pitch.
 - **A note can have a length.** `NoteEvent.duration` is in beats; anything under `HOLD_MIN_BEATS` is an ornament and normalised to zero by `lessonTargets`. A held note is judged twice and independently: the onset rating is unchanged and alone decides the colour, and the sustain is measured from the note's *written* onset so a late strike is not charged twice. Overholding is not an error — the fraction clamps at 1, and a hold still open at the written end closes itself, which is also what stops a controller that never sends note-off from scoring every hold as dropped. Combo breaks on a dropped hold, survives a short one. Pads carry no duration on import (a drum has decayed before you could let go), though the renderers support pad holds if a lesson authors them.
+  **A note ends with its pattern** (`endWithPattern`, applied in
+  `lessonTargets` and at a region's end in `regionTargets`). A clip's last
+  chord is often held past the clip's own last bar — played with a fermata, or
+  simply let ring; the imported Ave Maria's runs nine beats from the top of a
+  four-beat bar — and the pattern is all the run plays. Left longer than that
+  the note asked for a hold nobody could give: letting go as the run ended
+  read as `dropped` and broke the combo on the last note of a clean run, and
+  each surface drew a different note (the staff has always cut it at the
+  barline; the roll drew it running on over the next pass). One length now,
+  for the scorer, the roll and the staff.
+  **A note still down when the run ends was held** (`closeAllHolds`): it was
+  measured to the moment the run stopped, which marks a hand that never let go
+  as having let go early. With the rule above every hold has normally closed
+  itself by then; what is left is a hold whose end was fixed before a tempo
+  change brought the finish forward, `retime` leaving a sounding note alone.
 - **Everything lives in the one transport bar**, which is also the macOS titlebar (left padding clears the traffic lights). It is 34px tall with every control 20px, and stays a single row with nothing hidden. No second toolbar row, no in-stage header.
 - **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. Handoff 12 §4 names the next lever if it is ever needed: compress the colour cells from 20px to 14px (−18px) before truncating anything. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
 - The bar carries **`data-tauri-drag-region="deep"`**, not the bare attribute. Tauri's shim walks up from the clicked node and stops at the first interactive element, so controls opt out of dragging by themselves; the bare form only catches direct hits on the header, which at this density is gaps and nothing else. Anything non-interactive that hangs off the bar — the dropdowns — needs `="false"` so a click on its own chrome doesn't drag the window. `-webkit-app-region` is Electron-only and does nothing here.
@@ -1342,6 +1389,53 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   one moment. One strike can only ever resolve one of them, so the other was
   swept as a miss on every pass and **a perfect run could not score 100%**.
   The twin with the longer written length is the one kept.
+- **A clip is as long as its music, and a bar is counted in quarter notes.**
+  Two things the importer (`engine/midi-file.ts`) has to decide for itself,
+  because the file does not say them the way the app needs.
+  **How many bars** (`clipBars`): up to the bar line nearest the end of the
+  last note, and never short of a bar a note starts in. Live writes a clip's
+  end-of-track where its last note stops, not where the clip does (checked
+  against Ableton's own forum and against the four exported parts, which end
+  exactly on a bar), so the length is only what the notes show — and it used
+  to be read off where they **start**. A clip whose last bar holds only the
+  rest of a note tied into it came out a bar short: a four-bar loop imported
+  as three, went round a bar early and drifted a bar against its own set on
+  every pass. *Nearest*, not next: a chord let ring a beat past its bar is a
+  hand, not another bar of music, and half a bar or more is. Read on the
+  clip's own grid, so a last note struck a hair before a bar line gets the
+  bar it was aimed at instead of landing on the pattern's end. Across the
+  fifteen reference files it changes three: the two Ave Marias go from 79
+  bars to 80 (the final chord is written out) and Song of Time from 26 to 27;
+  the Lavoe parts are untouched. **A clip already in the library keeps the
+  bars it was imported with**; import it again to get the new count.
+  **How long a bar is** (`quartersPerBar`): a beat is a quarter note
+  everywhere in this app, so a bar is as many quarters as its signature
+  holds — 6/8 is three, 12/8 six, **2/2 four**. It read 6/8 and 2/2 as two,
+  the beats a musician taps, against note times still measured in quarters:
+  every bar line after the first was in the wrong place and the count-in was
+  part of a bar. Cut time is how a great deal of salsa is written, so a chart
+  exported from a notation program came out as twice as many bars of half the
+  length. A bar that is not a whole number of quarters (7/8, 9/8) is doubled
+  until it is. **Not done, and it is a limit:** compound time is not counted
+  in its own beats — a 6/8 bar is clicked, beamed and signed as 3/4. Bars of
+  the right length are the part that cannot be done without; a dotted-quarter
+  beat would be a different beat for the transport, the scorer and the score.
+  Two parser faults went with these. **Running status is a channel message's
+  to leave behind**: a meta or sysex event was taken for it, so a file that
+  carries its status across one had the next event's data read as a meta
+  event and lost the rest of the track. **The open-note table is per track**:
+  ticks start again with each track, so a note one track never closed was
+  "ended" by a note-off in the next. And a file cut short after a delta time
+  says `Unexpected end of MIDI data` rather than throwing a `RangeError`.
+  A lesson's notes no longer carry `velocity`: the importer wrote it and
+  nothing read it.
+- **The scheduling window never opens behind the playhead**
+  (`Transport.advanceScheduler`). The caller is the frame loop, and a frame
+  loop stands still while its window is hidden or covered; the audio clock
+  does not. The first frame back used to be handed every beat that had gone
+  by, and an event scheduled in the past sounds at once — a whole gap's worth
+  of clicks and guide notes in one burst. They are skipped now. The notes of
+  the gap are still swept as misses, which is what happened to them.
 - **`MIN_NOTE_GAP_PX` is two staff spaces, and it was measured.** Taking every
   adjacent pair of note columns across the three pages of a printed piano
   transcription and normalising by its own staff space (23.7px at 300dpi):

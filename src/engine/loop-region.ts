@@ -20,7 +20,8 @@
  * Pure, per invariant 2.
  */
 
-import type { TargetNote } from "./scoring";
+import { endWithPattern, type TargetNote } from "./scoring";
+import { HOLD_MIN_BEATS } from "./types";
 
 export interface LoopRegion {
   /** First bar of the run the region covers. */
@@ -90,9 +91,9 @@ export interface RegionSource {
  *
  * A run is the pattern laid end to end, so a region that spans two repeats
  * simply yields the pattern twice. Notes are taken by their onset: one that
- * *starts* inside the region belongs to it, and keeps its written length even
- * if that reaches past the end — the same way a held note at the end of a
- * pattern already behaves.
+ * *starts* inside the region belongs to it, and **ends with it** — the region
+ * is the pattern now, and a note stops where its pattern does
+ * (`endWithPattern`). A length cut under the hold floor is no longer a hold.
  *
  * `sources` runs in step with `targets` and is how a rating found in region
  * coordinates is put back on the right dot of the full run.
@@ -118,11 +119,13 @@ export function regionTargets(
     targets.forEach((t, index) => {
       const runBeat = r * loop + t.beat;
       if (runBeat < span.from - 1e-9 || runBeat >= span.to - 1e-9) return;
+      const beat = runBeat - span.from;
+      const held = endWithPattern(beat, t.duration, span.length);
       out.push({
         lane: t.lane,
-        beat: runBeat - span.from,
-        duration: t.duration,
-        written: t.written,
+        beat,
+        duration: held >= HOLD_MIN_BEATS ? held : 0,
+        written: endWithPattern(beat, t.written, span.length),
         ...(t.accompaniment ? { accompaniment: true } : {}),
         ...(t.hand ? { hand: t.hand } : {}),
       });
@@ -135,6 +138,43 @@ export function regionTargets(
     targets: order.map((i) => out[i]),
     sources: order.map((i) => sources[i]),
   };
+}
+
+/**
+ * A bar of the pattern on the lane, as a bar of the *lesson's* pattern.
+ *
+ * What is said about a bar — a chord named by hand — is a fact about the
+ * material, so it is kept against the lesson's own bar and has to survive
+ * being looked at through a region that starts anywhere. A run is the pattern
+ * laid end to end, so a lesson's bar comes round again every `lessonBars`.
+ * With no region the two are the same bar.
+ */
+export function lessonBarOf(bar: number, region: LoopRegion | null, lessonBars: number): number {
+  if (!region) return bar;
+  return (region.fromBar + bar) % Math.max(1, Math.floor(lessonBars));
+}
+
+/**
+ * Something kept per bar of the lesson, re-keyed to the `bars` bars of the
+ * pattern on the lane — so a named bar is found wherever the region starts.
+ *
+ * **Whoever reads the result indexes it by the lane's own bar, and maps
+ * nothing.** The chord ribbon mapped it a second time: a bar named by hand
+ * wore its dot on the right block and gave its chord to a different one.
+ */
+export function barsOnLane<T>(
+  byLessonBar: Readonly<Record<number, T>>,
+  region: LoopRegion | null,
+  bars: number,
+  lessonBars: number,
+): Readonly<Record<number, T>> {
+  if (!region) return byLessonBar;
+  const out: Record<number, T> = {};
+  for (let bar = 0; bar < bars; bar++) {
+    const value = byLessonBar[lessonBarOf(bar, region, lessonBars)];
+    if (value !== undefined) out[bar] = value;
+  }
+  return out;
 }
 
 /**

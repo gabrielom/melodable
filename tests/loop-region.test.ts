@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  barsOnLane,
   clampRegion,
+  lessonBarOf,
   regionAt,
   regionBeats,
   regionTargets,
@@ -104,13 +106,26 @@ describe("regionTargets", () => {
     expect(got.sources.map((s) => s.loopIndex)).toEqual([2, 2, 2, 2]);
   });
 
-  it("takes a note by its onset, and keeps a length that overruns the end", () => {
-    // A note starting inside the region belongs to it even if it is still
-    // sounding past the end — the same way a held note at the end of a pattern
-    // already behaves.
+  it("takes a note by its onset, and ends it with the region", () => {
+    // A note starting inside the region belongs to it, and stops where the
+    // region does: the pass comes round again there, and a hold that asked for
+    // more could not be given. Two beats of room is still a hold.
     const held: TargetNote[] = [{ lane: 0, beat: 6, duration: 4, written: 4 }];
     const got = regionTargets(held, LOOP_BEATS, REPEATS, { fromBar: 0, bars: 2 }, BPB);
-    expect(got.targets).toEqual([{ lane: 0, beat: 6, duration: 4, written: 4 }]);
+    expect(got.targets).toEqual([{ lane: 0, beat: 6, duration: 2, written: 2 }]);
+  });
+
+  it("stops calling a note a hold once the region leaves it under the floor", () => {
+    // Half a beat before the loop point: written as a quaver, struck and not held.
+    const held: TargetNote[] = [{ lane: 0, beat: 7.5, duration: 4, written: 4 }];
+    const got = regionTargets(held, LOOP_BEATS, REPEATS, { fromBar: 0, bars: 2 }, BPB);
+    expect(got.targets).toEqual([{ lane: 0, beat: 7.5, duration: 0, written: 0.5 }]);
+  });
+
+  it("leaves a note that fits alone", () => {
+    const held: TargetNote[] = [{ lane: 0, beat: 4, duration: 4, written: 4 }];
+    const got = regionTargets(held, LOOP_BEATS, REPEATS, { fromBar: 0, bars: 2 }, BPB);
+    expect(got.targets).toEqual([{ lane: 0, beat: 4, duration: 4, written: 4 }]);
   });
 
   it("excludes a note landing exactly on the region's end", () => {
@@ -207,5 +222,32 @@ describe("loopGrabAt", () => {
 
   it("breaks a dead tie leftwards, so it never turns on a rounding", () => {
     expect(loopGrabAt(103, 100, 106, 7)).toBe("from");
+  });
+});
+
+describe("a lesson's bar, seen through a region", () => {
+  it("is the same bar with no region", () => {
+    expect(lessonBarOf(3, null, 4)).toBe(3);
+    const named = { 1: 5 };
+    expect(barsOnLane(named, null, 4, 4)).toBe(named);
+  });
+
+  it("counts on from the region's first bar, round the lesson's pattern", () => {
+    // A four-bar lesson; the region starts on bar 6 of the run, its third bar.
+    const region: LoopRegion = { fromBar: 6, bars: 4 };
+    expect([0, 1, 2, 3].map((bar) => lessonBarOf(bar, region, 4))).toEqual([2, 3, 0, 1]);
+  });
+
+  it("puts a named bar where the region shows it", () => {
+    // Bar 3 of the lesson named by hand. A region from the run's bar 2 shows
+    // it as its own second bar, and nothing else is named.
+    const got = barsOnLane({ 3: 4 }, { fromBar: 2, bars: 3 }, 3, 4);
+    expect(got).toEqual({ 1: 4 });
+  });
+
+  it("names every pass of a bar the region goes over twice", () => {
+    // A two-bar lesson under a four-bar region: its bar 1 is the region's
+    // bars 1 and 3.
+    expect(barsOnLane({ 1: 2 }, { fromBar: 0, bars: 4 }, 4, 2)).toEqual({ 1: 2, 3: 2 });
   });
 });

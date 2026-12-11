@@ -6,7 +6,14 @@ import {
   countWhiteKeys,
   normalizeRange,
 } from "../src/engine/pitch";
-import { noteToPad, looksLikeDrums, padPosition, PADS, PAD_KEY_MAP } from "../src/engine/gm";
+import {
+  noteToPad,
+  looksLikeDrums,
+  padPosition,
+  PADS,
+  PAD_KEY_MAP,
+  PAD_TO_NOTE,
+} from "../src/engine/gm";
 
 describe("piano key geometry", () => {
   const W = 20; // white key width
@@ -76,6 +83,19 @@ describe("GM drum mapping", () => {
     expect(looksLikeDrums([36, 38, 42, 42, 36])).toBe(true);
     expect(looksLikeDrums([60, 62, 64, 65])).toBe(false);
     expect(looksLikeDrums([60, 62], 9)).toBe(true); // channel 10
+    // every note the map knows counts, the shaker at 82 included
+    expect(looksLikeDrums([82, 82, 82, 60])).toBe(true);
+  });
+
+  it("gives every pad a note of its own that routes back to it", () => {
+    // Tom Lo said 45, which the map sends to Tom Mid: clicked on screen, the
+    // monitor logged a note that hardware sending it would have lit another
+    // pad with.
+    PADS.forEach((pad, i) => {
+      expect(noteToPad(pad.outNote), pad.name).toBe(i);
+      expect(PAD_TO_NOTE[i], pad.name).toBe(pad.outNote);
+    });
+    expect(new Set(PADS.map((p) => p.outNote)).size).toBe(PADS.length);
   });
 });
 

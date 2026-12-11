@@ -10,7 +10,6 @@ export type InstrumentType = "pads" | "piano";
 export interface NoteEvent {
   time: number; // beats (quarter note = 1.0)
   pitch: number; // MIDI note number (0-127)
-  velocity?: number; // 0-127 (optional target dynamics)
   /**
    * How long the note is written to be held, in beats.
    *
@@ -103,7 +102,7 @@ export interface LinkState {
   /** False when the app was built without the `link` cargo feature. */
   available: boolean;
   tempo: number;
-  /** Position within the current quantum — the trainer's loop length. */
+  /** Position within the current quantum, in beats — the quantum is one bar. */
   phase: number;
   /** Other participants on the network (Ableton counts as one). */
   peers: number;
