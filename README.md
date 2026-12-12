@@ -34,6 +34,7 @@ The plan's whole roadmap, **M0–M7, is done**: scaffold, native MIDI input, the
 - **Ableton Link:** lock tempo and bar lines to a live set, from the Link button on the home bar. With `SYNTH | DAW` on `DAW`, Melodable is silent and only grades — see [`docs/ableton-playalong.md`](./docs/ableton-playalong.md).
 - **The MIDI device is remembered** by name and reopened at launch; one plugged in later is picked up within a few seconds. A controller with a separate DAW port (a Launchkey) has that port read too, for its drum pads, which move there while a DAW has the controller.
 - **The controller is a transport button:** hold its two lowest and two highest keys, or its four corner pads, to start a run or stop one.
+- **The sustain pedal holds notes:** in a piano lesson a long note still sounding under the pedal is graded as held, the way a piano sounds. Lifting the pedal early counts as letting go early.
 - **Timing calibration** (home bar): sixteen taps against a click measure your rig's fixed delay, which is then taken off every hardware strike.
 - **Two themes**, dark and light, from the home bar. Follows the OS on first run.
 - **Saved between launches** (Tauri store plugin; the plain-browser build keeps nothing): settings, the last lesson, imported clips, edits to lessons, songs and their progress, run history, and chords named by hand.
@@ -143,6 +144,7 @@ src/
 │  ├─ pitch.ts        # note names, keyboard geometry
 │  ├─ gm.ts           # pad layout (4×4 / 2×8), GM drum map, keyboard bindings
 │  ├─ edge-gesture.ts # the four-corner start/stop gesture
+│  ├─ pedal.ts        # the sustain pedal: when a note let go under it ends
 │  ├─ midi-port.ts    # which port to open, and a controller's DAW port
 │  ├─ host-clock.ts   # midir / Link timestamps → the AudioContext clock
 │  ├─ calibration.ts  # the tap test's arithmetic

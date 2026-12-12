@@ -426,6 +426,31 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   as having let go early. With the rule above every hold has normally closed
   itself by then; what is left is a hold whose end was fixed before a tempo
   change brought the finish forward, `retime` leaving a sounding note alone.
+- **The sustain pedal holds a note** (`engine/pedal.ts`): a long note still
+  sounding under the pedal is graded as held, the way a piano sounds — the
+  user's choice, asked on 12 Dec 2026 against grading the fingers alone. The
+  pedal is controller 64 on the main port, down at 64 and over (the MIDI
+  convention, which puts a continuous pedal's half-way on one side or the
+  other; only crossing the line counts). Down, a key let go leaves its hold
+  open, and the hold closes when the pedal comes up, **at the pedal's own
+  timestamp** — so lifting the foot early is graded as lifting the finger
+  early was — or when the same key is struck again, which ends the old note
+  at that strike before the new one is graded. That last step has to be the
+  pedal's: the scorer closes a hold on a strike only when the strike is
+  graded, so a wrong note struck on a ringing key would otherwise leave the
+  old one open. A hold still open at its written end closes itself as `held`,
+  as every hold does. **Only the grading moves**: the key's light and the
+  four-corner gesture follow the finger, because the keyboard shows what the
+  hands are doing and a grab made of notes the pedal is holding is not a
+  grab. Piano lessons only; a drum has no damper. The app's own voice for a
+  struck key is a fixed 0.9s and never listened to note-offs, so the pedal
+  changes nothing heard from it; through Live the pedal reaches the
+  instrument as it always did. Nothing is drawn for it, and the MIDI monitor
+  names its rows `sustain` — it used to write a note name beside every
+  number, so the pedal read as `64 E4` (`numberLabel`). A pedal that works
+  backwards is the keyboard's to fix: Novation's read a pedal's polarity when
+  they power on. Checked in the browser with the pedal faked through the
+  bridge; **not yet on the user's hardware**.
 - **Everything lives in the one transport bar**, which is also the macOS titlebar (left padding clears the traffic lights). It is 34px tall with every control 20px, and stays a single row with nothing hidden. No second toolbar row, no in-stage header.
 - **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. Handoff 12 §4 names the next lever if it is ever needed: compress the colour cells from 20px to 14px (−18px) before truncating anything. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
 - The bar carries **`data-tauri-drag-region="deep"`**, not the bare attribute. Tauri's shim walks up from the clicked node and stops at the first interactive element, so controls opt out of dragging by themselves; the bare form only catches direct hits on the header, which at this density is gaps and nothing else. Anything non-interactive that hangs off the bar — the dropdowns — needs `="false"` so a click on its own chrome doesn't drag the window. `-webkit-app-region` is Electron-only and does nothing here.

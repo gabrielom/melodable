@@ -4,8 +4,7 @@
  * which note numbers your controller actually sends, which you'll need when
  * extending GM_TO_PAD in src/engine/gm.ts.
  */
-import { noteName } from "@/engine/pitch";
-import type { LogRow } from "@/components/midi-log";
+import { numberLabel, type LogRow } from "@/components/midi-log";
 
 defineProps<{ rows: LogRow[] }>();
 
@@ -47,7 +46,7 @@ const emit = defineEmits<{ (e: "clear"): void; (e: "collapse"): void }>();
           <span class="kind">
             <i class="src" :class="r.source" />{{ kindLabel(r.kind) }}
           </span>
-          <span>{{ r.note }} <em>{{ noteName(r.note) }}</em></span>
+          <span>{{ r.note }} <em>{{ numberLabel(r.kind, r.note) }}</em></span>
           <span>{{ r.velocity }}</span>
           <span>{{ r.channel + 1 }}</span>
           <span class="dim">{{ r.delta > 0 ? r.delta : "—" }}</span>

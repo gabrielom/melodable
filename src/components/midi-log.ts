@@ -1,3 +1,6 @@
+import { noteName } from "@/engine/pitch";
+import { SUSTAIN_CC } from "@/engine/pedal";
+
 /** One row in the MIDI monitor. Lives outside the SFC because
  *  `<script setup>` blocks cannot export types. */
 export interface LogRow {
@@ -23,4 +26,17 @@ export function otherKind(status: number): string {
     case 0xe0: return "bend";
     default: return `0x${status.toString(16).padStart(2, "0")}`;
   }
+}
+
+/**
+ * What the monitor writes beside a row's number. A note's name only where the
+ * number is a key: a controller numbered 64 is not the E above middle C, which
+ * is what the sustain pedal's rows used to say. The pedal itself is named,
+ * being the one controller the trainer reads.
+ */
+export function numberLabel(kind: string, n: number): string {
+  if (kind === "noteon" || kind === "noteoff" || kind === "gesture" || kind === "poly at") {
+    return noteName(n);
+  }
+  return kind === "cc" && n === SUSTAIN_CC ? "sustain" : "";
 }

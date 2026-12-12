@@ -39,6 +39,7 @@ import { lessonRepeats } from "@/engine/scoring";
 import { lessonKey, type LessonEdit } from "@/engine/lesson-edit";
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
 import { EdgeWatcher } from "@/engine/edge-gesture";
+import { SUSTAIN_CC, SustainPedal } from "@/engine/pedal";
 import { isTauri } from "@/composables/useMidi";
 import { otherKind, type LogRow } from "@/components/midi-log";
 import PianoKeyboard from "@/views/piano/PianoKeyboard.vue";
@@ -706,6 +707,9 @@ async function noteOn(
   next.set(midi, velocity);
   activeNotes.value = next;
   if (source !== "hardware") pushLog("noteon", midi, velocity, 0, source);
+  // A key the sustain pedal is still holding, struck again: its old note ends
+  // here, before the new one is graded — as a string struck again does.
+  if (instrument.value === "piano" && pedal.keyDown(midi)) release(midi, hitTime);
   await ensureAudio();
   if (settings.soundOutput === "internal") {
     audio.playNote(midi, undefined, Math.max(0.25, velocity / 127));
@@ -726,8 +730,11 @@ async function noteOn(
  */
 function noteOff(midi: number, releaseTime?: number) {
   // The same pitch→lane mapping the strike used, so a hold closes on the lane
-  // it was opened on rather than on the raw pitch.
-  release(instrument.value === "pads" ? padLaneOf(midi) : midi, releaseTime);
+  // it was opened on rather than on the raw pitch. Under the sustain pedal a
+  // key let go is still sounding, and its hold stays open until the pedal
+  // comes up (`engine/pedal.ts`); the key's light goes out all the same.
+  if (instrument.value === "pads") release(padLaneOf(midi), releaseTime);
+  else if (pedal.keyUp(midi)) release(midi, releaseTime);
   if (!activeNotes.value.has(midi)) return;
   const next = new Map(activeNotes.value);
   next.delete(midi);
@@ -768,8 +775,22 @@ function onMidiMessage(m: MidiMessage) {
     // hiccup between the controller and here.
     noteOff(m.note, hardwareHitTime(m.timestampMicros));
     edges.up(m.note, m.channel);
+  } else if (m.kind === "cc" && m.note === SUSTAIN_CC) {
+    // The pedal coming up ends every note it was holding, graded at its own
+    // timestamp exactly as a key let go would be.
+    const at = hardwareHitTime(m.timestampMicros);
+    for (const midi of pedal.move(m.velocity)) {
+      if (instrument.value === "piano") release(midi, at);
+    }
   }
 }
+
+/**
+ * The sustain pedal: a long note still sounding under it is graded as held, the
+ * way a piano sounds. Piano lessons only — a drum has no damper. The key's
+ * light and the four-corner gesture follow the finger, not the pedal.
+ */
+const pedal = new SustainPedal();
 
 // --------------------------------------------------- four-corner gesture
 
@@ -823,7 +844,10 @@ const {
 
 // A device opened or dropped: nothing of the last one is still held, and the
 // new one's width starts from what its name says.
-watch(connectedName, (name) => edges.reset(name));
+watch(connectedName, (name) => {
+  edges.reset(name);
+  pedal.reset();
+});
 
 /**
  * Pick a device from the menu: open it and remember it by name, so the next

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { dawCompanion, isDawPort, reachesTrainer, portToOpen } from "../src/engine/midi-port";
-import { otherKind } from "../src/components/midi-log";
+import { numberLabel, otherKind } from "../src/components/midi-log";
 
 const LAUNCHKEY = ["Launchkey MK4 37 MIDI Out", "Launchkey MK4 37 DAW Out"];
 
@@ -80,5 +80,19 @@ describe("otherKind", () => {
     expect(otherKind(0xe1)).toBe("bend");
     expect(otherKind(0xc0)).toBe("program");
     expect(otherKind(0xf8)).toBe("0xf8");
+  });
+});
+
+describe("numberLabel", () => {
+  it("names a note only where the number is a key", () => {
+    expect(numberLabel("noteon", 60)).toBe("C4");
+    expect(numberLabel("noteoff", 61)).toBe("C#4");
+    expect(numberLabel("poly at", 60)).toBe("C4");
+    expect(numberLabel("cc", 1)).toBe("");
+    expect(numberLabel("bend", 0)).toBe("");
+  });
+
+  it("calls controller 64 the sustain pedal, not E4", () => {
+    expect(numberLabel("cc", 64)).toBe("sustain");
   });
 });
