@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { usableHistory } from "@/engine/library";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -37,16 +38,16 @@ export const useHistory = defineStore("history", () => {
   const byLesson = ref<History>({});
   const hydrated = ref(false);
 
-  void persistGet<History>("history").then((saved) => {
-    // A run recorded before the store answered must not be thrown away, so
-    // saved attempts go *before* whatever is already in memory.
-    if (saved) {
-      const merged: History = { ...saved };
-      for (const [id, live] of Object.entries(byLesson.value)) {
-        merged[id] = [...(saved[id] ?? []), ...live].slice(-MAX_ATTEMPTS);
-      }
-      byLesson.value = merged;
+  void persistGet<unknown>("history").then((stored) => {
+    // Checked, not trusted (`usableHistory`). A run recorded before the store
+    // answered must not be thrown away, so saved attempts go *before*
+    // whatever is already in memory.
+    const saved = usableHistory(stored, MAX_ATTEMPTS);
+    const merged: History = { ...saved };
+    for (const [id, live] of Object.entries(byLesson.value)) {
+      merged[id] = [...(saved[id] ?? []), ...live].slice(-MAX_ATTEMPTS);
     }
+    byLesson.value = merged;
     hydrated.value = true;
   });
 

@@ -508,6 +508,7 @@ export class SheetStaff implements LaneRenderer {
     if (ribbon > 0) {
       this.ribbon = paintRibbon(ctx, {
         chords: f.chords,
+        passes: f.passes,
         beatsPerBar: f.beatsPerBar,
         absBeat: f.absBeat,
         fromBeat: f.absBeat - this.window.behind,
@@ -680,6 +681,8 @@ export class SheetStaff implements LaneRenderer {
         );
       }
       if (((b % f.beatsPerBar) + f.beatsPerBar) % f.beatsPerBar !== 0) continue;
+      // Nothing is ruled after the final barline: there are no bars there.
+      if (b > runEnd) continue;
       const barX = Math.round(x - this.leadOf(edges, b, f));
       if (barX < trackX - 2 || barX > W + 2) continue;
       ctx.fillStyle = f.palette.txt3;

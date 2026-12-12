@@ -335,13 +335,14 @@ export function useTrainer(
   );
 
   /**
-   * The key the lesson is in when nothing is overridden: the one set in edit
-   * mode if there is one, otherwise read off its own pitches — an imported
-   * clip carries no key, and asking the player to name one before they can
-   * read the staff would be a worse trade than getting it right from the
-   * notes. Pads have no pitch, so there is nothing to derive.
+   * The key the lesson is in when nothing is overridden — what `AUTO` on the
+   * bar's `KEY` chip stands for: the one set in edit mode if there is one,
+   * otherwise read off its own pitches — an imported clip carries no key, and
+   * asking the player to name one before they can read the staff would be a
+   * worse trade than getting it right from the notes. Pads have no pitch, so
+   * there is nothing to derive.
    */
-  const derivedKey = computed(() => (isPiano.value ? lessonKey(lesson.value) : 0));
+  const autoKey = computed(() => (isPiano.value ? lessonKey(lesson.value) : 0));
   /**
    * The key everything reads from: the staff's signature, the degree labels
    * and the chord ribbon. Hand-set when the player has said otherwise —
@@ -349,7 +350,7 @@ export function useTrainer(
    * a scale honestly derives a smaller one (handoff 11 §1.5).
    */
   const keyFifths = computed(() =>
-    isPiano.value && settings.keyOverride !== null ? settings.keyOverride : derivedKey.value,
+    isPiano.value && settings.keyOverride !== null ? settings.keyOverride : autoKey.value,
   );
   /**
    * Piano: how each of the lesson's notes is written — E♭ or D♯ — read off
@@ -373,14 +374,14 @@ export function useTrainer(
     return names;
   });
   /**
-   * The harmony under the lesson, derived from its notes (handoff 11 §1.5).
+   * The harmony read off the lesson's notes, a chord for each bar on the lane
+   * (handoff 11 §1.5), before anything named by hand is laid over it — what
+   * `AUTO` in a bar's menu stands for.
    *
    * Only when degrees are on: the ribbon is the harmonic half of that reading
-   * and means nothing beside letter names. Empty for pads, and empty when the
-   * lesson yields no chords at all, which is the renderers' signal to draw no
-   * strip rather than a row of empty blocks.
+   * and means nothing beside letter names. Empty for pads.
    */
-  const chords = computed(() => {
+  const derivedChords = computed(() => {
     if (!isPiano.value || settings.noteLabel !== "degree") return [];
     // The lesson's own notes, not `targets`: the harmony is weighted by how
     // long a note is, and `lessonTargets` zeroes any length under the hold
@@ -398,7 +399,7 @@ export function useTrainer(
     // two out — the ribbon's own blocks are indexed from the playing pattern's
     // beat 0, not the lesson's.
     const { region: r, bars } = onLane.value;
-    const found = chordsForLoop(
+    return chordsForLoop(
       r
         ? regionTargets(notes, loopBeats.value, totalLoops.value, r, lesson.value.beatsPerBar)
             .targets
@@ -407,15 +408,25 @@ export function useTrainer(
       bars,
       keyFifths.value,
     );
-    // A bar named by hand replaces the derived one outright. Derivation from a
-    // melody has a floor it cannot get under — two chords can be the same
-    // pitch classes — and when it is wrong the player is the only one who
-    // knows. The extras go: `V(add6)` is a reading of the notes, and once the
-    // chord itself is disputed that reading is not evidence for anything.
-    //
-    // `chordOverrides` is already keyed by the bar on the lane, like `found`.
+  });
+
+  /**
+   * The harmony the ribbon shows: the derived chords, with every bar named
+   * by hand replacing its own. Empty when the lesson yields no chords at all,
+   * which is the renderers' signal to draw no strip rather than a row of
+   * empty blocks.
+   *
+   * A bar named by hand replaces the derived one outright. Derivation from a
+   * melody has a floor it cannot get under — two chords can be the same
+   * pitch classes — and when it is wrong the player is the only one who
+   * knows. The extras go: `V(add6)` is a reading of the notes, and once the
+   * chord itself is disputed that reading is not evidence for anything.
+   */
+  const chords = computed(() => {
+    // `chordOverrides` is already keyed by the bar on the lane, like the
+    // derived chords.
     const overrides = chordOverrides.value;
-    const named = found.map((c, bar) => {
+    const named = derivedChords.value.map((c, bar) => {
       const degree = overrides[bar];
       if (degree === undefined) return c;
       return diatonicTriad(degree, keyFifths.value);
@@ -1174,11 +1185,17 @@ export function useTrainer(
     return renderer?.ribbonBarAt(x, y) ?? null;
   }
 
+  /**
+   * A bar on the lane as a bar of the lesson's own pattern — the bar a chord
+   * named by hand is kept against, wherever a region is showing it.
+   */
+  function lessonBarOnLane(bar: number): number {
+    return lessonBarOf(bar, onLane.value.region, lesson.value.bars);
+  }
+
   /** Name a bar's chord by hand, or pass null to hand it back to the notes. */
   function setChordOverride(bar: number, degree: number | null): void {
-    // Kept against the lesson's own bar, wherever a region is showing it.
-    const lessonBar = lessonBarOf(bar, onLane.value.region, lesson.value.bars);
-    chords_.setOverride(lesson.value.id, lessonBar, degree);
+    chords_.setOverride(lesson.value.id, lessonBarOnLane(bar), degree);
   }
 
   /** Audio-clock time of a hardware hit, from its midir timestamp. */
@@ -1536,6 +1553,7 @@ export function useTrainer(
     sheetAvailable,
     sheetOn,
     keyFifths,
+    autoKey,
     runBeats,
     play,
     stop,
@@ -1553,9 +1571,10 @@ export function useTrainer(
     setLoopRegion,
     stripBarAtPoint,
     stripGrabAt,
-    chords,
+    derivedChords,
     chordOverrides,
     chordBarAtPoint,
+    lessonBarOnLane,
     setChordOverride,
     hardwareHitTime,
     rawHitTime,

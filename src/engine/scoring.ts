@@ -150,7 +150,8 @@ const MAX_REPEATS = 64;
  */
 export function lessonRepeats(lesson: Lesson): number {
   if (lesson.repeats && lesson.repeats > 0) {
-    return Math.min(MAX_REPEATS, Math.floor(lesson.repeats));
+    // Never none: a stated half a repeat floors to a run of no passes at all.
+    return Math.min(MAX_REPEATS, Math.max(1, Math.floor(lesson.repeats)));
   }
   const loopSeconds = (lesson.bars * lesson.beatsPerBar * 60) / lesson.bpm;
   if (!Number.isFinite(loopSeconds) || loopSeconds <= 0) return 1;

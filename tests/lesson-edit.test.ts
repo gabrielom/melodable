@@ -4,7 +4,9 @@ import {
   applyEdit,
   authoredKey,
   clampTempo,
+  derivedKey,
   lessonKey,
+  tempoFromText,
   usableEdits,
 } from "../src/engine/lesson-edit";
 import { usableCourses } from "../src/engine/course";
@@ -120,5 +122,40 @@ describe("lessonKey", () => {
 
   it("goes back to the notes for a key that is not one", () => {
     expect(lessonKey({ notes: cMinor, key: 99 })).toBe(-3);
+  });
+});
+
+describe("derivedKey", () => {
+  // E major's own notes, with a key of three flats set over them by hand.
+  const E_MAJOR = [64, 66, 68, 69, 71, 73, 75].map((pitch, i) => ({ time: i, pitch }));
+
+  it("is what AUTO hands the key back to, whatever is set by hand", () => {
+    expect(derivedKey({ notes: E_MAJOR })).toBe(4);
+    expect(lessonKey({ notes: E_MAJOR, key: -3 })).toBe(-3);
+    const setByHand: Lesson = { ...LESSON, notes: E_MAJOR, key: -3 };
+    expect(derivedKey(setByHand)).toBe(4);
+  });
+});
+
+describe("tempoFromText", () => {
+  it("reads a tempo, as a whole number inside the one range", () => {
+    expect(tempoFromText("120")).toBe(120);
+    expect(tempoFromText(" 96.4 ")).toBe(96);
+    expect(tempoFromText("999")).toBe(TEMPO_MAX);
+    expect(tempoFromText("0")).toBe(TEMPO_MIN);
+    expect(tempoFromText("-12")).toBe(TEMPO_MIN);
+  });
+
+  it("has no tempo to give for a field left blank", () => {
+    // `Number("")` is 0, which the clamp turns into the slowest tempo there
+    // is: clearing a card's tempo field set the lesson to 40 BPM.
+    expect(tempoFromText("")).toBeNull();
+    expect(tempoFromText("   ")).toBeNull();
+  });
+
+  it("has none for what is not a number either", () => {
+    expect(tempoFromText("fast")).toBeNull();
+    expect(tempoFromText("12o")).toBeNull();
+    expect(tempoFromText("Infinity")).toBeNull();
   });
 });

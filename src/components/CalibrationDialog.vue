@@ -16,7 +16,13 @@
  * a look for it — worth drawing properly before it is called finished.
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { CAL_LEAD_CLICKS, CAL_TAPS, LATENCY_LIMIT_MS, type TapSummary } from "@/engine/calibration";
+import {
+  CAL_LEAD_CLICKS,
+  CAL_TAPS,
+  LATENCY_LIMIT_MS,
+  latencyFromText,
+  type TapSummary,
+} from "@/engine/calibration";
 import { useFocusTrap } from "@/composables/useFocusTrap";
 
 const props = defineProps<{
@@ -60,6 +66,19 @@ const verdict = computed(() => {
     ? `You strike ${r.offsetMs}ms after the click. Applying this credits that back, so playing as you do now grades in time.`
     : `You strike ${-r.offsetMs}ms before the click. Applying this charges that back.`;
 });
+
+/**
+ * The offset field, left. A blank keeps the offset there was, and either way
+ * the field is put back to the offset now in force: the value is bound one
+ * way, so a number brought back inside the limit to where it already stood
+ * re-rendered nothing and the field went on showing what was typed.
+ */
+function setByHand(e: Event): void {
+  const field = e.target as HTMLInputElement;
+  const ms = latencyFromText(field.value);
+  if (ms !== null) emit("set", ms);
+  field.value = String(ms ?? props.latencyMs);
+}
 
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") {
@@ -126,7 +145,7 @@ onUnmounted(() => {
                 :max="LATENCY_LIMIT_MS"
                 :value="latencyMs"
                 aria-label="Timing offset in milliseconds"
-                @change="emit('set', Number(($event.target as HTMLInputElement).value))"
+                @change="setByHand"
               />
               <span class="unit">MS</span>
               <button

@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import { usableChordOverrides } from "@/engine/library";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -29,16 +30,17 @@ export const useChords = defineStore("chords", () => {
   const byLesson = ref<Overrides>({});
   const hydrated = ref(false);
 
-  void persistGet<Overrides>("chordOverrides").then((saved) => {
+  void persistGet<unknown>("chordOverrides").then((stored) => {
+    // Checked, not trusted (`usableChordOverrides`): a degree that is not one
+    // of the seven reaches the ribbon as a chord with no name to draw.
     // Anything set before the store answered wins, the way `history` does it:
     // the player's most recent word is the one to keep.
-    if (saved) {
-      const merged: Overrides = { ...saved };
-      for (const [id, live] of Object.entries(byLesson.value)) {
-        merged[id] = { ...(saved[id] ?? {}), ...live };
-      }
-      byLesson.value = merged;
+    const saved = usableChordOverrides(stored);
+    const merged: Overrides = { ...saved };
+    for (const [id, live] of Object.entries(byLesson.value)) {
+      merged[id] = { ...(saved[id] ?? {}), ...live };
     }
+    byLesson.value = merged;
     hydrated.value = true;
   });
 

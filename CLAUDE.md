@@ -225,6 +225,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   and clamped to `TEMPO_MIN`..`TEMPO_MAX`; key is fifths -7..7, or `AUTO`,
   which hands it back to the notes and names what it would read them as.
   The notes, bars and instrument are the material and are **not** editable.
+  **A field left holding nothing usable keeps what the card had, and is put
+  back to it** (`editName`, `editTempo`). A cleared tempo field is not a
+  number — but `Number("")` is 0, the clamp brings 0 up to `TEMPO_MIN`, and
+  so clearing the field and clicking away set the lesson to **40 BPM**
+  (reproduced in the app). `tempoFromText` is the one reading of a typed
+  tempo, and says null for a blank. The field is rewritten by hand afterwards
+  because its value is bound one way: an edit that changes nothing re-renders
+  nothing, so `999` typed over a lesson already at 240 went on reading `999`,
+  and a blanked name went on reading blank over a name that was kept.
   **An edit replaces the lesson object**, and the trainer now resets on the
   lesson's identity rather than its id — a new tempo only reaches the
   transport through `resetForLesson`, so resetting on the id alone left an
@@ -711,8 +720,10 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the count-in's bars, having no music, take the distance a plain note would.
   **Where the run ends there is a final barline**, thin then thick in the
   page's proportions (`FINAL_BAR_W`, `FINAL_BAR_GAP`); a loop region never
-  ends and has none. The chord ribbon's blocks stay on the beat: they are
-  time, like the hairlines.
+  ends and has none. **Nothing is ruled after it**: there are no bars there,
+  and the staff used to go on being barred past its own last line. The
+  hairlines go on, being time. The chord ribbon's blocks stay on the beat:
+  they are time, like the hairlines.
 - **The hands are read off the music, not divided by a line** (`inferHands`).
   The user put the printed Lavoe transcription beside the sheet and asked for
   it "written the same way", and the parts they practise are Ableton clip
@@ -886,6 +897,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   which is how it came to read `KEYC maj` inside a 2px inset. One button now,
   so the whole chip inverts when the menu is open. `DEG` in the pair is spelled
   `DEGREE` in full (handoff 12 §5).
+  **The menu's `AUTO` row names what `AUTO` would give, not the key in
+  force** (`autoKey` on the bar: the key set in edit mode, else the notes';
+  `derivedKey` on a card). The bar handed it `keyFifths`, which is the key
+  after the override — so with A major set by hand the row read `AUTO · A
+  maj`, and the one row that says what you would go back to said where you
+  already were. The chord menu's `AUTO` row had the same fault and has the
+  same fix (`derivedChords`).
 - **Degree mode is a relabelling and nothing else** (handoff 11 §1). The chip
   swaps what a note is *called* — colour, geometry, the grid and every
   timing rule are the same run either way. Piano only, like the key chip and
@@ -1045,9 +1063,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   function and has to go on saying that. The hit geometry is recorded by
   `paintRibbon` and read back through `LaneRenderer.ribbonBarAt`, for the same
   reason `visibleBeats` is recorded rather than recomputed: the blocks scroll,
-  so working it out again a frame later names the wrong bar. **Not designed** —
+  so working it out again a frame later names the wrong bar. The menu's head
+  names the **lesson's** bar (`lessonBarOnLane`), the one the name is kept
+  against — under a region it used to count from the region's first bar — and
+  its `AUTO` row reads `derivedChords`, the notes' own reading, which
+  `chords` is with the bars named by hand laid over it. **Not designed** —
   built in the dropdowns' existing language, like the calibration dialog, and
-  it wants drawing. Shown only
+  it wants drawing. **The ribbon names the run's own bars**
+  (`RibbonFrame.passes`): nothing in the count-in, and nothing after the last
+  pass, where it used to go on naming chords over bars with no music in them.
+  Shown only
   with degrees on, because the ribbon is the harmonic half of that reading;
   empty means **hide the strip**, never draw empty blocks (§1.5). It **never
   takes a timing colour** — history is a 3px top rule and the current bar a 2px
@@ -1471,6 +1496,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   bounds on the readout were a third copy of the numbers and are bound now.
   `Transport.setBpm` has never clamped and still doesn't — `applyTempo` is the
   one gate, which is what made this a single-line fault with a two-file cause.
+  **The import dialog's field was the other way past the range.** Its `min`
+  and `max` only colour a number field; nothing stopped 999 being typed, or
+  the field being cleared, and the dialog passed on whatever it held: a clip
+  joined the library at 999 BPM, and one imported with the field blank was
+  stored with no tempo at all and **dropped by `isUsableLesson` on the next
+  launch** (both reproduced). It reads the field through `tempoFromText` now
+  and falls back to the clip's own tempo.
 - **The bar's icons are SVG paths, not characters.** Volume, import and Ableton Link carry path data copied verbatim from handoff 08. They were a system glyph (`⇪`) and hand-built curves before, and that is exactly why they drifted from the drawings — a character is at the mercy of the font stack and the platform's rasteriser. **Do not substitute a font character, an emoji, an icon-set component, or rebuild the curves from `border-radius`.** They ink from `currentColor`, which `.ico` sets to `--txt2` — the same value handoff 08 names for both themes.
 - **A fader at zero is the switch; there is no `GUIDE | CLICK` pair.** Both
   were gates on *scheduling audio* and nothing else — neither touched the
@@ -1615,6 +1647,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the body's `user-select: none`, so a field's text can be selected and
   replaced. **Test a field by typing into it** — the combine flow shipped with
   a check that read the auto-filled name and never typed a key.
+  **A key still down when the window loses the keyboard is let go**
+  (`onWindowBlur`): cmd-tab away with a note held and its key-up goes to the
+  other app, so the note stayed lit and the key's next press was taken for a
+  repeat and swallowed.
+- **A key is let go by whatever pressed it, and lit before the audio is asked
+  for.** Two faults with one shape — a key shown down that nothing was
+  holding, or up under a finger. The on-screen keyboard released a key on
+  every `pointerleave`, pressed or not, so moving the mouse across it **let
+  go of notes held on the controller**: the key went dark and its hold ended
+  in the scorer (32 keys held, 31 after the mouse crossed one — reproduced).
+  `PianoKeyboard` now keeps the keys its own pointer pressed and releases only
+  those. And `noteOn` lit the key *after* `await ensureAudio()`: the first
+  strike of a sitting waits for the audio to start, so a note let go while it
+  waited was lit after its own release and stayed lit. The key is lit first
+  now; the sound and the strike still follow the audio.
 - **Bar tooltips are `data-tip`, never `title`.** WKWebView's native tooltip is not dependable in the titlebar — late, often absent, sometimes a flash — so `BarTooltip.vue` draws them from one delegated listener. A control opts in by carrying the attribute. **Do not leave `title` on the same element**: the platform would draw its own on top, which is the thing being replaced. `data-tip` is a tooltip and not a name, so a glyph-only button still needs its own `aria-label`. Dialogs and the monitor keep plain `title` — they are ordinary page content and behave normally.
 - Don't add code for a future milestone "while you're there". If something is unused today, it doesn't belong in the tree.
 
@@ -1729,6 +1776,20 @@ for the session, which left `history` holding runs for a lesson that no longer
 existed. `src/engine/library.ts` validates what comes back out of the store —
 a lesson with no notes does not fail at the store, it fails three screens later
 inside the scorer. Invariant 7 still holds: no `localStorage`.
+
+**Everything read back from the store is checked, not only the lessons.** The
+store is a file: an older build wrote it and nothing stops it being edited.
+Lessons go through `isUsableLesson` (a note before beat 0, or with a length
+that is not one, is not a note); songs and their progress through
+`usableCourses` and `usableProgress` (a song id is taken once, and a lesson
+listed twice in one song is one step); run history through `usableHistory` —
+an entry that is no number reads as a run of 0%, or makes a lesson's best
+`NaN`; chords named by hand through `usableChordOverrides` — a degree outside
+1..7 reaches the ribbon as a chord `romanOf` has no numeral for, and that
+throws **in the frame loop**; and settings field by field in the store's own
+hydrate: the words a setting can be, a key that is a key, fader levels inside
+0..1. `JSON.stringify` writes `NaN` as `null`, which is how a bad number
+survives a round trip looking like data.
 
 The plan's "streaks, a session log" were **not** built. `AdvanceTracker` resets
 every `play()` and clears at a streak of one, so persisting it would persist a

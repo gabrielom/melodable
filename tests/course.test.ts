@@ -274,6 +274,28 @@ describe("reading songs back from the store", () => {
     expect(got.map((c) => c.id)).toEqual(["c1"]);
   });
 
+  it("takes a lesson listed twice in one song as one step", () => {
+    const got = usableCourses(
+      [{ id: "c2", name: "x", lessonIds: ["a", "a", "b", "a"] }],
+      ["a", "b"],
+    );
+    expect(got).toEqual([{ id: "c2", name: "x", lessonIds: ["a", "b"] }]);
+    // …and a song that was only ever one lesson, twice, is not a song.
+    expect(usableCourses([{ id: "c3", name: "x", lessonIds: ["a", "a"] }], ["a"])).toEqual([]);
+  });
+
+  it("keeps the first of two songs under one id, and none under no id", () => {
+    const got = usableCourses(
+      [
+        { id: "c1", name: "first", lessonIds: ["a", "b"] },
+        { id: "c1", name: "second", lessonIds: ["c", "d"] },
+        { id: "", name: "nameless", lessonIds: ["c", "d"] },
+      ],
+      ["a", "b", "c", "d"],
+    );
+    expect(got.map((c) => c.name)).toEqual(["first"]);
+  });
+
   it("does not trust what it is handed", () => {
     expect(usableCourses(null, [])).toEqual([]);
     expect(usableCourses([1, { id: 2 }], ["a"])).toEqual([]);

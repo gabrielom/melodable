@@ -290,6 +290,7 @@ const {
   sheetAvailable,
   sheetOn,
   keyFifths,
+  autoKey,
   play,
   stop,
   forgetMarksSince,
@@ -306,9 +307,10 @@ const {
   setLoopRegion,
   stripBarAtPoint,
   stripGrabAt,
-  chords,
+  derivedChords,
   chordOverrides,
   chordBarAtPoint,
+  lessonBarOnLane,
   setChordOverride,
   hardwareHitTime,
   rawHitTime,
@@ -512,11 +514,16 @@ const chordChoices = computed(() =>
   }),
 );
 
-/** What the ribbon currently says for the bar the menu is open on. */
+/**
+ * What `AUTO` names the bar the menu is open on: the reading of its notes,
+ * whatever is set by hand. It read the ribbon's own list, which has the bars
+ * named by hand laid over it — so once a bar was named `V`, the `AUTO` row
+ * said `V` too, and no longer what choosing it would give back.
+ */
 const chordMenuDerived = computed(() => {
   const bar = chordMenu.value?.bar;
   if (bar === undefined) return null;
-  const c = chords.value[bar];
+  const c = derivedChords.value[bar];
   return c ? `${romanOf(c)} · ${chordName(c, keyFifths.value)}` : null;
 });
 
@@ -592,7 +599,9 @@ function onTempoDragStart(e: PointerEvent) {
     applyTempo(startBpm + (startY - ev.clientY) / TEMPO_PX_PER_BPM);
   };
   const up = (ev: PointerEvent) => {
-    el.releasePointerCapture(ev.pointerId);
+    // Guarded: a cancelled pointer is no longer active, and releasing one that
+    // is not throws — which would leave the three listeners below attached.
+    if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", up);
@@ -687,20 +696,26 @@ async function triggerPad(
   strike(index, hitTime);
 }
 
+/**
+ * A key going down, from any source. The key is lit before the audio is
+ * asked for: the first strike of a sitting has to wait for the audio to
+ * start, and a key let go while it waited was lit *after* its own release —
+ * and then stayed lit, with nothing left to put it out.
+ */
 async function noteOn(
   midi: number,
   velocity = 100,
   source: LogRow["source"] = "click",
   hitTime?: number,
 ) {
-  await ensureAudio();
-  if (settings.soundOutput === "internal") {
-    audio.playNote(midi, undefined, Math.max(0.25, velocity / 127));
-  }
   const next = new Map(activeNotes.value);
   next.set(midi, velocity);
   activeNotes.value = next;
   if (source !== "hardware") pushLog("noteon", midi, velocity, 0, source);
+  await ensureAudio();
+  if (settings.soundOutput === "internal") {
+    audio.playNote(midi, undefined, Math.max(0.25, velocity / 127));
+  }
   // For a piano lesson the lane is the pitch; a no-op otherwise.
   strike(midi, hitTime);
 }
@@ -969,6 +984,20 @@ function onKeyUp(e: KeyboardEvent) {
   if (settings.instrument === "piano" && midiNote !== undefined) noteOff(midiNote);
 }
 
+/**
+ * The window lost the keyboard with keys still down — cmd-tab away with a
+ * note held. Their key-ups go to whatever has the keyboard now and never
+ * arrive here, so each is let go as it would have been: left alone, the note
+ * stayed lit and the key's next press was taken for a repeat and swallowed.
+ */
+function onWindowBlur() {
+  for (const key of heldKeys) {
+    const midiNote = PIANO_KEY_MAP[key];
+    if (settings.instrument === "piano" && midiNote !== undefined) noteOff(midiNote);
+  }
+  heldKeys.clear();
+}
+
 // ------------------------------------------------------------------- theme
 /**
  * The key the trainer is reading in. The list the chip offers is `KeyMenu`,
@@ -1040,6 +1069,7 @@ watch(
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("pointerdown", onPadMenuPointer);
   void refreshPorts();
   void probeLink();
@@ -1048,6 +1078,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("keyup", onKeyUp);
+  window.removeEventListener("blur", onWindowBlur);
   document.removeEventListener("pointerdown", onPadMenuPointer);
   if (deviceScan) clearInterval(deviceScan);
 });
@@ -1285,7 +1316,7 @@ watch(
           <KeyMenu
             v-if="openMenu === 'key'"
             :value="settings.keyOverride"
-            :auto="keyFifths"
+            :auto="autoKey"
             @pick="pickKey"
           />
         </span>
@@ -1444,13 +1475,13 @@ watch(
             {{ playing || runComplete ? accuracy : "—" }}
           </b>
         </span>
-        <span class="score" :data-tip="runComplete ? 'Best combo in the last run' : 'Current combo'">
+        <span class="score" :data-tip="runComplete ? 'Combo the last run ended on' : 'Current combo'">
           <i class="k">CMB</i>
           <b class="num v-cmb" :class="{ idle: !playing && !runComplete }">
             {{ playing || runComplete ? combo : "—" }}
           </b>
         </span>
-        <span class="score best" data-tip="Best combo this session">
+        <span class="score best" :data-tip="runComplete ? 'Longest combo of the last run' : 'Longest combo of this run'">
           <i class="k">BEST</i>
           <b class="num v-best">{{ bestCombo }}</b>
         </span>
@@ -1812,7 +1843,7 @@ watch(
           role="menu"
           :style="{ left: `${chordMenu.x}px`, top: `${chordMenu.y}px` }"
         >
-          <div class="menu-head">BAR {{ chordMenu.bar + 1 }}</div>
+          <div class="menu-head">BAR {{ lessonBarOnLane(chordMenu.bar) + 1 }}</div>
           <button
             class="menu-row"
             :class="{ on: chordOverrides[chordMenu.bar] === undefined }"

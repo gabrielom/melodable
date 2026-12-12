@@ -371,6 +371,8 @@ describe("lessonRepeats", () => {
     expect(lessonRepeats(lesson({ bars: 0 }))).toBe(1);
     expect(lessonRepeats(lesson({ bpm: 0 }))).toBe(1);
     expect(lessonRepeats(lesson({ repeats: 9999 }))).toBeLessThanOrEqual(64);
+    // A stated half a repeat is one pass, not a run that is over before it starts.
+    expect(lessonRepeats(lesson({ repeats: 0.5 }))).toBe(1);
   });
 });
 

@@ -10,8 +10,14 @@ import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
 import { noteToPad, PADS } from "@/engine/gm";
 import { lessonRepeats } from "@/engine/scoring";
 import { type Course, stepLabel } from "@/engine/course";
-import { keyName, keySignatureFor, noteNameIn } from "@/engine/notation";
-import { authoredKey, lessonKey, type LessonEdit } from "@/engine/lesson-edit";
+import { keyName, noteNameIn } from "@/engine/notation";
+import {
+  authoredKey,
+  derivedKey,
+  lessonKey,
+  tempoFromText,
+  type LessonEdit,
+} from "@/engine/lesson-edit";
 import KeyMenu from "@/components/KeyMenu.vue";
 
 const props = defineProps<{
@@ -210,13 +216,13 @@ function create(): void {
   clearPicks();
 }
 
-/** What `AUTO` would read the lesson as — named on the chip, so it is not a mystery. */
-const autoKey = (l: Lesson) => keySignatureFor(l.notes.map((n) => n.pitch));
-
-/** The chip's reading: `AUTO · C maj` until a key is set by hand. */
+/**
+ * The chip's reading: `AUTO · C maj` until a key is set by hand — what `AUTO`
+ * reads the lesson as is named, so it is not a mystery.
+ */
 function keyChip(l: Lesson): string {
   const k = authoredKey(l);
-  return k === null ? `AUTO · ${keyName(autoKey(l))}` : keyName(k);
+  return k === null ? `AUTO · ${keyName(derivedKey(l))}` : keyName(k);
 }
 
 /**
@@ -306,6 +312,27 @@ function edit(row: Row, change: LessonEdit): void {
 }
 
 const valueOf = (e: Event) => (e.target as HTMLInputElement).value;
+
+/**
+ * A name or tempo field, left. What it holds is not always usable — a name
+ * cannot be emptied, and a cleared tempo field is no number at all — and
+ * then the card keeps what it had. Either way the field is put back to what
+ * the card now says, because the value is bound one way and an edit that
+ * changes nothing re-renders nothing: the field would go on showing `999`
+ * over a lesson that plays at 240, or blank over a name that was kept.
+ */
+function editName(row: Row, e: Event): void {
+  const field = e.target as HTMLInputElement;
+  const name = field.value.trim();
+  if (name) edit(row, { name });
+  field.value = name || row.name;
+}
+function editTempo(row: Row, e: Event): void {
+  const field = e.target as HTMLInputElement;
+  const bpm = tempoFromText(field.value);
+  if (bpm !== null) edit(row, { bpm });
+  field.value = String(bpm ?? row.lesson.bpm);
+}
 
 /** Enter commits a one-line field, the way it would in any form. */
 function commitOnEnter(e: KeyboardEvent): void {
@@ -439,7 +466,7 @@ function onCard(row: Row): void {
             :value="row.name"
             spellcheck="false"
             :aria-label="row.kind === 'song' ? 'Song name' : 'Lesson name'"
-            @change="edit(row, { name: valueOf($event) })"
+            @change="editName(row, $event)"
             @keydown.enter="commitOnEnter"
           />
           <textarea
@@ -474,7 +501,7 @@ function onCard(row: Row): void {
                 step="1"
                 :value="row.lesson.bpm"
                 :aria-label="`${row.name} tempo`"
-                @change="edit(row, { bpm: Number(valueOf($event)) })"
+                @change="editTempo(row, $event)"
                 @keydown.enter="commitOnEnter"
               /><i>BPM</i>
             </label>
@@ -495,7 +522,7 @@ function onCard(row: Row): void {
               bottom: keyAt.bottom === undefined ? undefined : `${keyAt.bottom}px`,
             }"
             :value="authoredKey(row.lesson)"
-            :auto="autoKey(row.lesson)"
+            :auto="derivedKey(row.lesson)"
             @pick="(f) => pickKey(row, f)"
           />
           </Teleport>

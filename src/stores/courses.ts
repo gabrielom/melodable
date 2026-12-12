@@ -65,11 +65,12 @@ export const useCourses = defineStore("courses", () => {
 
   /**
    * Combine lessons into a song, in the order given. A lesson already in a
-   * song is not taken again — it belongs to one.
+   * song is not taken again — it belongs to one — and one given twice is one
+   * step, the rule `usableCourses` holds a stored song to.
    */
   function combine(name: string, lessonIds: readonly string[]): Course | null {
     const taken = members();
-    const ids = lessonIds.filter((id) => !taken.has(id));
+    const ids = [...new Set(lessonIds)].filter((id) => !taken.has(id));
     if (ids.length < 2) return null;
     const course: Course = {
       id: `course-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,

@@ -3,6 +3,7 @@ import { ref, watch } from "vue";
 import type { InstrumentType } from "@/engine/types";
 import type { Theme } from "@/engine/theme";
 import { clampLatency } from "@/engine/calibration";
+import { authoredKey } from "@/engine/lesson-edit";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -126,11 +127,19 @@ export function busLevelsFrom(
   guideNow: number,
   metronomeNow: number,
 ): { guide: number; metronome: number } {
-  const level = (v: unknown, fallback: number) => (typeof v === "number" ? v : fallback);
-  const guide = level(saved.volGuide, guideNow);
-  const metronome = level(saved.volMetronome, metronomeNow);
+  const guide = busLevel(saved.volGuide, guideNow);
+  const metronome = busLevel(saved.volMetronome, metronomeNow);
   if (typeof saved.metronome !== "boolean") return { guide, metronome };
   return { guide: 0, metronome: saved.metronome ? metronome : 0 };
+}
+
+/**
+ * A stored fader level, or `fallback` when the store holds none. Brought
+ * inside 0..1: a fader cannot show anything else, and a gain above 1 is a
+ * bus louder than the app can otherwise be made.
+ */
+export function busLevel(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback;
 }
 
 export const useSettings = defineStore("settings", () => {
@@ -224,18 +233,26 @@ export const useSettings = defineStore("settings", () => {
       // A store written before the split has one level; seed all three from
       // it so an upgrade does not silently reset the player's volume.
       if (typeof saved.volume === "number") {
-        volNotes.value = saved.volume;
-        volGuide.value = saved.volume;
-        volMetronome.value = saved.volume;
+        const all = busLevel(saved.volume, volNotes.value);
+        volNotes.value = all;
+        volGuide.value = all;
+        volMetronome.value = all;
       }
-      if (typeof saved.volNotes === "number") volNotes.value = saved.volNotes;
+      volNotes.value = busLevel(saved.volNotes, volNotes.value);
       const levels = busLevelsFrom(saved, volGuide.value, volMetronome.value);
       volGuide.value = levels.guide;
       volMetronome.value = levels.metronome;
-      if (saved.soundOutput) soundOutput.value = saved.soundOutput;
+      // Each of these is one of a few words, and only those words are taken:
+      // the store is a file, and a value nothing here knows would be handed
+      // to a renderer or the audio gate as though it meant something.
+      if (saved.soundOutput === "internal" || saved.soundOutput === "external") {
+        soundOutput.value = saved.soundOutput;
+      }
       if (typeof saved.monitorOpen === "boolean") monitorOpen.value = saved.monitorOpen;
-      if (saved.padLayout) padLayout.value = saved.padLayout;
-      if (saved.laneOrientation) laneOrientation.value = saved.laneOrientation;
+      if (saved.padLayout === "4x4" || saved.padLayout === "2x8") padLayout.value = saved.padLayout;
+      if (saved.laneOrientation === "vertical" || saved.laneOrientation === "horizontal") {
+        laneOrientation.value = saved.laneOrientation;
+      }
       if (saved.laneMode === "roll" || saved.laneMode === "sheet") laneMode.value = saved.laneMode;
       // The two-state toggle this replaced maps straight onto the ends of
       // the new three, so an upgrade keeps whatever was chosen.
@@ -249,9 +266,10 @@ export const useSettings = defineStore("settings", () => {
         colourMode.value = saved.colourMode;
       }
       if (saved.noteLabel === "note" || saved.noteLabel === "degree") noteLabel.value = saved.noteLabel;
-      if (typeof saved.keyOverride === "number" || saved.keyOverride === null) {
-        keyOverride.value = saved.keyOverride;
-      }
+      // A key is fifths from seven flats to seven sharps (`authoredKey`); a
+      // number outside that names no signature, and the staff would be asked
+      // to draw one.
+      keyOverride.value = authoredKey({ key: saved.keyOverride ?? undefined });
       if (typeof saved.pianoLow === "number") pianoLow.value = saved.pianoLow;
       if (typeof saved.pianoHigh === "number") pianoHigh.value = saved.pianoHigh;
       if (typeof saved.latencyMs === "number") latencyMs.value = clampLatency(saved.latencyMs);

@@ -303,17 +303,28 @@ export function usableCourses(saved: unknown, lessonIds: readonly string[]): Cou
   if (!Array.isArray(saved)) return [];
   const known = new Set(lessonIds);
   const claimed = new Set<string>();
+  const songs = new Set<string>();
   const out: Course[] = [];
   for (const c of saved) {
     if (!c || typeof c !== "object") continue;
     const { id, name, hint, lessonIds: ids } = c as Record<string, unknown>;
     if (typeof id !== "string" || typeof name !== "string" || !Array.isArray(ids)) continue;
-    // A lesson belongs to at most one song, and the first to claim it keeps it.
-    const steps = ids.filter(
-      (x): x is string => typeof x === "string" && known.has(x) && !claimed.has(x),
-    );
+    // Songs are found by id — progress, the picker, a card's key — so a
+    // second one under an id already taken could only ever be mistaken for
+    // the first.
+    if (!id || songs.has(id)) continue;
+    // A lesson belongs to at most one song, and the first to claim it keeps
+    // it — once. Listed twice in one song it is still one step: progress is
+    // kept by lesson, so two steps of one lesson are two rows sharing a
+    // single score.
+    const steps: string[] = [];
+    for (const x of ids) {
+      if (typeof x !== "string" || !known.has(x) || claimed.has(x) || steps.includes(x)) continue;
+      steps.push(x);
+    }
     if (steps.length < 2) continue;
     for (const s of steps) claimed.add(s);
+    songs.add(id);
     out.push(typeof hint === "string" ? { id, name, hint, lessonIds: steps } : { id, name, lessonIds: steps });
   }
   return out;

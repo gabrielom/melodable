@@ -11,6 +11,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { MidiAnalysis } from "@/engine/midi-file";
 import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
 import type { InstrumentType } from "@/engine/types";
+import { tempoFromText } from "@/engine/lesson-edit";
 import { PADS } from "@/engine/gm";
 import { noteName } from "@/engine/pitch";
 import { useFocusTrap } from "@/composables/useFocusTrap";
@@ -33,7 +34,12 @@ const emit = defineEmits<{
 const padOptions = PADS.map((pad, index) => ({ index, name: pad.name }));
 
 const name = ref(props.fileName.replace(/\.(mid|midi)$/i, "").slice(0, 40));
-const bpm = ref(props.analysis?.bpm ?? 120);
+/**
+ * What the tempo field holds: a number while it is one and its text when it
+ * is not — cleared, the empty string. It is read as a tempo when the clip is
+ * added (`confirm`).
+ */
+const bpm = ref<number | string>(props.analysis?.bpm ?? 120);
 
 /** Does the chosen instrument disagree with what the clip looks like? */
 const mismatch = computed(() =>
@@ -54,9 +60,18 @@ const detectMsg = computed(() => {
     : `Reads as ${detected} — importing as ${asWhat} lesson.`;
 });
 
+/**
+ * The clip joins the library at a tempo the bar can express: what was typed,
+ * brought inside the one range, or the clip's own when the field holds no
+ * number. The `min` and `max` on the field only colour it — nothing stops
+ * 999 being typed, or the field being cleared.
+ */
 function confirm() {
   if (!props.analysis) return;
-  emit("confirm", { name: name.value.trim() || "Imported clip", bpm: bpm.value });
+  emit("confirm", {
+    name: name.value.trim() || "Imported clip",
+    bpm: tempoFromText(String(bpm.value)) ?? props.analysis.bpm,
+  });
 }
 
 function onKey(e: KeyboardEvent) {
@@ -144,7 +159,7 @@ onUnmounted(() => {
             <label class="field">
               <span class="flabel">TEMPO</span>
               <div class="bpmrow">
-                <input v-model.number="bpm" class="input bpm" type="number" :min="TEMPO_MIN" :max="TEMPO_MAX" />
+                <input v-model="bpm" class="input bpm" type="number" :min="TEMPO_MIN" :max="TEMPO_MAX" />
                 <span class="unit">BPM</span>
               </div>
             </label>

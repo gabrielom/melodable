@@ -108,3 +108,16 @@ export function clampLatency(ms: number): number {
   if (!Number.isFinite(ms)) return 0;
   return Math.max(-LATENCY_LIMIT_MS, Math.min(LATENCY_LIMIT_MS, Math.round(ms)));
 }
+
+/**
+ * The offset typed into the dialog's field, or null when the field holds no
+ * number. A field left blank is not a request for zero — `Number("")` is 0,
+ * so clearing the field and clicking away threw a measured offset away. Zero
+ * is typed, or asked for with the Clear button.
+ */
+export function latencyFromText(text: string): number | null {
+  const t = text.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? clampLatency(n) : null;
+}

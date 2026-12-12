@@ -46,6 +46,22 @@ const emit = defineEmits<{
   (e: "noteOff", midi: number): void;
 }>();
 
+/**
+ * The keys the pointer itself is holding down. A key is let go only by the
+ * pointer that pressed it: `pointerleave` fires for every key the mouse
+ * merely passes over, and releasing on each of those let go of notes held on
+ * the controller — the key went dark under the player's finger and its hold
+ * ended in the scorer, for as long as the mouse wandered across the keyboard.
+ */
+const pressed = new Set<number>();
+function press(n: number): void {
+  pressed.add(n);
+  emit("noteOn", n, 100);
+}
+function release(n: number): void {
+  if (pressed.delete(n)) emit("noteOff", n);
+}
+
 const range = computed(() => normalizeRange(props.lowNote, props.highNote));
 
 const allNotes = computed(() => {
@@ -114,9 +130,10 @@ const isUsed = (n: number) => usedSet.value.has(n);
       class="white"
       :class="{ on: active.has(n), used: isUsed(n) }"
       :style="flashColor(n) ? { boxShadow: `inset 0 0 0 2px ${flashColor(n)}, 0 0 16px ${flashColor(n)}` } : {}"
-      @pointerdown.prevent="emit('noteOn', n, 100)"
-      @pointerup="emit('noteOff', n)"
-      @pointerleave="emit('noteOff', n)"
+      @pointerdown.prevent="press(n)"
+      @pointerup="release(n)"
+      @pointerleave="release(n)"
+      @pointercancel="release(n)"
     >
       <span v-if="degrees && rotated" class="deg">{{ degreeDigit(n) }}</span>
       <span v-if="isUsed(n)" class="label">{{ labelOf(n) }}</span>
@@ -129,9 +146,10 @@ const isUsed = (n: number) => usedSet.value.has(n);
       class="black"
       :class="{ on: active.has(n), used: isUsed(n) }"
       :style="[blackStyle(n), flashColor(n) ? { boxShadow: `0 0 0 2px ${flashColor(n)}, 0 0 14px ${flashColor(n)}` } : {}]"
-      @pointerdown.prevent="emit('noteOn', n, 100)"
-      @pointerup="emit('noteOff', n)"
-      @pointerleave="emit('noteOff', n)"
+      @pointerdown.prevent="press(n)"
+      @pointerup="release(n)"
+      @pointerleave="release(n)"
+      @pointercancel="release(n)"
     >
       <span v-if="isUsed(n)" class="label black-label">{{ labelOf(n) }}</span>
     </button>

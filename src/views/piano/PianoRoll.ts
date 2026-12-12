@@ -414,6 +414,7 @@ export class PianoRoll implements LaneRenderer {
     if (ribbon > 0) {
       this.ribbon = paintRibbon(ctx, {
         chords: f.chords,
+        passes: f.passes,
         beatsPerBar: f.beatsPerBar,
         absBeat: f.absBeat,
         fromBeat: f.absBeat - halfBeats,

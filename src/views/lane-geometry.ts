@@ -144,6 +144,13 @@ const BLOCK_INK = ["#f7f9fb", "#08131a"] as const;
 export interface RibbonFrame {
   /** One entry per bar of the loop; null where a bar has no notes. */
   chords: readonly (Chord | null)[];
+  /**
+   * How many times the loop is played (`LaneFrame.passes`). The ribbon names
+   * the run's own bars: nothing in the count-in before them, and nothing
+   * after the last — it used to go on naming chords past the final barline,
+   * over bars that hold no music.
+   */
+  passes: number;
   beatsPerBar: number;
   /** Absolute beat under the playhead. */
   absBeat: number;
@@ -213,8 +220,8 @@ export function paintRibbon(ctx: CanvasRenderingContext2D, f: RibbonFrame): Ribb
   const first = Math.floor(f.fromBeat / bpb);
   const last = Math.ceil(f.toBeat / bpb);
   for (let bar = first; bar <= last; bar++) {
-    if (bar < 0) continue;
-    const loopBar = ((bar % loop) + loop) % loop;
+    if (bar < 0 || bar >= loop * f.passes) continue;
+    const loopBar = bar % loop;
     const chord = f.chords[loopBar];
     const x0 = f.xOfBeat(bar * bpb);
     const x1 = f.xOfBeat((bar + 1) * bpb);

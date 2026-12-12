@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { busLevelsFrom } from "@/stores/settings";
+import { busLevel, busLevelsFrom } from "@/stores/settings";
 
 /**
  * The guide and click faders are the switches now, and a returning player's
@@ -60,5 +60,20 @@ describe("busLevelsFrom", () => {
       typeof busLevelsFrom
     >[0];
     expect(restore(bad)).toEqual({ guide: 0, metronome: 0.9 });
+  });
+});
+
+describe("busLevel", () => {
+  it("takes a stored level, and the fallback where there is none", () => {
+    expect(busLevel(0.4, 0.9)).toBe(0.4);
+    expect(busLevel(0, 0.9)).toBe(0);
+    expect(busLevel(undefined, 0.9)).toBe(0.9);
+    expect(busLevel("0.4", 0.9)).toBe(0.9);
+  });
+
+  it("brings a level a fader could not show back inside it", () => {
+    expect(busLevel(7, 0.9)).toBe(1);
+    expect(busLevel(-2, 0.9)).toBe(0);
+    expect(busLevel(Number.NaN, 0.9)).toBe(0.9);
   });
 });
