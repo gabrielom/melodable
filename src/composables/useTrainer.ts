@@ -973,10 +973,19 @@ export function useTrainer(
    * Leaving the trainer ends the hold: coming back to a lesson should show
    * what you are about to play, not a half-played lane from the last sitting.
    * `play` and a lesson change do the same thing on their own way there.
+   *
+   * A finished run's summary goes with it. Its `LESSONS` button is how a
+   * summary is dismissed, and it comes here, but only a lesson change used to
+   * clear one: reopening the *same* lesson put the old summary straight back
+   * over the trainer, and reopening a song on that section showed it in place
+   * of the section picker, which is not drawn while a summary is up (both
+   * reproduced in the app).
    */
   function park(): void {
     held = null;
     running.value = null;
+    runComplete.value = false;
+    runResult.value = null;
   }
 
   /**

@@ -379,6 +379,11 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   calls so that re-opening a lesson shows what you are about to play rather
   than where you left off last sitting. A *finished* run does not hold: the
   summary covers the lane, and dismissing it should leave the lesson ready.
+  **`park()` takes the summary down too.** Its `LESSONS` button is how a
+  summary is dismissed, and only a lesson change used to clear one, so the
+  same lesson reopened under its old summary, and a song reopened on that
+  section showed the summary where its picker should be (both reproduced in
+  the app, and gone after).
   Verified in the browser rather than by unit test — the check is that the
   canvas fingerprints identically across seconds while held, differs from the
   parked preview, and returns to the parked one after leaving.
