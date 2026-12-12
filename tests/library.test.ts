@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isUsableLesson, usableImports } from "@/engine/library";
+import {
+  isUsableLesson,
+  usableChordOverrides,
+  usableHistory,
+  usableImports,
+} from "@/engine/library";
 import type { Lesson } from "@/engine/types";
 
 const clip = (over: Partial<Lesson> = {}): Lesson => ({
@@ -53,6 +58,22 @@ describe("isUsableLesson", () => {
   it("takes a note with a duration, since holds are ordinary now", () => {
     expect(isUsableLesson(clip({ notes: [{ time: 0, pitch: 60, duration: 2 }] }))).toBe(true);
   });
+
+  it("rejects a note before the pattern's first beat", () => {
+    expect(isUsableLesson(clip({ notes: [{ time: -0.5, pitch: 36 }] }))).toBe(false);
+  });
+
+  it("rejects a length that is not one, and takes JSON's null for none", () => {
+    const withLength = (duration: unknown) =>
+      clip({ notes: [{ time: 0, pitch: 60, duration } as never] });
+    expect(isUsableLesson(withLength(Number.NaN))).toBe(false);
+    expect(isUsableLesson(withLength(-1))).toBe(false);
+    expect(isUsableLesson(withLength("2"))).toBe(false);
+    // What `JSON.stringify` writes for a length that was not a number; every
+    // reader takes it for no length at all.
+    expect(isUsableLesson(withLength(null))).toBe(true);
+    expect(isUsableLesson(withLength(0))).toBe(true);
+  });
 });
 
 describe("usableImports", () => {
@@ -82,5 +103,55 @@ describe("usableImports", () => {
     const second = clip({ id: "x", name: "second" });
     const out = usableImports([first, second], []);
     expect(out.map((l) => l.name)).toEqual(["first"]);
+  });
+});
+
+describe("usableHistory", () => {
+  it("takes a history as it was written", () => {
+    const saved = { "builtin-backbeat": [0.4, 0.62, 1], "import-1#R": [0.9] };
+    expect(usableHistory(saved, 28)).toEqual(saved);
+  });
+
+  it("has nothing to say about a store that holds nothing, or something else", () => {
+    for (const junk of [undefined, null, "corrupt", 7, [0.5]]) {
+      expect(usableHistory(junk, 28)).toEqual({});
+    }
+  });
+
+  it("drops what is not an accuracy, so a best is never NaN", () => {
+    const got = usableHistory({ a: [0.5, null, "0.7", Number.NaN, 1.4, -0.1, 0.8], b: "x" }, 28);
+    expect(got).toEqual({ a: [0.5, 0.8] });
+    expect(Math.max(...got.a)).toBe(0.8);
+  });
+
+  it("leaves out a lesson with no run left, like one never played", () => {
+    expect(usableHistory({ a: [], b: [null] }, 28)).toEqual({});
+  });
+
+  it("keeps no more than is drawn, the newest", () => {
+    const many = Array.from({ length: 40 }, (_, i) => i / 40);
+    expect(usableHistory({ a: many }, 28).a).toEqual(many.slice(-28));
+  });
+});
+
+describe("usableChordOverrides", () => {
+  it("takes the chords named by hand as they were written", () => {
+    // JSON has no number keys: the bar comes back as a string and is a bar still.
+    const saved = JSON.parse(JSON.stringify({ "import-1": { 0: 5, 3: 6 } }));
+    expect(usableChordOverrides(saved)).toEqual({ "import-1": { 0: 5, 3: 6 } });
+  });
+
+  it("drops a degree that is not one of the seven, and a bar that is not a bar", () => {
+    const got = usableChordOverrides({
+      a: { 0: 8, 1: 0, 2: 2.5, 3: "5", 4: 4, "-1": 3, x: 3, 1.5: 3 },
+    });
+    expect(got).toEqual({ a: { 4: 4 } });
+  });
+
+  it("leaves out a lesson with nothing named, and anything that is not a map", () => {
+    expect(usableChordOverrides({ a: {}, b: { 0: 9 }, c: [1, 2], d: null })).toEqual({});
+    for (const junk of [undefined, null, "corrupt", [], 3]) {
+      expect(usableChordOverrides(junk)).toEqual({});
+    }
   });
 });

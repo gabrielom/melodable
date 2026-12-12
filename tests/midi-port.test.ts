@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dawCompanion, isDawPort, isDrumPadNote, portToOpen } from "../src/engine/midi-port";
+import { dawCompanion, isDawPort, reachesTrainer, portToOpen } from "../src/engine/midi-port";
 import { otherKind } from "../src/components/midi-log";
 
 const LAUNCHKEY = ["Launchkey MK4 37 MIDI Out", "Launchkey MK4 37 DAW Out"];
@@ -58,18 +58,18 @@ describe("dawCompanion", () => {
   });
 });
 
-describe("isDrumPadNote", () => {
+describe("reachesTrainer", () => {
   it("lets everything from the chosen port through", () => {
-    expect(isDrumPadNote({ kind: "noteon", channel: 0, port: "main" })).toBe(true);
-    expect(isDrumPadNote({ kind: "cc", channel: 3, port: "main" })).toBe(true);
+    expect(reachesTrainer({ kind: "noteon", channel: 0, port: "main" })).toBe(true);
+    expect(reachesTrainer({ kind: "cc", channel: 3, port: "main" })).toBe(true);
   });
 
   it("lets only channel-10 notes through from the DAW port", () => {
-    expect(isDrumPadNote({ kind: "noteon", channel: 9, port: "daw" })).toBe(true);
-    expect(isDrumPadNote({ kind: "noteoff", channel: 9, port: "daw" })).toBe(true);
+    expect(reachesTrainer({ kind: "noteon", channel: 9, port: "daw" })).toBe(true);
+    expect(reachesTrainer({ kind: "noteoff", channel: 9, port: "daw" })).toBe(true);
     // Session pads, encoders and buttons: the control-surface conversation.
-    expect(isDrumPadNote({ kind: "noteon", channel: 0, port: "daw" })).toBe(false);
-    expect(isDrumPadNote({ kind: "cc", channel: 9, port: "daw" })).toBe(false);
+    expect(reachesTrainer({ kind: "noteon", channel: 0, port: "daw" })).toBe(false);
+    expect(reachesTrainer({ kind: "cc", channel: 9, port: "daw" })).toBe(false);
   });
 });
 

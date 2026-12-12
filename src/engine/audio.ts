@@ -19,10 +19,42 @@ export type Bus = "notes" | "guide" | "metronome";
 
 export const BUSES: readonly Bus[] = ["notes", "guide", "metronome"];
 
+/**
+ * Where a voice can be sent: a fader's bus, or the tap test's own.
+ *
+ * The calibration click is not the metronome. It used to go out through the
+ * metronome's bus, and a fader at zero is the only switch the run's click
+ * has — so anyone who takes the beat from their DAW ran the tap test in
+ * silence: rings counting, "strike any pad on each click", and no click. It
+ * has an output of its own now, at a level no fader reaches.
+ */
+export type Output = Bus | "calibration";
+
+/** How loud the tap test's click is: what a fresh install's metronome is set to. */
+export const CALIBRATION_LEVEL = 0.9;
+
+/**
+ * When the piano voice reaches its peak, settles, and falls silent, in
+ * seconds after the onset — always in that order.
+ *
+ * The settle point was a fixed 0.16s, and a note shorter than that put its
+ * silence *before* its settle. Web Audio plays automation events in time
+ * order, not in the order they were scheduled, so the note fell silent and
+ * then swelled back up for a moment: a blip on every short note. Nothing
+ * played that short until the other hand of a one-hand step was played at its
+ * written length — a quaver at 200 BPM is 0.15s.
+ */
+export function noteEnvelope(duration: number): { attack: number; decay: number; release: number } {
+  const release = Math.max(0.02, duration);
+  const attack = Math.min(0.006, release / 4);
+  const decay = Math.min(0.16, attack + (release - attack) / 2);
+  return { attack, decay, release };
+}
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private buses: Record<Bus, GainNode> | null = null;
+  private buses: Record<Output, GainNode> | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   /** Levels set before `init` — kept so hydration order cannot lose them. */
   private pending: Record<Bus, number> = { notes: 1, guide: 1, metronome: 1 };
@@ -44,8 +76,9 @@ export class AudioEngine {
         g.connect(this.master!);
         return g;
       };
-      this.buses = { notes: bus(), guide: bus(), metronome: bus() };
+      this.buses = { notes: bus(), guide: bus(), metronome: bus(), calibration: bus() };
       for (const b of BUSES) this.buses[b].gain.value = this.pending[b];
+      this.buses.calibration.gain.value = CALIBRATION_LEVEL;
       this.noiseBuffer = this.makeNoise(this.ctx);
     }
     if (this.ctx.state === "suspended") await this.ctx.resume();
@@ -71,9 +104,9 @@ export class AudioEngine {
     if (this.buses) this.buses[bus].gain.value = level;
   }
 
-  /** Where a voice should land. Falls back to master before `init`. */
-  private out(bus: Bus): GainNode {
-    return this.buses ? this.buses[bus] : this.master!;
+  /** Where a voice should land. The buses are made with the context. */
+  private out(bus: Output): GainNode {
+    return this.buses![bus];
   }
 
   /**
@@ -92,7 +125,7 @@ export class AudioEngine {
    * used on "notes" — your own hits are immediate, and a stray tail there
    * would be a note you actually played.
    */
-  cancelScheduled(...buses: Bus[]): void {
+  cancelScheduled(...buses: Output[]): void {
     if (!this.ctx || !this.master || !this.buses) return;
     for (const b of buses) {
       const old = this.buses[b];
@@ -113,9 +146,16 @@ export class AudioEngine {
     return buf;
   }
 
+  /**
+   * A noise source. **Looped**, because the buffer is half a second and a
+   * voice can be longer: the crash decays over 1.1s and was cut dead at 0.5,
+   * a third of the way down its tail. Every caller stops its source, so a
+   * loop never outlives its voice.
+   */
   private noise(): AudioBufferSourceNode {
     const src = this.ctx!.createBufferSource();
     src.buffer = this.noiseBuffer;
+    src.loop = true;
     return src;
   }
 
@@ -310,10 +350,11 @@ export class AudioEngine {
 
     const lp = this.filter("lowpass", Math.min(freq * 6 + 800, 12000), 0.7);
     const amp = this.ctx.createGain();
+    const env = noteEnvelope(duration);
     amp.gain.setValueAtTime(0.0001, t);
-    amp.gain.exponentialRampToValueAtTime(0.32 * vol, t + 0.006);
-    amp.gain.exponentialRampToValueAtTime(0.12 * vol, t + 0.16);
-    amp.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    amp.gain.exponentialRampToValueAtTime(0.32 * vol, t + env.attack);
+    amp.gain.exponentialRampToValueAtTime(0.12 * vol, t + env.decay);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + env.release);
     lp.connect(amp);
     amp.connect(this.out(bus));
 
@@ -338,8 +379,11 @@ export class AudioEngine {
 
   // -------------------------------------------------------------- metronome
 
-  /** Metronome tick. `accent` marks beat 1 of the bar. */
-  click(at?: number, accent = false): void {
+  /**
+   * A click: the metronome's, or the tap test's on its own output. `accent`
+   * marks beat 1 of the bar.
+   */
+  click(at?: number, accent = false, to: Output = "metronome"): void {
     if (!this.ctx || !this.master) return;
     const t = at ?? this.ctx.currentTime;
     const o = this.ctx.createOscillator();
@@ -350,7 +394,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(accent ? 0.28 : 0.16, t + 0.001);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
     o.connect(g);
-    g.connect(this.out("metronome"));
+    g.connect(this.out(to));
     o.start(t);
     o.stop(t + 0.05);
   }

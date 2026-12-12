@@ -8,10 +8,12 @@ import type { AudioEngine } from "@/engine/audio";
  * record of every click that was queued and when.
  */
 function fakeAudio() {
-  const clicks: Array<{ at: number; accent: boolean }> = [];
+  const clicks: Array<{ at: number; accent: boolean; to: string }> = [];
+  const cancelled: string[] = [];
   let t = 100;
   return {
     clicks,
+    cancelled,
     advance(sec: number) {
       t += sec;
     },
@@ -19,10 +21,12 @@ function fakeAudio() {
       get now() {
         return t;
       },
-      click(at = t, accent = false) {
-        clicks.push({ at, accent });
+      click(at = t, accent = false, to = "metronome") {
+        clicks.push({ at, accent, to });
       },
-      cancelScheduled() {},
+      cancelScheduled(...outputs: string[]) {
+        cancelled.push(...outputs);
+      },
     } as unknown as AudioEngine,
   };
 }
@@ -116,6 +120,19 @@ describe("the calibration run", () => {
     }
     expect(cal.feed(audio.engine.now)).toBe(false);
     expect(cal.errors.value).toHaveLength(CAL_TAPS);
+  });
+
+  it("clicks on its own output, which no fader silences", () => {
+    // Through the metronome's bus the test was silent for anyone who had
+    // switched the run's click off, the fader at zero being that switch.
+    cal.start();
+    run(CAL_LEAD_CLICKS * CAL_PERIOD);
+    expect(audio.clicks.length).toBeGreaterThan(0);
+    expect(audio.clicks.every((c) => c.to === "calibration")).toBe(true);
+    audio.cancelled.length = 0;
+    cal.cancel();
+    // And stopping empties that output's queue, not the metronome's.
+    expect(audio.cancelled).toEqual(["calibration"]);
   });
 
   it("stops the clicks when cancelled, and takes no more taps", () => {

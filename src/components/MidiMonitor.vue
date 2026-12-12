@@ -157,7 +157,8 @@ header {
 }
 .row.noteon .kind { color: var(--rate-great); }
 .row.cc .kind { color: var(--led2); }
-/* What became of the DAW port — words, not a message, so one cell. */
+/* A notice — what became of the DAW port, why the corners were not taken —
+   is words, not a message, so one cell. */
 .row.notice {
   display: flex;
   align-items: center;

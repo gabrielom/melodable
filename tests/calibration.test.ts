@@ -6,6 +6,7 @@ import {
   CAL_STEADY_MS,
   LATENCY_LIMIT_MS,
   clampLatency,
+  latencyFromText,
   median,
   summarizeTaps,
   tapError,
@@ -131,5 +132,20 @@ describe("clampLatency", () => {
   it("treats a broken stored value as no offset", () => {
     expect(clampLatency(NaN)).toBe(0);
     expect(clampLatency(Infinity)).toBe(0);
+  });
+});
+
+describe("latencyFromText", () => {
+  it("reads an offset, whole and inside the limit", () => {
+    expect(latencyFromText("24")).toBe(24);
+    expect(latencyFromText("-12.4")).toBe(-12);
+    expect(latencyFromText("99999")).toBe(LATENCY_LIMIT_MS);
+    expect(latencyFromText("0")).toBe(0);
+  });
+
+  it("has no offset to give for a blank field, which is not a request for zero", () => {
+    expect(latencyFromText("")).toBeNull();
+    expect(latencyFromText("  ")).toBeNull();
+    expect(latencyFromText("soon")).toBeNull();
   });
 });

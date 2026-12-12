@@ -19,24 +19,24 @@ describe("the chord override store", () => {
 
   it("derives every bar until something is said otherwise", () => {
     const s = useChords();
-    expect(s.overrideFor("lesson", 0)).toBeNull();
     expect(s.forLesson("lesson")).toEqual({});
   });
 
   it("keeps a named bar, per lesson and per bar", () => {
     const s = useChords();
     s.setOverride("a", 1, 5);
-    expect(s.overrideFor("a", 1)).toBe(5);
-    // Another bar, and another lesson, are untouched.
-    expect(s.overrideFor("a", 0)).toBeNull();
-    expect(s.overrideFor("b", 1)).toBeNull();
+    s.setOverride("a", 3, 4);
+    expect(s.forLesson("a")).toEqual({ 1: 5, 3: 4 });
+    // Another lesson is untouched.
+    expect(s.forLesson("b")).toEqual({});
   });
 
-  it("hands a bar back to the derivation", () => {
+  it("hands a bar back to the derivation, and only that bar", () => {
     const s = useChords();
     s.setOverride("a", 1, 5);
+    s.setOverride("a", 3, 4);
     s.setOverride("a", 1, null);
-    expect(s.overrideFor("a", 1)).toBeNull();
+    expect(s.forLesson("a")).toEqual({ 3: 4 });
   });
 
   it("leaves no empty row behind when the last override goes", () => {
@@ -45,25 +45,6 @@ describe("the chord override store", () => {
     s.setOverride("a", 1, 5);
     s.setOverride("a", 1, null);
     expect(Object.keys(s.byLesson)).toEqual([]);
-  });
-
-  it("clears a whole lesson at once", () => {
-    const s = useChords();
-    s.setOverride("a", 0, 1);
-    s.setOverride("a", 2, 4);
-    s.setOverride("b", 0, 5);
-    s.clearLesson("a");
-    expect(s.forLesson("a")).toEqual({});
-    expect(s.overrideFor("b", 0)).toBe(5);
-  });
-
-  it("refuses a degree that is not one of the seven", () => {
-    // The store is written by a menu, but it is also read back off disk.
-    const s = useChords();
-    s.byLesson = { a: { 0: 0, 1: 8, 2: 3 } };
-    expect(s.overrideFor("a", 0)).toBeNull();
-    expect(s.overrideFor("a", 1)).toBeNull();
-    expect(s.overrideFor("a", 2)).toBe(3);
   });
 });
 

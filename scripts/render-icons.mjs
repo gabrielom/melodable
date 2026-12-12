@@ -23,13 +23,34 @@
  * slot, so it carries the 32px image, which is what the previous icns did too
  * — replace it by hand when §15 gets done.
  *
- * Uses the Chromium that Playwright already provides rather than adding a
- * rasteriser dependency for a file that changes once a year.
+ * **`icon.ico`, the Windows icon, is not written here.** It was rebuilt from
+ * this master when the artwork last changed and has to be rebuilt again if
+ * the master does: `npm run tauri icon src-tauri/icons/icon.svg -- -o <a
+ * scratch folder>` writes a whole set, and `icon.ico` is the one file to take
+ * from it — its icns is full-bleed, which is the thing this script exists to
+ * avoid.
+ *
+ * Drawn with Playwright's Chromium, which is **not** one of the project's
+ * dependencies: a rasteriser and a browser download are a lot to install for
+ * a file that changes once a year. Where it is missing the script says how to
+ * get it for one run and stops.
  */
-import { chromium } from "playwright";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+
+const { chromium } = await import("playwright").catch(() => {
+  console.error(
+    [
+      "render-icons draws the icons with Playwright's Chromium, which this project does not install.",
+      "Get it for this run, then try again:",
+      "",
+      "  npm install --no-save playwright && npx playwright install chromium",
+      "  npm run icons",
+    ].join("\n"),
+  );
+  process.exit(1);
+});
 
 const icons = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "icons");
 const svg = readFileSync(join(icons, "icon.svg"), "utf8");

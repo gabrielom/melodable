@@ -24,6 +24,9 @@ import { hueOf, RADIUS } from "@/engine/theme";
 import { PADS, padPosition } from "@/engine/gm";
 import {
   HOLD_CLEARANCE,
+  MONO,
+  fillRounded,
+  fitCanvas,
   holdFill,
   holdFloor,
   holdLength,
@@ -45,10 +48,6 @@ interface LaneState {
   busy: Set<number>;
   lit: Set<number>;
 }
-
-/** Canvas takes a font shorthand, not a CSS variable — mirrors `--mono`. */
-const MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-const SANS = '"Geist", ui-sans-serif, system-ui, sans-serif';
 
 /** Label gutter (horizontal). Wide enough to seat the controller mini-grid. */
 const GUTTER = 128;
@@ -100,16 +99,8 @@ export class PadLanes implements LaneRenderer {
   }
 
   resize(): void {
-    const { clientWidth, clientHeight } = this.canvas;
-    this.dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(clientWidth * this.dpr));
-    const h = Math.max(1, Math.round(clientHeight * this.dpr));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
+    this.dpr = fitCanvas(this.canvas);
   }
-
 
   /** Pads draw no chord ribbon: nothing to hit. */
   ribbonBarAt(): number | null {
@@ -178,8 +169,8 @@ export class PadLanes implements LaneRenderer {
       h: H,
     });
 
-    // Notes: upcoming in the lane LED at full strength, played in their
-    // rating colour. Both scroll with the lane; nothing jumps at the head.
+    // Notes: upcoming in their lane's dimmed hue, played in their rating
+    // colour (`noteInk`). Both scroll with the lane; nothing jumps at the head.
     // Drawn whenever there are any, not only while the transport runs — a
     // stopped lesson previews its opening bars parked at the playhead.
     if (f.instances.length) {
@@ -225,7 +216,8 @@ export class PadLanes implements LaneRenderer {
         const x = hitX + (inst.time - f.now) * pxPerSec;
         if (x < trackX - NOTE_W || x > W + NOTE_W) continue;
         const y = li * (laneH + LANE_GAP);
-        this.note(f, x - NOTE_W / 2, y + (laneH - size) / 2, NOTE_W, size, noteInk(f, inst, li));
+        const top = y + (laneH - size) / 2;
+        fillRounded(ctx, x - NOTE_W / 2, top, NOTE_W, size, RADIUS[f.theme].note, noteInk(f, inst, li));
       }
 
       for (const m of f.wrongMarks) {
@@ -253,7 +245,7 @@ export class PadLanes implements LaneRenderer {
     ctx.fillStyle = p.head;
     ctx.fillRect(Math.round(hitX) - 1, 0, 2, H);
 
-    this.countIn(f, W, H);
+    paintCountIn(ctx, f, W, H);
   }
 
   // ------------------------------------------------------------- vertical
@@ -344,7 +336,7 @@ export class PadLanes implements LaneRenderer {
         if (li < 0) continue;
         const y = hitY - (inst.time - f.now) * pxPerSec;
         if (y < -NOTE_V || y > fieldH + NOTE_V) continue;
-        this.note(f, xOfLane(li), y - NOTE_V / 2, noteW, NOTE_V, noteInk(f, inst, li), NOTE_V / 2);
+        fillRounded(ctx, xOfLane(li), y - NOTE_V / 2, noteW, NOTE_V, NOTE_V / 2, noteInk(f, inst, li));
       }
 
       for (const m of f.wrongMarks) {
@@ -369,7 +361,7 @@ export class PadLanes implements LaneRenderer {
     ctx.fillStyle = p.head;
     ctx.fillRect(0, Math.round(hitY) - 1, W, 2);
 
-    this.countIn(f, W, fieldH);
+    paintCountIn(ctx, f, W, fieldH);
   }
 
   // ---------------------------------------------------------------- parts
@@ -502,42 +494,6 @@ export class PadLanes implements LaneRenderer {
     return null;
   }
 
-  private note(
-    f: LaneFrame,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    colour: string,
-    radius?: number,
-  ): void {
-    const ctx = this.ctx;
-    const r = radius ?? RADIUS[f.theme].note;
-    ctx.fillStyle = colour;
-    if (r <= 0) {
-      ctx.fillRect(x, y, w, h);
-      return;
-    }
-    this.roundRect(x, y, w, h, r);
-    ctx.fill();
-  }
-
-
-  private countIn(f: LaneFrame, W: number, H: number): void {
-    if (!f.countIn) return;
-    paintCountIn(this.ctx, {
-      palette: f.palette,
-      beats: f.countInBeats,
-      beat: f.countInBeat,
-      reducedMotion: f.reducedMotion,
-      lessonName: f.lessonName,
-      w: W,
-      h: H,
-      mono: MONO,
-      sans: SANS,
-    });
-  }
-
   /**
    * Canvas has no letter-spacing, and the design leans on it for every label.
    * Draws left-aligned from `x`, clipping to `maxWidth` with an ellipsis.
@@ -555,22 +511,5 @@ export class PadLanes implements LaneRenderer {
       ctx.fillText(ch, cx, y);
       cx += ctx.measureText(ch).width + spacing;
     }
-  }
-
-
-  private roundRect(x: number, y: number, w: number, h: number, radius: number): void {
-    const ctx = this.ctx;
-    // Clamp, as `arcTo` will not: a radius over half the shorter side makes
-    // the corner arcs overlap and the path double back, drawing a pointed
-    // lens with a spike off each end instead of a rounded box. Nothing here
-    // asks for one today, but the piano's notes did.
-    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
   }
 }

@@ -1,20 +1,24 @@
 /**
- * Shared contract between the trainer and its two falling-note renderers.
+ * Shared contract between the trainer and its renderers: the pad lanes, the
+ * piano roll and the staff.
  *
- * "One engine, two views" (invariant 4): the pads and piano views differ only
- * in a renderer and a pitch→lane mapping. Both renderers take the same frame
- * — a snapshot of the transport clock and the scorer's live instances — and
- * each reads the fields relevant to its layout (`padLanes` for pads,
- * `lowNote`/`highNote` for piano). The trainer builds one frame per rАF tick
- * and hands it to whichever renderer matches `lesson.instrument`.
+ * "One engine, two views" (invariant 4): the views differ only in a renderer
+ * and a pitch→position mapping. Every renderer takes the same frame — a
+ * snapshot of the transport clock and the scorer's live instances — and each
+ * reads the fields relevant to its layout (`padLanes` for pads,
+ * `lowNote`/`highNote` for the roll, `staves` and `score` for the staff).
+ * The trainer builds one frame per rAF tick and hands it to whichever
+ * renderer the lesson and the view mode ask for.
  */
 
 import type { NoteInstance } from "@/engine/scoring";
-import type { Engraved, Rest } from "@/engine/notation";
+import type { Score } from "@/engine/score";
+import type { Spelling } from "@/engine/notation";
 import type { Palette, Theme } from "@/engine/theme";
 import type { InstrumentType } from "@/engine/types";
 import type { WrongMark } from "@/views/lane-geometry";
 import type { Chord } from "@/engine/harmony";
+import type { StaffPlan } from "@/engine/hands";
 import type { ColourMode, LaneOrientation, NoteLabel, PadLayout } from "@/stores/settings";
 
 export interface LaneFrame {
@@ -54,10 +58,21 @@ export interface LaneFrame {
   chordOverrides: Readonly<Record<number, number>>;
 
   /**
-   * The lesson's key signature, as its place on the circle of fifths. Sheet
-   * only; the falling views have no clef to put it after.
+   * The key the lesson is read in, as its place on the circle of fifths: the
+   * staff's signature, and what the roll's degrees and the chord ribbon are
+   * counted from.
    */
   keyFifths: number;
+
+  /**
+   * Piano roll: how each note of the pattern on the lane is written — its
+   * letter and its alteration, read off the music (`spellNotes`) — by
+   * `NoteInstance.index`. What the roll's labels name a note by, so a note
+   * the staff writes as E♭ is `Eb` and `3b` here too and never `D#`. Null
+   * for pads, which have no names, and for the sheet, whose `score` carries
+   * the same answer head by head.
+   */
+  spelt: readonly Spelling[] | null;
 
   /**
    * Name each note by its letter, or by its degree in the key (handoff 11 §1).
@@ -74,9 +89,10 @@ export interface LaneFrame {
   chords: readonly (Chord | null)[];
 
   /**
-   * Strikes that hit nothing, still fading. Drawn at the playhead on the row
-   * of what was actually played — so a lane the lesson never uses has nowhere
-   * to put one, and the falling views simply do not draw it. Sheet always
+   * Strikes that hit nothing, this run's. Each is a dot left in the timeline
+   * where it was struck, on the row of what was actually played, scrolling
+   * away with the music — so a lane the view cannot show has nowhere to put
+   * one, and the pad lanes and the roll simply do not draw it. Sheet always
    * can: notation has a place for every pitch.
    */
   wrongMarks: readonly WrongMark[];
@@ -100,13 +116,15 @@ export interface LaneFrame {
   hueOrder: number[];
 
   /**
-   * Sheet: the step at or above which a note goes on the treble staff.
+   * Sheet: the staves the lesson is written on (`staffPlan`) — two for music
+   * played with both hands, one otherwise. A note goes on its hand's staff
+   * (`NoteInstance.hand`, see `staffOf`).
    *
-   * Derived per lesson by `handSplit` and passed in rather than recomputed
-   * per frame, for the same reason `noteValues` is: it must be the *lesson's*
-   * answer, so a note never changes staff as the music scrolls.
+   * The lesson's answer, passed in rather than worked out from what is on
+   * screen: a note must never change staff, nor a staff its clef, as the
+   * music scrolls.
    */
-  staffSplit: number;
+  staves: StaffPlan;
 
   /** Pads: pad indices in use, left-to-right. */
   padLanes: number[];
@@ -118,25 +136,24 @@ export interface LaneFrame {
   highNote: number;
 
   /**
-   * Sheet: the engraved value of each onset in the loop, keyed by beat.
+   * Sheet: the pattern written out as a score (`buildScore`) — its chords,
+   * ties, beams, rests, dots and accidentals — or null in the falling views,
+   * which have no use for one.
    *
-   * Computed from the whole lesson rather than from `instances`, which only
-   * carries what is on screen — a note's value depends on the gap to the note
-   * *after* it, and that one may not be visible yet.
+   * Worked out from the whole pattern and passed in, never read off
+   * `instances`: what a note is written as depends on its bar, its voice and
+   * its neighbours, and those are not all on screen. Each head names the note
+   * of the pattern it stands for, which is how the renderer finds the
+   * instance that inks it (`NoteInstance.index`) — so the score must be the
+   * score **of the pattern the instances were spawned from**.
    */
-  noteValues: ReadonlyMap<number, Engraved>;
-
+  score: Score | null;
   /**
-   * Sheet: the silences, as rests, **per staff**.
-   *
-   * Two lists because the hands rest independently — deriving one set from
-   * the merged onsets would only find the silences both hands happen to
-   * share. Computed once per lesson beside `noteValues`, and repeated per
-   * loop by the renderer the way the barlines are.
+   * Sheet: how many times the pattern plays — `Infinity` while looping. The
+   * score is drawn for these passes only, never into the count-in before the
+   * run or past its end.
    */
-  rests: { treble: readonly Rest[]; bass: readonly Rest[] };
-  /** Sheet: the playing pattern's length, which is what a rest's beat is within. */
-  loopBeats: number;
+  passes: number;
 }
 
 /**

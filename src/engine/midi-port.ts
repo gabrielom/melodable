@@ -49,7 +49,7 @@ export function portToOpen(ports: readonly string[], remembered: string | null |
  * out, so it does not matter which word order or suffix a platform gives them.
  *
  * It is opened beside the chosen port and read for drum pads only
- * (`isDrumPadNote`). A Launchkey's pads leave the MIDI port for this one the
+ * (`reachesTrainer`). A Launchkey's pads leave the MIDI port for this one the
  * moment a DAW takes the controller over — Ableton does as soon as Live opens
  * — and without it they went silent in Melodable while the keys went on
  * working.
@@ -69,7 +69,7 @@ export function dawCompanion(ports: readonly string[], name: string): number | n
  * session pads, transport buttons), which would arrive as wrong notes. The
  * monitor shows the DAW port's traffic whole either way.
  */
-export function isDrumPadNote(m: Pick<MidiMessage, "kind" | "channel" | "port">): boolean {
+export function reachesTrainer(m: Pick<MidiMessage, "kind" | "channel" | "port">): boolean {
   if (m.port !== "daw") return true;
   return (m.kind === "noteon" || m.kind === "noteoff") && m.channel === 9;
 }

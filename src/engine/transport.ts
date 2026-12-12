@@ -272,13 +272,21 @@ export class Transport {
    * beats [from, to) that now needs audio events scheduled (metronome clicks,
    * guide notes), or null if the window hasn't grown. `horizon` is how far
    * ahead of `now` to schedule, in seconds.
+   *
+   * **The window never opens behind the playhead.** The caller is a frame
+   * loop, and a frame loop stands still while its window is hidden or covered
+   * — the audio clock does not. The first call after such a gap used to hand
+   * back every beat that had gone by in the meantime, and an event scheduled
+   * in the past sounds at once: a whole gap's worth of clicks and guide notes
+   * in one burst. What went by unheard is skipped instead. The count-in's
+   * first window is untouched, since `start` leaves the playhead before it.
    */
   advanceScheduler(now: number, horizon = 1.0): { from: number; to: number } | null {
     if (!this.playing) return null;
     const nowBeat = this.absBeatAt(now);
     const to = nowBeat + horizon / this.secPerBeat;
     if (to <= this.scheduledUntilBeat) return null;
-    const from = this.scheduledUntilBeat;
+    const from = Math.max(this.scheduledUntilBeat, nowBeat);
     this.scheduledUntilBeat = to;
     return { from, to };
   }

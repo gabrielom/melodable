@@ -1,10 +1,12 @@
 /**
  * Pitch naming and keyboard geometry.
  *
- * Pure functions over MIDI note numbers — no Vue, no DOM. The piano renderer,
- * the on-screen keyboard, the MIDI monitor and the clip importer all read note
- * names from here, so there is exactly one definition of "what C#4 is called"
- * and one definition of where a key sits.
+ * Pure functions over MIDI note numbers — no Vue, no DOM. The piano renderer
+ * and the on-screen keyboard read where a key sits from here, so there is one
+ * definition of that. The name here is the one a bare MIDI number has — what
+ * the monitor and the clip importer show, before there is a key to read a
+ * note in. A note of a lesson is named in the lesson's key instead
+ * (`noteNameIn`, `nameOf` in `notation.ts`).
  */
 
 /** Semitone offsets within an octave that are white keys. */
@@ -20,18 +22,9 @@ export function isWhiteKey(note: number): boolean {
   return WHITE_OFFSETS.includes(pitchClass(note));
 }
 
-/** "C4", "F#3", etc. MIDI 60 = C4. */
+/** "C4", "F#3", etc. MIDI 60 = C4. Sharps only: a number carries no key. */
 export function noteName(note: number): string {
   return `${NAMES[pitchClass(note)]}${Math.floor(note / 12) - 1}`;
-}
-
-/**
- * Just the letter: "C", "F#". What a falling note carries — the octave is
- * already obvious from which key the note is sitting over, so printing it on
- * the note itself is noise. The keyboard keeps the full name.
- */
-export function pitchLetter(note: number): string {
-  return NAMES[pitchClass(note)];
 }
 
 /** How many white keys lie in [low, high] inclusive. */

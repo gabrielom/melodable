@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseMidiFile, midiToLesson } from "../src/engine/midi-file";
+import { clipBars, parseMidiFile, midiToLesson, quartersPerBar } from "../src/engine/midi-file";
 import { noteToPad } from "../src/engine/gm";
 
 // ---- minimal Standard MIDI File writer, for building test fixtures ----
@@ -99,6 +99,22 @@ describe("parseMidiFile", () => {
     expect(parseMidiFile(buf).beatsPerBar).toBe(3);
   });
 
+  it("measures a bar in quarter notes, whatever the signature counts in", () => {
+    const bar = (numer: number, denomPow: number) =>
+      parseMidiFile(
+        buildSmf({ ppq: 480, timeSig: [numer, denomPow], notes: [{ tick: 0, pitch: 60, vel: 100 }] }),
+      ).beatsPerBar;
+    expect(bar(6, 3)).toBe(3); // 6/8: three quarters, not two
+    expect(bar(12, 3)).toBe(6); // 12/8
+    expect(bar(2, 1)).toBe(4); // 2/2, cut time: four quarters, not two
+    expect(bar(5, 2)).toBe(5);
+  });
+
+  it("keeps 4/4 when the signature says nothing usable", () => {
+    const buf = buildSmf({ ppq: 480, timeSig: [0, 2], notes: [{ tick: 0, pitch: 60, vel: 100 }] });
+    expect(parseMidiFile(buf).beatsPerBar).toBe(4);
+  });
+
   it("ignores note-offs and zero-velocity note-ons", () => {
     const buf = buildSmf({ ppq: 480, notes: [{ tick: 0, pitch: 36, vel: 100, dur: 240 }] });
     // one note-on + one note-off in the file → exactly one recorded note
@@ -133,6 +149,125 @@ describe("parseMidiFile", () => {
   it("rejects a non-MIDI buffer", () => {
     const junk = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
     expect(() => parseMidiFile(junk)).toThrow(/MThd/);
+  });
+
+  /** A file of the given tracks, each a list of raw track bytes. */
+  const smf = (ppq: number, ...tracks: number[][]): ArrayBuffer => {
+    const bytes = [
+      0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, tracks.length, (ppq >> 8) & 0xff, ppq & 0xff,
+    ];
+    for (const t of tracks) bytes.push(0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, t.length, ...t);
+    return new Uint8Array(bytes).buffer;
+  };
+
+  it("carries running status across a meta event rather than taking the meta for it", () => {
+    const track = [
+      0x00, 0x90, 0x3c, 0x64, // t0: note on 60
+      0x00, 0xff, 0x01, 0x02, 0x68, 0x69, // a text event, between two notes
+      0x60, 0x3e, 0x64, // +96: (running, still 0x90) note on 62
+      0x60, 0x3c, 0x00, // +96: (running) 60 off
+      0x00, 0x3e, 0x00, // 62 off
+      0x00, 0xff, 0x2f, 0x00,
+    ];
+    const p = parseMidiFile(smf(96, track));
+    expect(p.notes.map((n) => [n.tick, n.pitch, n.durationTicks])).toEqual([
+      [0, 60, 192],
+      [96, 62, 96],
+    ]);
+  });
+
+  it("does not let one track's note-off end a note another track left sounding", () => {
+    // Track 1 strikes C4 and is cut off before its note-off. Track 2 plays
+    // its own C4 later, on the same channel; ticks start again with it.
+    const one = [0x00, 0x90, 0x3c, 0x64, 0x00, 0xff, 0x2f, 0x00];
+    const two = [0x60, 0x90, 0x3c, 0x64, 0x60, 0x80, 0x3c, 0x00, 0x00, 0xff, 0x2f, 0x00];
+    const p = parseMidiFile(smf(96, one, two));
+    const byTrack = (t: number) => p.notes.find((n) => n.track === t)!;
+    expect(byTrack(0).durationTicks).toBe(0); // never closed, and says so
+    expect(byTrack(1).durationTicks).toBe(96);
+  });
+
+  it("says a file is cut short, when it is cut short after a delta time", () => {
+    // One byte of track: a delta time and then nothing to apply it to.
+    expect(() => parseMidiFile(smf(96, [0x00]))).toThrow(/Unexpected end/);
+  });
+});
+
+describe("quartersPerBar", () => {
+  it("counts a bar in quarter notes", () => {
+    expect(quartersPerBar(4, 4)).toBe(4);
+    expect(quartersPerBar(3, 4)).toBe(3);
+    expect(quartersPerBar(6, 8)).toBe(3);
+    expect(quartersPerBar(12, 8)).toBe(6);
+    expect(quartersPerBar(2, 2)).toBe(4);
+    expect(quartersPerBar(3, 2)).toBe(6);
+    expect(quartersPerBar(4, 16)).toBe(1);
+  });
+
+  it("doubles a bar that is not a whole number of quarters until it is", () => {
+    expect(quartersPerBar(7, 8)).toBe(7); // two bars of 7/8
+    expect(quartersPerBar(9, 8)).toBe(9);
+    expect(quartersPerBar(3, 8)).toBe(3); // two bars of 3/8
+    expect(quartersPerBar(5, 16)).toBe(5); // four bars of 5/16
+  });
+
+  it("answers nothing for a signature that is not one", () => {
+    expect(quartersPerBar(0, 4)).toBeNull();
+    expect(quartersPerBar(4, 0)).toBeNull();
+    expect(quartersPerBar(4, 2 ** 20)).toBeNull();
+    expect(quartersPerBar(NaN, 4)).toBeNull();
+  });
+});
+
+describe("clipBars", () => {
+  it("covers the bar its last note starts in", () => {
+    expect(clipBars([{ time: 0 }, { time: 6 }], 4)).toBe(2);
+    expect(clipBars([{ time: 0 }, { time: 8 }], 4)).toBe(3); // on the bar line: a new bar
+    expect(clipBars([{ time: 0 }], 4)).toBe(1);
+  });
+
+  it("covers a last bar that holds only the rest of a note tied into it", () => {
+    // A four-bar loop: a line through bars 1 and 2, then a chord held for
+    // bars 3 and 4. Counted by where notes start, it was three bars long and
+    // came round a bar early.
+    const notes = [
+      { time: 0, duration: 1 },
+      { time: 4, duration: 1 },
+      { time: 8, duration: 8 },
+    ];
+    expect(clipBars(notes, 4)).toBe(4);
+  });
+
+  it("does not add a bar for a note let ring a little past its own", () => {
+    // Released a beat after the bar line: that is a hand, not a fifth bar.
+    expect(clipBars([{ time: 0, duration: 1 }, { time: 12, duration: 5 }], 4)).toBe(4);
+    // Half a bar or more is music.
+    expect(clipBars([{ time: 0, duration: 1 }, { time: 12, duration: 6 }], 4)).toBe(5);
+  });
+
+  it("reads the end on the clip's own grid", () => {
+    // Played, not drawn: on the beat throughout, give or take. The last note
+    // is struck a hair before the fifth bar line and belongs to the bar it
+    // was aimed at.
+    const played = [0, 1.01, 2, 2.99, 4, 5.02, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15.98].map(
+      (time) => ({ time }),
+    );
+    expect(clipBars(played, 4)).toBe(5);
+  });
+
+  it("is what an import is measured by", () => {
+    const PPQ = 96;
+    const parsed = parseMidiFile(
+      buildSmf({
+        ppq: PPQ,
+        timeSig: [4, 2],
+        notes: [
+          { tick: 0, pitch: 60, vel: 100, dur: PPQ * 4 },
+          { tick: PPQ * 4, pitch: 64, vel: 100, dur: PPQ * 8 }, // tied through bar 3
+        ],
+      }),
+    );
+    expect(midiToLesson(parsed, "held.mid", { instrument: "piano" }).lesson.bars).toBe(3);
   });
 });
 

@@ -17,7 +17,6 @@ import { isTauri } from "@/composables/useMidi";
 interface StoreLike {
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
-  save(): Promise<void>;
 }
 
 const STORE_FILE = "melodable-settings.json";
@@ -30,7 +29,7 @@ function getStore(): Promise<StoreLike | null> {
     // LazyStore defers its backend load until the first get/set and
     // debounce-saves on change (autoSave = ms).
     storePromise = import("@tauri-apps/plugin-store")
-      .then(({ LazyStore }) => new LazyStore(STORE_FILE, { autoSave: 400 }) as unknown as StoreLike)
+      .then(({ LazyStore }): StoreLike => new LazyStore(STORE_FILE, { autoSave: 400 }))
       .catch((e) => {
         console.warn("persist: Tauri store unavailable, running unpersisted", e);
         return null;

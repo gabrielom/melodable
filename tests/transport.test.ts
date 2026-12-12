@@ -106,6 +106,33 @@ describe("scheduler window", () => {
     expect(w2!.to).toBeCloseTo(0);
   });
 
+  it("skips what went by while nothing was asking, rather than queueing it late", () => {
+    const t = make(120); // 2 beats a second
+    t.start(0, 0);
+    t.advanceScheduler(0, 1.0); // scheduled out to beat -2
+
+    // The frame loop stood still for ten seconds — the window was hidden — and
+    // the audio clock did not. Twenty beats went by unheard; scheduling them
+    // now would sound every one of them at once.
+    const w = t.advanceScheduler(10, 1.0)!;
+    expect(w.from).toBeCloseTo(16); // the playhead, not beat -2
+    expect(w.to).toBeCloseTo(18);
+    expect(t.clicksIn(w.from, w.to).map((c) => c.absBeat)).toEqual([16, 17]);
+
+    // and the window carries on from there as before
+    const next = t.advanceScheduler(10.5, 1.0)!;
+    expect(next.from).toBeCloseTo(18);
+    expect(next.to).toBeCloseTo(19);
+  });
+
+  it("still opens on the count-in's first beat, which is ahead of the press", () => {
+    const t = make(120);
+    t.start(5); // the default lead-in: the count-in begins a moment after the press
+    const w = t.advanceScheduler(5, 1.0)!;
+    expect(w.from).toBe(-4);
+    expect(t.clicksIn(w.from, w.to).map((c) => c.absBeat)[0]).toBe(-4);
+  });
+
   it("emits accented clicks on bar starts, count-in included", () => {
     const t = make(120, 2, 4); // 8-beat loop
     t.start(0, 0);

@@ -13,7 +13,6 @@ describe("lessons store", () => {
     expect(s.lessons.length).toBe(BUILTIN_LESSONS.length);
     expect(s.currentIndex).toBe(0);
     expect(s.current.id).toBe(BUILTIN_LESSONS[0].id);
-    expect(s.hasNext).toBe(true);
   });
 
   it("selects by index and by id", () => {
@@ -38,7 +37,6 @@ describe("lessons store", () => {
     for (let i = 1; i < n; i++) {
       expect(s.advance()?.id).toBe(BUILTIN_LESSONS[i].id);
     }
-    expect(s.hasNext).toBe(false);
     expect(s.advance()).toBeNull();
     expect(s.currentIndex).toBe(n - 1);
   });

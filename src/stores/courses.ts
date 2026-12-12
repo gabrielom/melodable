@@ -22,7 +22,6 @@ export const useCourses = defineStore("courses", () => {
   const lessons = useLessons();
   const courses = ref<Course[]>([]);
   const progress = ref<Record<string, CourseProgress>>({});
-  const hydrated = ref(false);
 
   // A song names lessons by id, and an imported lesson is not in the library
   // until the lessons store has read it back — so this waits for that, or it
@@ -42,7 +41,6 @@ export const useCourses = defineStore("courses", () => {
             ...courses.value,
           ];
           progress.value = { ...usableProgress(savedProgress), ...progress.value };
-          hydrated.value = true;
         },
       );
     },
@@ -65,11 +63,12 @@ export const useCourses = defineStore("courses", () => {
 
   /**
    * Combine lessons into a song, in the order given. A lesson already in a
-   * song is not taken again — it belongs to one.
+   * song is not taken again — it belongs to one — and one given twice is one
+   * step, the rule `usableCourses` holds a stored song to.
    */
   function combine(name: string, lessonIds: readonly string[]): Course | null {
     const taken = members();
-    const ids = lessonIds.filter((id) => !taken.has(id));
+    const ids = [...new Set(lessonIds)].filter((id) => !taken.has(id));
     if (ids.length < 2) return null;
     const course: Course = {
       id: `course-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,
@@ -112,16 +111,19 @@ export const useCourses = defineStore("courses", () => {
     void persistSet("courseProgress", progress.value);
   }
 
-  /** Count a finished run towards its song. See `withRun` for what counts. */
+  /**
+   * Count a finished run towards its song, at the step `key` names — a part's
+   * hand, or both (`stepKey`). See `withRun` for what counts.
+   */
   function record(
     courseId: string,
-    lessonId: string,
+    key: string,
     accuracy: number,
     runBpm: number,
     lessonBpm: number,
   ): void {
     const was = progressOf(courseId);
-    const next = withRun(was, lessonId, accuracy, runBpm, lessonBpm);
+    const next = withRun(was, key, accuracy, runBpm, lessonBpm);
     if (next === was) return;
     progress.value = { ...progress.value, [courseId]: next };
     void persistSet("courseProgress", progress.value);
@@ -130,7 +132,6 @@ export const useCourses = defineStore("courses", () => {
   return {
     courses,
     progress,
-    hydrated,
     courseOf,
     progressOf,
     members,

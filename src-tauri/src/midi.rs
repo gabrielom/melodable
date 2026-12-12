@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, State};
 /// — Ableton's control-surface script does, the moment Live opens — and from
 /// then on the pads are expected on the DAW port instead. Everything it
 /// carries is passed up, tagged `port: "daw"`: the MIDI monitor shows all of
-/// it, and the frontend decides what reaches the trainer (`isDrumPadNote`).
+/// it, and the frontend decides what reaches the trainer (`reachesTrainer`).
 #[derive(Default)]
 pub struct MidiState {
     pub conn: Mutex<Option<MidiInputConnection<()>>>,

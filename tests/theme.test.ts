@@ -111,3 +111,44 @@ describe("readableInk", () => {
     );
   });
 });
+
+describe("the other hand's ink", () => {
+  // A one-hand step draws the hand nobody is playing in `palette.otherHand`.
+  // It was `txt3`, which against the lane bed is *stronger* than the dimmed
+  // hues every note still to be played wears — the wrong way round — and one
+  // of those hues is a neutral grey it could not be told from.
+  it("is fainter than every note still to be played", () => {
+    for (const theme of ["dark", "light"] as const) {
+      const p = PALETTE[theme];
+      const quiet = contrastRatio(p.otherHand, p.lane);
+      for (const name of HUE_NAMES) {
+        expect({ theme, name, over: contrastRatio(p.hues[name].dim, p.lane) > quiet }).toEqual({
+          theme,
+          name,
+          over: true,
+        });
+      }
+      // And than the ink it used to wear, which the staff lines still do.
+      expect(contrastRatio(p.txt3, p.lane)).toBeGreaterThan(quiet);
+    }
+  });
+
+  it("stands clear of the bed and of the grey hue alike", () => {
+    // Half way between the two by contrast is as far from both as a grey
+    // gets. Much nearer the bed it is gone; much nearer the dimmed stone it
+    // is that lane's colour again.
+    for (const theme of ["dark", "light"] as const) {
+      const p = PALETTE[theme];
+      const fromBed = contrastRatio(p.otherHand, p.lane);
+      const fromStone = contrastRatio(p.otherHand, p.hues.stone.dim);
+      expect(fromBed).toBeGreaterThan(1.3);
+      expect(fromStone).toBeGreaterThan(1.3);
+      expect(Math.abs(fromBed - fromStone)).toBeLessThan(0.25);
+    }
+  });
+
+  it("is a grey of the theme's own, between its quietest ink and its bed", () => {
+    expect(PALETTE.dark.otherHand).toBe("#353538");
+    expect(PALETTE.light.otherHand).toBe("#a9a9ab");
+  });
+});

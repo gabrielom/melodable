@@ -10,54 +10,60 @@
  * the orientation control while this is active.
  *
  * Same shape as `PadLanes` and `PianoRoll`: one class driven by the trainer's
- * single rAF loop, no Vue and no per-frame reactivity (invariant 6). All the
- * arithmetic — figures, staff positions, beams — is in `engine/notation.ts`
- * where it can be tested; this file is the drawing only.
+ * single rAF loop, no Vue and no per-frame reactivity (invariant 6).
+ *
+ * **This file draws; it does not decide.** What is written — which figures,
+ * tied to what, in which voice, with which stems, beams, rests, dots and
+ * accidentals — is the score (`engine/score.ts`), worked out once for the
+ * whole pattern and unit-tested there. Here that score is laid over the run:
+ * each pass of the pattern is drawn from it, and a notehead takes its colour
+ * from the note instance it stands for.
  */
 
 import {
   ACCIDENTAL,
+  ACCIDENTAL_EM_BEARING,
   ACCIDENTAL_EM_CENTRE,
   BRACE,
   BRACE_INK_EM,
   CLEF_BASS,
   CLEF_INK_EM,
   CLEF_REF_EM,
+  CLEF_STEP_OFFSET,
   CLEF_TREBLE,
-  GRAND_STEP_OFFSET,
-  bassSignatureMarks,
-  needsBassStaff,
-  onBassStaff,
   FIGURE_BEAMS,
   FLAG,
   FLAG_EM_TIP,
-  GLYPH,
-  REST_GLYPH,
-  REST_SEAT,
+  MIDDLE_LINE_STEP,
   NOTEHEAD_EM_CENTRE,
   NOTEHEAD_EM_HALF_WIDTH,
   NOTEHEAD_EM_HEIGHT,
+  REST_GLYPH,
+  REST_SEAT,
   STEM_EM_LEN,
-  stemsUp,
-  beamGroups,
-  figureFor,
-  ledgerSteps,
-  degreeLabel,
+  WHOLE_NOTE,
+  WHOLE_NOTE_EM,
+  barlineLead,
+  bassSignatureMarks,
   degreeRowDrop,
-  noteheadDx,
+  degreeRowFit,
+  ledgerSteps,
   sheetPxPerBeat,
   signatureMarks,
   smallestGap,
   spell,
-  type Engraved,
-  type Rest,
+  type Clef,
+  type DegreeSetting,
   type Figure,
   type SignatureMark,
 } from "@/engine/notation";
 import {
+  MONO,
   RIBBON_H,
   type RibbonHits,
+  SANS,
   WRONG_DOT_R,
+  fitCanvas,
   gridBeatRange,
   paintRibbon,
   ribbonBarAt,
@@ -69,6 +75,8 @@ import {
 import { hueOf, readableInk } from "@/engine/theme";
 import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame";
 import type { NoteInstance } from "@/engine/scoring";
+import type { Score, ScoreBeam, ScoreChord, ScoreHead } from "@/engine/score";
+import { staffOf } from "@/engine/hands";
 
 /** Distance between two staff lines — every other measurement scales off it. */
 const SPACE = 17;
@@ -87,16 +95,25 @@ const CLEF_GUTTER = 92;
 const CLEF_RULE_W = 1;
 
 /**
- * The grand staff: a bass staff under the treble one, drawn only for music
- * that reaches down into it (`needsBassStaff`).
+ * The grand staff: a bass staff under the treble one, for music played with
+ * both hands (`staffPlan`).
  *
- * The gap is one staff height, which is what engraving uses and what leaves
- * middle C's ledger floating clear of both staves. The two staves are **not**
- * diatonically continuous across it — E4 and A3 are four steps apart but sit
- * a whole staff height apart on the page — so every note is placed against
- * its own staff's bottom line and never on one long ladder.
+ * The gap is **five spaces**. It was four — one staff height — and the page
+ * is wider: the printed Lavoe transcription sets its staves 5.7 and 5.8
+ * spaces apart on the systems measured, and five is the least an engraver's
+ * default leaves before it starts stretching to fill a page. What the fifth
+ * space buys is in the middle of every bar of a montuno: the left hand
+ * reaches three spaces above its staff, and the right hand's down-stems and
+ * their beam hang below the other; at four they met.
+ *
+ * The two staves are **not** diatonically continuous across the gap — E4 and
+ * A3 are four steps apart but sit more than a staff height apart on the page
+ * — so every note is placed against its own staff's bottom line and never on
+ * one long ladder.
  */
-const GRAND_GAP = SPACE * 4;
+const GRAND_GAP = SPACE * 5;
+/** The least room kept between the score's outermost ink and the field's edge. */
+const SYSTEM_MARGIN = SPACE / 2;
 
 /**
  * Which line each clef names, as a **step** above its own staff's bottom line
@@ -126,19 +143,36 @@ const BRACE_RULE_GAP = 4;
 const CLEF_X = 10;
 const SIG_GAP = 3.4;
 const SIG_TAIL = 8;
-/** The signature's offset within the clef column, with and without the bass clef. */
-const sigStart = (grand: boolean): number =>
+/** The signature's offset within the clef column, clear of the widest clef drawn. */
+const sigStart = (clefs: readonly Clef[]): number =>
   CLEF_X +
-  (grand ? Math.max(CLEF_INK_EM.treble, CLEF_INK_EM.bass) : CLEF_INK_EM.treble) *
-    (SPACE / NOTEHEAD_EM_HEIGHT) +
+  Math.max(...clefs.map((c) => CLEF_INK_EM[c])) * (SPACE / NOTEHEAD_EM_HEIGHT) +
   SIG_GAP;
 /** 58px, which is the number this file carried by hand before it was derived. */
-const SIG_X0 = sigStart(false);
-const SIG_X0_GRAND = sigStart(true);
+const SIG_X0 = sigStart(["treble"]);
 /** Accidentals are drawn smaller than a notehead, in the signature and before a note. */
 const ACCIDENTAL_SCALE = 0.62;
 
 const BARLINE_W = 1.8;
+/**
+ * A barline stands **before** its bar's first note, as on the page — it ran
+ * straight through that note, because both were drawn at the bar's first
+ * beat. Measured off the printed Lavoe transcription (a 23.5px staff space at
+ * 300dpi): the line is `1.23` spaces clear of a plain notehead, and `0.34`
+ * clear of an accidental where the note has one — which comes to nearly the
+ * same place, the accidental fitting in the room a plain note leaves. That is
+ * where the line goes when the music before it leaves room; where it does
+ * not, see `barlineLead`.
+ */
+const BARLINE_HEAD_CLEAR = SPACE * 1.23;
+const BARLINE_ACCIDENTAL_CLEAR = SPACE * 0.34;
+/**
+ * The run's last barline is the page's final one: a thin line and a thick
+ * one. Their proportions are the page's too — the thick line `2.75` times the
+ * thin, `0.38` of a space after it — on this staff's own line weight.
+ */
+const FINAL_BAR_W = BARLINE_W * 2.75;
+const FINAL_BAR_GAP = SPACE * 0.38;
 /** Beat hairlines run this much past the staff, top and bottom. */
 const GRID_OVERHANG = 10;
 /** The playhead runs further still, so it reads over the notes. */
@@ -147,6 +181,13 @@ const PLAYHEAD_OVERHANG = 26;
 
 const LEDGER_LEN = 30;
 const LEDGER_W = 2.6;
+
+/**
+ * Where an accidental starts, left of the column it belongs to, and how far
+ * each further column of them steps out (`ScoreHead.accidentalColumn`).
+ */
+const ACCIDENTAL_X = SPACE * 1.5;
+const ACCIDENTAL_COLUMN = SPACE * 0.75;
 
 /**
  * Augmentation dot: the font's own is a combining mark with no advance, so it
@@ -186,6 +227,26 @@ const STEM_MIN_PAST = SPACE;
 const BEAM_H = SPACE * 0.553;
 const BEAM_GAP = SPACE * (0.553 + 0.25);
 const BEAM_STUB = 11;
+
+/**
+ * A tie: a thin crescent from one head to the next, the same note held on.
+ *
+ * It starts and ends `TIE_GAP` clear of the heads, `TIE_RISE` off their centre
+ * line on the side it curves to, and bows a little more the longer it is, up
+ * to `TIE_BOW_MAX`. `TIE_SWELL` is how far apart the two edges' control
+ * points sit, which leaves the crescent about 2px thick at its middle.
+ */
+const TIE_GAP = 3;
+const TIE_RISE = HALF_SPACE * 0.9;
+const TIE_BOW_MIN = 3;
+const TIE_BOW_RATE = 0.08;
+const TIE_BOW_MAX = SPACE * 0.7;
+const TIE_SWELL = 3;
+/**
+ * How far a tie's curve gets toward its control points: three quarters, which
+ * is where a cubic with both of them at one height peaks.
+ */
+const TIE_CREST = 0.75;
 
 /** Soft highlight behind the note being played right now. */
 const HIGHLIGHT_R = 13;
@@ -228,72 +289,97 @@ const DEGREE_DROP = 35;
 const DEGREE_CLEAR = 3.5;
 /** Between two digits of one chord. */
 const DEGREE_GAP = 4;
+/**
+ * The least the row is squeezed to where the lesson's chords stand too close
+ * for the design's setting — see `degreeRowFit`. Half the design's gap, and
+ * three quarters of its type.
+ */
+const DEGREE_LEAST: DegreeSetting = { size: 9, gap: 2 };
 
-const SANS = '"Geist", ui-sans-serif, system-ui, sans-serif';
-const MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const MUSIC = '"Noto Music", serif';
 
-/** A note placed on the staff, ready to draw. */
-interface Placed {
+/** A notehead on the canvas, and the instance that inks it. */
+interface PlacedHead {
   inst: NoteInstance;
+  /** Centre of the head. */
   x: number;
-  /** Centre of the notehead. */
   y: number;
-  step: number;
-  /** The same position in its *own* staff's coordinates, for ledger lines. */
-  local: number;
-  /** What the key leaves to be drawn before this note, if anything. */
-  accidental: "sharp" | "flat" | "natural" | null;
-  fig: Engraved;
   ink: string;
-  laneIndex: number;
-  /** On screen this frame. Culling decides what is *drawn*, never how the
-   *  music is grouped — see `notes`. */
-  visible: boolean;
+}
+
+/** A chord of the score, placed on the canvas for one pass of the pattern. */
+interface Placed {
+  chord: ScoreChord;
+  /** The x of its beat — where everything struck at that beat lines up. */
+  column: number;
+  /** Centre of its heads that have not flipped: the column, unless the chord stepped aside. */
+  x: number;
+  /** Half the width of one of its heads. */
+  half: number;
+  /** Index for index with `chord.heads`. */
+  heads: PlacedHead[];
+  /** What its stem, flag and beam wear: the ink of the head the stem starts at. */
+  ink: string;
+}
+
+/** What `barEdges` works out for one score at one zoom. */
+interface BarEdges {
+  score: Score;
+  beatPx: number;
+  /** Bars in the pattern. */
+  bars: number;
+  /** Per bar: how far left of its first beat the ink there reaches; -Infinity with none. */
+  ink: number[];
+  /** Per bar: the same for its accidentals; 0 with none. */
+  accidental: number[];
+  /** Per bar, and one more for the pattern's end: how near its first beat the ink before it comes. */
+  room: number[];
+}
+
+/** How far a score's ink goes outside its staves — see `reach`. */
+interface Reach {
+  score: Score;
+  beatPx: number;
+  /** Above the top staff's top line, in pixels; 0 when nothing leaves it. */
+  above: number;
+  /** Below the bottom staff's bottom line. */
+  below: number;
+}
+
+/** A glyph's ink about its pen, in pixels: either side of it, and above and below its baseline. */
+interface GlyphInk {
+  left: number;
+  right: number;
+  up: number;
+  down: number;
 }
 
 /**
- * Notes struck together, gathered into columns of one shared stem.
- *
- * Keyed on the written beat rather than a pixel distance, so a chord is a
- * chord at any zoom and never half-splits as the staff scrolls. Takes an
- * already-sorted list: `notes` sorts once and slices it per staff.
- */
-function columnsOf(placed: readonly Placed[]): Placed[][] {
-  const columns: Placed[][] = [];
-  for (const n of placed) {
-    const last = columns[columns.length - 1];
-    const same =
-      last && last[0].inst.loopIndex === n.inst.loopIndex && last[0].inst.beat === n.inst.beat;
-    if (same) last.push(n);
-    else columns.push([n]);
-  }
-  return columns;
-}
-
-/**
- * The staves this frame is drawing, and how a spelled step lands on them.
+ * The staves this frame is drawing, and where a step lands on each.
  *
  * One object so the drawing code never has to ask "grand or not" again: it
  * asks where a step goes and gets an answer either way.
  */
 interface System {
-  grand: boolean;
-  /** Top line of the treble staff, and its bottom. */
-  trebleTop: number;
-  trebleBottom: number;
-  /** The bass staff's, equal to the treble's when there is no bass staff. */
-  bassTop: number;
-  bassBottom: number;
+  /** The staves, top to bottom: their clef, top line and bottom line. */
+  staves: readonly { clef: Clef; top: number; bottom: number }[];
   /** The whole system's extent, for the grid, the barlines and the playhead. */
   top: number;
   bottom: number;
-  /** Whether a step goes on the bass staff — false outright when there isn't one. */
-  bass(step: number): boolean;
-  /** Canvas y of a step spelled against the treble staff's bottom line. */
-  yOf(step: number): number;
-  /** That step in its own staff's coordinates — what ledger lines count in. */
-  localOf(step: number): number;
+  /** Canvas y of the degree row's centre, under the lowest staff. */
+  degreeRow: number;
+  /**
+   * Canvas y of a step on staff `staff`, counted from that staff's own bottom
+   * line — the coordinates the score writes in. The staves of a grand staff
+   * are not one ladder, so there is no y for a step without its staff.
+   */
+  y(staff: number, step: number): number;
+  /**
+   * Canvas y of a **pitch** on staff `staff`, spelled in a key. For the few
+   * things drawn that are not in the score: a strike that hit nothing, and
+   * the lesson's lowest note when the degree row is placed.
+   */
+  yOfPitch(staff: number, pitch: number, keyFifths: number): number;
 }
 
 export class SheetStaff implements LaneRenderer {
@@ -305,6 +391,31 @@ export class SheetStaff implements LaneRenderer {
   private braceW = 0;
   /** Where the signature starts inside the clef column, this frame. */
   private sigX0 = SIG_X0;
+  /**
+   * The frame's instances by pass and by place in the pattern, which is how a
+   * head of the score finds the one that inks it. Rebuilt only when the list
+   * changes — the scorer grows it as repeats spawn and replaces it on a prune.
+   */
+  private byPass: {
+    list: readonly NoteInstance[];
+    length: number;
+    map: Map<number, NoteInstance[]>;
+  } | null = null;
+  /** Each lane's place in the frame's hue order, for the same reason. */
+  private hues: { order: readonly number[]; map: Map<number, number> } | null = null;
+  /** Where the score's ink stands either side of each of its barlines — see `barEdges`. */
+  private edges: BarEdges | null = null;
+  /** How far the score's ink goes outside its staves — see `reach`. */
+  private reached: Reach | null = null;
+  /** Glyphs' ink, measured off the font once each — see `glyphInk`. */
+  private inks = new Map<string, GlyphInk>();
+  /** How the degree row is set for the score on the lane — see `degreeSetting`. */
+  private degrees: {
+    score: Score;
+    beatPx: number;
+    advance: number;
+    setting: DegreeSetting;
+  } | null = null;
 
   constructor(private readonly el: HTMLCanvasElement) {
     const ctx = el.getContext("2d");
@@ -313,16 +424,9 @@ export class SheetStaff implements LaneRenderer {
   }
 
   resize(): void {
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(this.el.clientWidth));
-    const h = Math.max(1, Math.round(this.el.clientHeight));
-    if (this.el.width !== w * dpr || this.el.height !== h * dpr) {
-      this.el.width = w * dpr;
-      this.el.height = h * dpr;
-    }
+    const dpr = fitCanvas(this.el);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-
 
   /** Where the ribbon's blocks landed in the last paint. */
   private ribbon: RibbonHits | null = null;
@@ -343,13 +447,13 @@ export class SheetStaff implements LaneRenderer {
 
     // The key signature lives in the gutter, so it sets the track's origin.
     const marks = signatureMarks(f.keyFifths);
-    const grand = needsBassStaff(f.hueOrder, f.staffSplit);
+    const grand = f.staves.clefs.length > 1;
     // The brace takes a column of its own in front of the clef rather than
     // sitting on top of it, so the gutter grows by exactly its width — and by
     // the few pixels the wider bass clef pushes the signature, so the metre
     // keeps the clearance the design's 92 gave it.
     this.braceW = grand ? BRACE_W + BRACE_TAIL : 0;
-    this.sigX0 = grand ? SIG_X0_GRAND : SIG_X0;
+    this.sigX0 = sigStart(f.staves.clefs);
     this.gutter =
       CLEF_GUTTER + (this.sigX0 - SIG_X0) + this.braceW + this.signatureWidth(marks);
     const trackX = this.gutter;
@@ -360,13 +464,14 @@ export class SheetStaff implements LaneRenderer {
     // ribbon takes a band off the bottom before that centring happens.
     const ribbon = f.chords.length > 0 ? RIBBON_H : 0;
     const fieldH = H - ribbon;
-    const sys = this.system(f, fieldH);
 
     // Zoom: the roll's five bars unless the lesson's closest pair would
     // collide at that scale, in which case zoom in until it clears (§1.7).
     const rollPx = pxPerBeat(trackW, f.beatsPerBar);
-    const gap = smallestGap([...f.noteValues.keys()]);
+    const gap = smallestGap(f.score?.beats ?? []);
     const beatPx = sheetPxPerBeat(gap, rollPx);
+
+    const sys = this.system(f, fieldH, f.score ? this.reach(f.score, beatPx) : null);
 
     const hitX = trackX + trackW * PLAYHEAD_FRAC;
     const xOfBeat = (beat: number) => hitX + (beat - f.absBeat) * beatPx;
@@ -377,22 +482,18 @@ export class SheetStaff implements LaneRenderer {
     };
 
     const p = f.palette;
-    // Staff position of a pitch, as a y on the canvas — on whichever staff it
-    // belongs to, which is the only thing that changes about any of this.
-    const yOfStep = (step: number) => sys.yOf(step);
 
-    this.grid(f, trackX, W, sys, xOfBeat);
-    this.staffLines(ctx, trackX, W - trackX, sys.trebleTop, p.txt3);
-    if (sys.grand) this.staffLines(ctx, trackX, W - trackX, sys.bassTop, p.txt3);
-    this.notes(f, xOfBeat, sys);
+    this.grid(f, trackX, W, sys, xOfBeat, beatPx);
+    for (const st of sys.staves) this.staffLines(ctx, trackX, W - trackX, st.top, p.txt3);
+    if (f.score) this.music(f, f.score, xOfBeat, sys, beatPx);
 
     // A wrong strike, on the staff line of the note actually played. Notation
     // has a place for every pitch, so this one is never homeless the way a
     // lane outside the roll's range is.
     for (const m of f.wrongMarks) {
       const beat = f.absBeat + (m.time - f.now) / f.secPerBeat;
-      paintWrong(ctx, xOfBeat(beat), yOfStep(spell(m.lane, f.keyFifths).step),
-        WRONG_DOT_R, p.rating.miss, p.lane);
+      const y = sys.yOfPitch(staffOf(f.staves, undefined, m.lane), m.lane, f.keyFifths);
+      paintWrong(ctx, xOfBeat(beat), y, WRONG_DOT_R, p.rating.miss, p.lane);
     }
 
     this.historyFade(f, trackX, hitX, fieldH);
@@ -402,6 +503,7 @@ export class SheetStaff implements LaneRenderer {
     if (ribbon > 0) {
       this.ribbon = paintRibbon(ctx, {
         chords: f.chords,
+        passes: f.passes,
         beatsPerBar: f.beatsPerBar,
         absBeat: f.absBeat,
         fromBeat: f.absBeat - this.window.behind,
@@ -420,7 +522,6 @@ export class SheetStaff implements LaneRenderer {
       });
     }
 
-
     // Playhead last of the chrome, so it reads over the notation.
     ctx.fillStyle = p.head;
     ctx.fillRect(
@@ -434,19 +535,7 @@ export class SheetStaff implements LaneRenderer {
         : sys.bottom - sys.top + PLAYHEAD_OVERHANG * 2,
     );
 
-    if (f.countIn) {
-      paintCountIn(ctx, {
-        palette: p,
-        beats: f.countInBeats,
-        beat: f.countInBeat,
-        reducedMotion: f.reducedMotion,
-        lessonName: f.lessonName,
-        w: W,
-        h: H,
-        mono: MONO,
-        sans: SANS,
-      });
-    }
+    paintCountIn(ctx, f, W, H);
   }
 
   /**
@@ -472,37 +561,52 @@ export class SheetStaff implements LaneRenderer {
   /**
    * Lay out the staves for this frame.
    *
-   * A grand staff only when the lesson reaches below two ledger lines; a
-   * melody that merely dips keeps the single treble staff it has always had,
-   * because splitting one line of music across two staves reads far worse
-   * than a couple of ledgers. The whole system is centred in the field, so
-   * adding the bass staff lifts the treble rather than pushing the music off
-   * the bottom.
+   * Which staves there are is the lesson's own answer (`staffPlan`): two for
+   * music played with both hands, one — in whichever clef suits it — for a
+   * single line. The whole system is centred in the field, so a second staff
+   * lifts the first rather than pushing the music off the bottom.
+   *
+   * **Centred, unless the score would leave the field.** A part that sits four
+   * ledger lines above its staff, with the degree row and the chord ribbon
+   * under it, had its top notes cut off by the canvas at the window's floor.
+   * Then the system moves the least that keeps the score's highest ink, its
+   * lowest and the degree row inside, and where the field cannot hold all
+   * three it centres what there is. Off the whole score (`reach`), never what
+   * is on screen: the staff has to hold still while the music scrolls.
    */
-  private system(f: LaneFrame, fieldH: number): System {
-    // Where the hands divide, decided by the lesson rather than by C4.
-    const split = f.staffSplit;
-    const grand = needsBassStaff(f.hueOrder, split);
-    const height = grand ? STAFF_H * 2 + GRAND_GAP : STAFF_H;
-    const trebleTop = Math.round((fieldH - height) / 2);
-    const trebleBottom = trebleTop + STAFF_H;
-    const bassTop = grand ? trebleBottom + GRAND_GAP : trebleTop;
-    const bassBottom = bassTop + STAFF_H;
+  private system(f: LaneFrame, fieldH: number, reach: Reach | null): System {
+    const clefs = f.staves.clefs;
+    const last = clefs.length - 1;
+    const height = STAFF_H * clefs.length + GRAND_GAP * last;
+
+    const above = reach?.above ?? 0;
+    const under = reach?.below ?? 0;
+    // The row stands clear of whatever is written under the staff.
+    const drop = degreeRowDrop(under, DEGREE_DROP, DEGREE_CLEAR, DEGREE_SIZE);
+    const below = f.labelMode === "degree" ? Math.max(under, drop + DEGREE_SIZE / 2) : under;
+
+    const centred = (fieldH - height) / 2;
+    const least = above + SYSTEM_MARGIN;
+    const most = fieldH - height - below - SYSTEM_MARGIN;
+    const top = Math.round(
+      least > most
+        ? (fieldH - (above + height + below)) / 2 + above
+        : Math.min(most, Math.max(least, centred)),
+    );
+
+    const staves = clefs.map((clef, i) => {
+      const staffTop = top + i * (STAFF_H + GRAND_GAP);
+      return { clef, top: staffTop, bottom: staffTop + STAFF_H };
+    });
+    const y = (staff: number, step: number) => staves[staff].bottom - step * HALF_SPACE;
     return {
-      grand,
-      trebleTop,
-      trebleBottom,
-      bassTop,
-      bassBottom,
-      top: trebleTop,
-      bottom: grand ? bassBottom : trebleBottom,
-      bass: (step) => grand && onBassStaff(step, split),
-      yOf: (step) =>
-        grand && onBassStaff(step, split)
-          ? bassBottom - (step + GRAND_STEP_OFFSET) * HALF_SPACE
-          : trebleBottom - step * HALF_SPACE,
-      localOf: (step) =>
-        grand && onBassStaff(step, split) ? step + GRAND_STEP_OFFSET : step,
+      staves,
+      top,
+      bottom: top + height,
+      degreeRow: top + height + drop,
+      y,
+      yOfPitch: (staff, pitch, keyFifths) =>
+        y(staff, spell(pitch, keyFifths).step + CLEF_STEP_OFFSET[staves[staff].clef]),
     };
   }
 
@@ -519,13 +623,21 @@ export class SheetStaff implements LaneRenderer {
     }
   }
 
-  /** Beat hairlines, and a heavier rule on each barline. */
+  /**
+   * A hairline on every beat, and a barline before each bar's first.
+   *
+   * The two are different things. A hairline is **time**: it stands exactly
+   * on its beat, the first of the bar like any other, and the note struck
+   * there is drawn on it. A barline is **notation**: it stands before the
+   * bar's first note (`leadOf`), so the note it introduces is clear of it.
+   */
   private grid(
     f: LaneFrame,
     trackX: number,
     W: number,
     sys: System,
     xOfBeat: (b: number) => number,
+    beatPx: number,
   ): void {
     const ctx = this.ctx;
     // From the window this frame is drawing, the way the roll does it. Deriving
@@ -533,22 +645,16 @@ export class SheetStaff implements LaneRenderer {
     // at double speed and slid out from under the track — which is why a
     // barline would go missing and then reappear a few seconds later.
     const { first, last } = gridBeatRange(f.absBeat, this.window.behind, this.window.ahead);
+    const edges = f.score ? this.barEdges(f.score, f.beatsPerBar, beatPx) : null;
+    const runEnd = edges ? edges.bars * f.beatsPerBar * f.passes : Infinity;
+    // A barline runs the whole system, joining the two staves — which is what
+    // says they are one instrument and not two parts.
+    const rule = (x: number, w: number) =>
+      ctx.fillRect(x - w / 2, sys.top, w, sys.bottom - sys.top + LINE_W / 2);
 
     for (let b = first; b <= last; b++) {
       const x = xOfBeat(b);
-      if (x < trackX - 2 || x > W + 2) continue;
-      const onBar = ((b % f.beatsPerBar) + f.beatsPerBar) % f.beatsPerBar === 0;
-      if (onBar) {
-        // A barline runs the whole system, joining the two staves — which is
-        // what says they are one instrument and not two parts.
-        ctx.fillStyle = f.palette.txt3;
-        ctx.fillRect(
-          Math.round(x) - BARLINE_W / 2,
-          sys.top,
-          BARLINE_W,
-          sys.bottom - sys.top + LINE_W / 2,
-        );
-      } else {
+      if (x >= trackX - 2 && x <= W + 2) {
         ctx.fillStyle = f.palette.grid;
         ctx.fillRect(
           Math.round(x),
@@ -557,7 +663,213 @@ export class SheetStaff implements LaneRenderer {
           sys.bottom - sys.top + GRID_OVERHANG * 2,
         );
       }
+      if (((b % f.beatsPerBar) + f.beatsPerBar) % f.beatsPerBar !== 0) continue;
+      // Nothing is ruled after the final barline: there are no bars there.
+      if (b > runEnd) continue;
+      const barX = Math.round(x - this.leadOf(edges, b, f));
+      if (barX < trackX - 2 || barX > W + 2) continue;
+      ctx.fillStyle = f.palette.txt3;
+      rule(barX, BARLINE_W);
+      // Where the run ends, the thick line that says so.
+      if (b === runEnd) rule(barX + BARLINE_W / 2 + FINAL_BAR_GAP + FINAL_BAR_W / 2, FINAL_BAR_W);
     }
+  }
+
+  /**
+   * How far before beat `b`, a bar's first, its barline stands.
+   *
+   * Decided by what the score writes either side of it (`barEdges`), and only
+   * by that — never by what is on screen — so a barline keeps its place from
+   * the moment it scrolls in to the moment it leaves. Outside the run there is
+   * no music to stand clear of, and the line takes the place it would have
+   * before a plain note, so the count-in's bars are ruled like the run's.
+   */
+  private leadOf(edges: BarEdges | null, b: number, f: LaneFrame): number {
+    const plain = (SPACE / NOTEHEAD_EM_HEIGHT) * NOTEHEAD_EM_HALF_WIDTH;
+    let ink = plain;
+    let accidental = 0;
+    let room = Infinity;
+    if (edges) {
+      const loop = edges.bars * f.beatsPerBar;
+      const pass = Math.floor(b / loop);
+      const bar = (b - pass * loop) / f.beatsPerBar;
+      const inRun = (p: number) => p >= 0 && p < f.passes;
+      if (inRun(pass)) {
+        ink = Math.max(plain, edges.ink[bar]);
+        accidental = edges.accidental[bar];
+      }
+      // What comes before a pass's first bar is the end of the pass before it.
+      if (bar > 0 ? inRun(pass) : inRun(pass - 1)) room = edges.room[bar > 0 ? bar : edges.bars];
+    }
+    const ideal =
+      Math.max(ink + BARLINE_HEAD_CLEAR, accidental > 0 ? accidental + BARLINE_ACCIDENTAL_CLEAR : 0) +
+      BARLINE_W / 2;
+    return barlineLead(ideal, Math.max(ink, accidental), room);
+  }
+
+  /**
+   * Where the score's ink stands either side of each of its barlines, in
+   * pixels from the first beat of the bar the line opens.
+   *
+   * Worked out once for a score at a zoom. Per bar: how far left of its first
+   * beat the heads there reach (`ink`) and their accidentals (`accidental`),
+   * and how near that beat the ink before it comes (`room` — a head, a dot, a
+   * rest; `room[bars]` is the end of the pattern, which is what stands before
+   * bar 0 of the next pass). A flag and a tie are left out: a tie is meant to
+   * cross the line, and a flag is high on its stem where a line can pass it.
+   */
+  private barEdges(score: Score, beatsPerBar: number, beatPx: number): BarEdges {
+    const c = this.edges;
+    if (c && c.score === score && c.beatPx === beatPx) return c;
+    const size = SPACE / NOTEHEAD_EM_HEIGHT;
+    const bars = Math.max(1, Math.round(score.loopBeats / beatsPerBar));
+    const ink = new Array<number>(bars).fill(-Infinity);
+    const accidental = new Array<number>(bars).fill(0);
+    const room = new Array<number>(bars + 1).fill(Infinity);
+    const EPS = 1e-6;
+    const visit = (beat: number, left: number, acc: number, right: number) => {
+      const bar = Math.min(bars - 1, Math.floor(beat / beatsPerBar + EPS));
+      if (beat - bar * beatsPerBar < EPS) {
+        ink[bar] = Math.max(ink[bar], left);
+        accidental[bar] = Math.max(accidental[bar], acc);
+      }
+      room[bar + 1] = Math.min(room[bar + 1], ((bar + 1) * beatsPerBar - beat) * beatPx - right);
+    };
+    const bearing = ACCIDENTAL_EM_BEARING * size * ACCIDENTAL_SCALE;
+    for (const chord of score.chords) {
+      const half = this.halfWidth(chord, size);
+      const aside = chord.shifted ? 2 * half : 0;
+      const second = chord.heads.some((h) => h.flipped) ? 2 * half : 0;
+      let acc = 0;
+      for (const h of chord.heads) {
+        if (!h.accidental) continue;
+        acc = Math.max(acc, this.accidentalReach(chord, half, h.accidentalColumn) - bearing);
+      }
+      visit(
+        chord.beat,
+        half - aside + (chord.up ? 0 : second),
+        acc,
+        chord.dotted ? this.dotReach(chord, half) + DOT_R : aside + half + (chord.up ? second : 0),
+      );
+    }
+    for (const r of score.rests) {
+      // A bar's own rest sits in the middle of its bar, clear of both lines.
+      if (r.wholeBar) continue;
+      const half = this.restHalf(r.figure, size);
+      visit(r.beat, half, 0, half);
+    }
+    return (this.edges = { score, beatPx, bars, ink, accidental, room });
+  }
+
+  /**
+   * A music glyph's ink about its pen at a size, measured off the font once:
+   * what the widths and heights here are read from instead of being guessed.
+   */
+  private glyphInk(glyph: string, size: number): GlyphInk {
+    const key = `${size}:${glyph}`;
+    let ink = this.inks.get(key);
+    if (!ink) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.font = `${size}px ${MUSIC}`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      const m = ctx.measureText(glyph);
+      ctx.restore();
+      ink = {
+        left: m.actualBoundingBoxLeft,
+        right: m.actualBoundingBoxRight,
+        up: m.actualBoundingBoxAscent,
+        down: m.actualBoundingBoxDescent,
+      };
+      this.inks.set(key, ink);
+    }
+    return ink;
+  }
+
+  /** Half the width of a rest's ink — it is centred on its beat (`REST_SEAT`). */
+  private restHalf(figure: Figure, size: number): number {
+    const ink = this.glyphInk(REST_GLYPH[figure], size);
+    return (ink.left + ink.right) / 2;
+  }
+
+  /**
+   * How far the score's ink goes outside its staves: above the top one's top
+   * line and below the bottom one's bottom line.
+   *
+   * Everything the score writes there counts — heads, stems and the beams on
+   * them, ties, accidentals, rests — because all of it can be what leaves the
+   * field, or what the degree row runs into. A lower voice's stems point down
+   * whatever its notes are, so a held middle C under a melody hangs three and
+   * a half spaces under the staff; counting heads alone, the row sat across
+   * those stems and the ties beside them.
+   *
+   * Worked out once for a score at a zoom (a tie bows by its length), with the
+   * same functions that draw each thing, in each staff's own coordinates.
+   */
+  private reach(score: Score, beatPx: number): Reach {
+    const c = this.reached;
+    if (c && c.score === score && c.beatPx === beatPx) return c;
+    const size = SPACE / NOTEHEAD_EM_HEIGHT;
+    const accSize = size * ACCIDENTAL_SCALE;
+    const last = score.clefs.length - 1;
+    // Pixels below a staff's own top line.
+    const yOf = (step: number) => (8 - step) * HALF_SPACE;
+    const middle = yOf(MIDDLE_LINE_STEP);
+    let top = 0;
+    let bottom = STAFF_H;
+    const mark = (staff: number, from: number, to: number) => {
+      if (staff === 0) top = Math.min(top, from);
+      if (staff === last) bottom = Math.max(bottom, to);
+    };
+
+    const beamLines = score.beams.map((b) =>
+      this.tipOf(
+        b.chords.flatMap((i) => score.chords[i].heads.map((h) => yOf(h.step))),
+        size,
+        b.up,
+        BEAM_H + (b.depth - 1) * BEAM_GAP,
+        middle,
+      ),
+    );
+    for (const chord of score.chords) {
+      const ys = chord.heads.map((h) => yOf(h.step));
+      mark(chord.staff, Math.min(...ys) - HALF_SPACE, Math.max(...ys) + HALF_SPACE);
+      if (chord.figure !== "whole") {
+        const tip = chord.beam >= 0 ? beamLines[chord.beam] : this.tipOf(ys, size, chord.up, 0, middle);
+        mark(chord.staff, tip, tip);
+      }
+      const half = this.halfWidth(chord, size);
+      chord.heads.forEach((h, i) => {
+        if (h.dot !== null) mark(chord.staff, yOf(h.dot) - DOT_R, yOf(h.dot) + DOT_R);
+        if (h.accidental) {
+          const ink = this.glyphInk(ACCIDENTAL[h.accidental], accSize);
+          const baseline = ys[i] + ACCIDENTAL_EM_CENTRE[h.accidental] * accSize;
+          mark(chord.staff, baseline - ink.up, baseline + ink.down);
+        }
+        if (h.tieTo < 0) return;
+        const next = score.chords[h.tieTo];
+        const far = next.heads.find((x) => x.note === h.note);
+        if (!far) return;
+        const column = (next.beat - chord.beat) * beatPx;
+        const span = this.tieSpan(
+          chord,
+          this.headX(chord, h, 0, size),
+          half,
+          this.headX(next, far, column, size) - this.halfWidth(next, size),
+        );
+        if (!span) return;
+        const depth = TIE_RISE + TIE_CREST * (this.tieBow(span.w) + TIE_SWELL);
+        mark(chord.staff, ys[i] - (h.tieUp ? depth : 0), ys[i] + (h.tieUp ? 0 : depth));
+      });
+    }
+    for (const r of score.rests) {
+      const seat = REST_SEAT[r.figure];
+      const ink = this.glyphInk(REST_GLYPH[r.figure], size);
+      const baseline = yOf(seat.step + r.shift) + seat.em * size;
+      mark(r.staff, baseline - ink.up, baseline + ink.down);
+    }
+    return (this.reached = { score, beatPx, above: -top, below: bottom - STAFF_H });
   }
 
   /**
@@ -583,15 +895,14 @@ export class SheetStaff implements LaneRenderer {
     // Opaque, so notation scrolling off the left disappears behind it.
     ctx.fillStyle = p.lane;
     ctx.fillRect(0, 0, gutter, this.el.clientHeight);
-    this.staffLines(ctx, 0, gutter, sys.trebleTop, p.txt3);
-    if (sys.grand) this.staffLines(ctx, 0, gutter, sys.bassTop, p.txt3);
+    for (const st of sys.staves) this.staffLines(ctx, 0, gutter, st.top, p.txt3);
 
     const size = SPACE / NOTEHEAD_EM_HEIGHT;
     ctx.fillStyle = p.txt;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
 
-    if (sys.grand) {
+    if (sys.staves.length > 1) {
       // The brace, and the rule down the system's left edge. Both say the two
       // staves are one instrument; the brace is what says it is a keyboard.
       // The glyph fills its em box top to bottom, so at font size `span` on a
@@ -606,20 +917,18 @@ export class SheetStaff implements LaneRenderer {
     const clefX = this.braceW + CLEF_X;
     // The treble clef curls around G4 and the bass clef's dots straddle F3 —
     // each seated on its own line, by its own measured reference.
-    this.clef(CLEF_TREBLE, "treble", clefX, sys.trebleBottom, size, p.txt);
-    if (sys.grand) this.clef(CLEF_BASS, "bass", clefX, sys.bassBottom, size, p.txt);
+    for (const st of sys.staves) this.clef(st.clef, clefX, st.bottom, size, p.txt);
 
     // The key signature, between clef and metre — where a reader looks for it,
-    // and the reason a note in the key needs no accidental of its own. Both
-    // staves carry it, the bass clef's written a third lower.
+    // and the reason a note in the key needs no accidental of its own. Every
+    // staff carries it, a bass clef's written a third lower.
     const accSize = size * ACCIDENTAL_SCALE;
     ctx.font = `${accSize}px ${MUSIC}`;
-    this.signature(marks, this.braceW + this.sigX0, sys.trebleBottom, accSize);
-    if (sys.grand) {
+    for (const st of sys.staves) {
       this.signature(
-        bassSignatureMarks(f.keyFifths),
+        st.clef === "bass" ? bassSignatureMarks(f.keyFifths) : marks,
         this.braceW + this.sigX0,
-        sys.bassBottom,
+        st.bottom,
         accSize,
       );
     }
@@ -633,8 +942,7 @@ export class SheetStaff implements LaneRenderer {
       ctx.fillText(String(f.beatsPerBar), sigX, top + SPACE);
       ctx.fillText("4", sigX, top + SPACE * 3);
     };
-    metre(sys.trebleTop);
-    if (sys.grand) metre(sys.bassTop);
+    for (const st of sys.staves) metre(st.top);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
 
@@ -643,20 +951,13 @@ export class SheetStaff implements LaneRenderer {
   }
 
   /** A clef, seated on the line it names by its own measured reference. */
-  private clef(
-    glyph: string,
-    which: "treble" | "bass",
-    x: number,
-    bottomLineY: number,
-    size: number,
-    ink: string,
-  ): void {
+  private clef(which: Clef, x: number, bottomLineY: number, size: number, ink: string): void {
     const ctx = this.ctx;
     ctx.fillStyle = ink;
     ctx.font = `${size}px ${MUSIC}`;
     // A step is *half* a space — the same unit every other position here uses.
     ctx.fillText(
-      glyph,
+      which === "bass" ? CLEF_BASS : CLEF_TREBLE,
       x,
       bottomLineY - CLEF_LINE[which] * HALF_SPACE + CLEF_REF_EM[which] * size,
     );
@@ -682,368 +983,262 @@ export class SheetStaff implements LaneRenderer {
     }
   }
 
-  // ------------------------------------------------------------ the notes
-
-  private notes(f: LaneFrame, xOfBeat: (b: number) => number, sys: System): void {
-    const ctx = this.ctx;
-    const size = SPACE / NOTEHEAD_EM_HEIGHT;
-    const W = this.el.clientWidth;
-
-    // Place *every* instance, not just the ones on screen.
-    //
-    // Culling here is what made each note flick between a beam and a flag: as
-    // a note's partner crossed the edge of the window the group lost a member,
-    // and the survivor fell back to the font's flagged glyph. Grouping has to
-    // see the whole phrase; only drawing is clipped.
-    const placed: Placed[] = [];
-    for (const inst of f.instances) {
-      const x = xOfBeat(this.absBeatOf(inst, f));
-      // Spelled in the lesson's key, so a note the signature already covers
-      // arrives bare and one outside it says so.
-      const { step, accidental } = spell(inst.lane, f.keyFifths);
-      const laneIndex = Math.max(0, f.hueOrder.indexOf(inst.lane));
-      placed.push({
-        inst,
-        x,
-        y: sys.yOf(step),
-        step,
-        // Ledger lines count from the note's *own* staff, so a low left-hand
-        // note gets them off the bass staff and not off the treble one it is
-        // nowhere near.
-        local: sys.localOf(step),
-        accidental,
-        fig: f.noteValues.get(inst.beat) ?? figureFor(inst.duration),
-        ink: noteInk(f, inst, laneIndex),
-        laneIndex,
-        visible: x >= this.gutter - 60 && x <= W + 60,
-      });
-    }
-    // Sorted by written position, not by x: exact lesson data cannot reorder
-    // itself under floating-point drift the way a reconstructed x can.
-    placed.sort(
-      (a, b) =>
-        a.inst.loopIndex - b.inst.loopIndex || a.inst.beat - b.inst.beat || a.step - b.step,
-    );
-
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-
-    // **A stem belongs to one staff.** On a grand staff the two hands strike
-    // together constantly, and keying a column on the beat alone made those
-    // notes one chord: a single stem ran from the right hand's head down
-    // through the gap into the left hand's, and a beam joined them across it.
-    // A hand is engraved on its own staff, so the heads, stems and beams are
-    // built per staff and only the degree row — which names what is *sounding*,
-    // not what is written where — spans both.
-    if (sys.grand) {
-      for (const bass of [true, false]) {
-        this.engrave(
-          f,
-          columnsOf(placed.filter((n) => sys.bass(n.step) === bass)),
-          size,
-          bass ? f.rests.bass : f.rests.treble,
-        );
-      }
-      this.rests(f, f.rests.treble, sys.trebleBottom, xOfBeat, size);
-      this.rests(f, f.rests.bass, sys.bassBottom, xOfBeat, size);
-    } else {
-      this.engrave(f, columnsOf(placed), size, f.rests.treble);
-      // One staff, so `rests.treble` already holds the whole lesson's silences
-      // and `rests.bass` is empty — the split happens where the staves do.
-      this.rests(f, f.rests.treble, sys.trebleBottom, xOfBeat, size);
-    }
-
-    if (f.labelMode === "degree") {
-      this.degreeRow(f, columnsOf(placed), this.degreeRowY(f, sys));
-    }
-  }
+  // ------------------------------------------------------------ the music
 
   /**
-   * One staff's rests, repeated for every pass of the pattern on screen.
+   * Draw the score over the run: once for every pass of the pattern the window
+   * can see.
    *
-   * Placed from the pattern beat like the barlines rather than from a note
-   * instance, because a rest is not a note: nothing spawns it, nothing scores
-   * it, and it has no rating to wear. It takes `palette.txt` for the same
-   * reason — a silence is notation, never a result, so it stays outside the
-   * two colour languages entirely.
+   * A pass is drawn whole or not at all — from the score's chords, never from
+   * whatever instances happen to be on screen. That is what keeps a beam a
+   * beam as its notes cross the edge of the window: culling used to decide
+   * what was *grouped*, and a group that lost a member to the edge fell apart
+   * into flagged notes for a frame or two.
    */
-  private rests(
+  private music(
     f: LaneFrame,
-    rests: readonly Rest[],
-    bottomLineY: number,
+    score: Score,
     xOfBeat: (b: number) => number,
-    size: number,
+    sys: System,
+    beatPx: number,
   ): void {
-    if (rests.length === 0 || f.loopBeats <= 0) return;
+    const loop = score.loopBeats;
+    if (loop <= 0) return;
     const ctx = this.ctx;
-    const W = this.el.clientWidth;
-    const from = f.absBeat - this.window.behind;
-    const to = f.absBeat + this.window.ahead;
-    const firstPass = Math.floor(from / f.loopBeats);
-    const lastPass = Math.ceil(to / f.loopBeats);
+    const size = SPACE / NOTEHEAD_EM_HEIGHT;
+    const byPass = this.instancesByPass(f.instances);
+    const hues = this.hueIndex(f.hueOrder);
 
-    ctx.save();
-    ctx.fillStyle = f.palette.txt;
-    ctx.font = `${size}px ${MUSIC}`;
+    // A bar's margin either side of what is on screen: a beam lives inside one
+    // bar and a tie reaches no further than the next, so anything with a part
+    // on screen is inside this and gets drawn whole. The canvas clips the rest.
+    const from = f.absBeat - this.window.behind - f.beatsPerBar;
+    const to = f.absBeat + this.window.ahead + f.beatsPerBar;
+    // Only the run's own passes. The count-in before it is not music yet, and
+    // past the run's end there is nothing at all.
+    const firstPass = Math.max(0, Math.floor(from / loop));
+    const lastPass = Math.min(f.passes - 1, Math.floor(to / loop));
+
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     for (let pass = firstPass; pass <= lastPass; pass++) {
-      const origin = pass * f.loopBeats;
-      for (const r of rests) {
-        const x = xOfBeat(origin + r.beat);
-        if (x < this.gutter - 40 || x > W + 40) continue;
-        const seat = REST_SEAT[r.figure];
-        ctx.fillText(
-          REST_GLYPH[r.figure],
-          x - seat.dx * size,
-          bottomLineY - seat.step * HALF_SPACE + seat.em * size,
-        );
+      const origin = pass * loop;
+      const insts = byPass.get(pass);
+      const placed = new Map<number, Placed>();
+      if (insts) {
+        for (let i = 0; i < score.chords.length; i++) {
+          const beat = origin + score.chords[i].beat;
+          if (beat < from) continue;
+          if (beat > to) break;
+          const p = this.place(f, score.chords[i], xOfBeat(beat), sys, insts, hues, size);
+          if (p) placed.set(i, p);
+        }
+      }
+      // Lower staff first, so the upper one's ink lies over it where they meet.
+      for (let staff = sys.staves.length - 1; staff >= 0; staff--) {
+        const beams = new Set<number>();
+        for (const p of placed.values()) {
+          if (p.chord.staff !== staff) continue;
+          this.chord(f, score, p, origin, xOfBeat, size, sys);
+          if (p.chord.beam >= 0) beams.add(p.chord.beam);
+        }
+        for (const b of beams) this.beam(score.beams[b], placed, size, sys);
+        this.rests(f, score, staff, origin, from, to, xOfBeat, size, sys);
+      }
+      if (insts && f.labelMode === "degree") {
+        this.degreeRow(f, score, insts, origin, from, to, xOfBeat, hues, sys, beatPx);
       }
     }
-    ctx.restore();
   }
 
-  /** Heads, stems and beams for one staff's worth of columns. */
-  private engrave(
+  /** The frame's instances, by pass and then by place in the pattern. */
+  private instancesByPass(list: readonly NoteInstance[]): Map<number, NoteInstance[]> {
+    const c = this.byPass;
+    if (c && c.list === list && c.length === list.length) return c.map;
+    const map = new Map<number, NoteInstance[]>();
+    for (const inst of list) {
+      let row = map.get(inst.loopIndex);
+      if (!row) map.set(inst.loopIndex, (row = []));
+      row[inst.index] = inst;
+    }
+    this.byPass = { list, length: list.length, map };
+    return map;
+  }
+
+  /** Each lane's place in the hue order — what picks a note's colour. */
+  private hueIndex(order: readonly number[]): Map<number, number> {
+    if (this.hues?.order === order) return this.hues.map;
+    const map = new Map(order.map((lane, i) => [lane, i]));
+    this.hues = { order, map };
+    return map;
+  }
+
+  /** Half the width of a chord's heads: the whole note's is wider than the rest. */
+  private halfWidth(chord: ScoreChord, size: number): number {
+    return size * (chord.figure === "whole" ? WHOLE_NOTE_EM.halfWidth : NOTEHEAD_EM_HALF_WIDTH);
+  }
+
+  /**
+   * Centre x of one head of a chord whose beat is at `column`.
+   *
+   * On the column, unless the score moved it: a whole chord one head to the
+   * right where it stepped aside for the other voice, and a single head to the
+   * far side of the stem where it is the other note of a second.
+   */
+  private headX(chord: ScoreChord, head: ScoreHead, column: number, size: number): number {
+    const width = 2 * this.halfWidth(chord, size);
+    return column + (chord.shifted ? width : 0) + (head.flipped ? (chord.up ? width : -width) : 0);
+  }
+
+  /**
+   * A chord of the score, placed for one pass — or null when that pass has no
+   * instance for it, which is the far end of the parked preview and nowhere
+   * else: a running pass is spawned whole.
+   */
+  private place(
     f: LaneFrame,
-    columns: Placed[][],
+    chord: ScoreChord,
+    column: number,
+    sys: System,
+    insts: readonly NoteInstance[],
+    hues: ReadonlyMap<number, number>,
     size: number,
-    rests: readonly Rest[],
-  ): void {
-    // Beaming runs over columns, not notes: a chord of eighths beams once.
-    // The staff's own rests go in too — a beam stops at a silence.
-    const groups = beamGroups(
-      columns.map((c) => ({
-        beat: c[0].inst.beat,
-        figure: c[0].fig.figure,
-        loop: c[0].inst.loopIndex,
-      })),
-      f.beatsPerBar,
-      rests.map((r) => r.beat),
-    );
-    const beamed = new Set<number>();
-    for (const g of groups) for (const m of g.members) beamed.add(m);
-
-    // Which way each column's stem goes. A beam is one unbroken line, so a
-    // whole group answers together off every note under it; a lone column
-    // answers for itself. Positions are each note's place on **its own**
-    // staff (`local`), so the two hands of a grand staff decide separately.
-    const up = new Map<number, boolean>();
-    for (const g of groups) {
-      const dir = stemsUp(g.members.flatMap((m) => columns[m].map((n) => n.local)));
-      for (const m of g.members) up.set(m, dir);
-    }
-    for (let i = 0; i < columns.length; i++) {
-      if (!up.has(i)) up.set(i, stemsUp(columns[i].map((n) => n.local)));
-    }
-
-    for (let i = 0; i < columns.length; i++) {
-      const col = columns[i];
-      if (!col.some((n) => n.visible)) continue;
-      for (const n of col) {
-        this.highlight(f, n);
-        this.ledgers(n);
-        this.accidental(n, size);
-      }
-      if (!beamed.has(i)) this.column(col, size, up.get(i) ?? true);
-      for (const n of col) if (n.fig.dotted) this.dot(n, size);
-    }
-
-    for (const g of groups) {
-      const cols = g.members.map((m) => columns[m]);
-      // Drawn whole if any part of it is on screen; the canvas clips the rest,
-      // which is what keeps a beam entering from the edge intact.
-      if (!cols.some((c) => c.some((n) => n.visible))) continue;
-      this.beamGroup(cols, g.beams, size, up.get(g.members[0]) ?? true);
-    }
-  }
-
-  /**
-   * One column of heads, and the stem and flag that belong to it.
-   *
-   * Everything but the whole note is **assembled** now, where a lone note used
-   * to take the font's composed glyph. The glyphs are stem-up only, so using
-   * them meant a note high on the staff kept a stem climbing away from it
-   * while the chord beside it had a short drawn one — two paths that disagreed
-   * about both the direction and the length of the same thing. `STEM_EM_LEN`
-   * and `FLAG_EM_TIP` are read off those glyphs, so the assembled note is the
-   * glyph's twin and there is one path left.
-   */
-  private column(col: Placed[], size: number, up: boolean): void {
-    const ctx = this.ctx;
-    const figure = col[0].fig.figure;
-    if (figure === "whole") {
-      // The one figure still taken from the font: it has no stem, so nothing
-      // to point, and its head is a good deal wider than a stemmed one — a
-      // difference the glyph carries and the drawn ellipse does not.
-      ctx.font = `${size}px ${MUSIC}`;
-      for (const n of col) {
-        ctx.fillStyle = n.ink;
-        ctx.fillText(
-          GLYPH.whole,
-          n.x - this.headHalfWidth(size, "whole"),
-          n.y + NOTEHEAD_EM_CENTRE * size,
-        );
-      }
-      return;
-    }
-    for (const n of col) this.head(n, size);
-    this.stem(col, size, up);
-    const flags = FIGURE_BEAMS[figure];
-    if (flags > 0) this.flag(col, size, up, flags);
-  }
-
-  /** A flag, hung off the stem's tip — mirrored about it when the stem is down. */
-  private flag(col: Placed[], size: number, up: boolean, flags: number): void {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.fillStyle = col[0].ink;
-    ctx.font = `${size}px ${MUSIC}`;
-    // The flag's ink starts at its own pen, so the pen goes on the stem's
-    // outer edge — the side the flag curls away from.
-    const x = this.stemX(col, size, up) - STEM_W / 2;
-    const tip = this.stemTip(col, size, up);
-    if (up) {
-      ctx.fillText(FLAG[flags], x, tip + FLAG_EM_TIP * size);
-    } else {
-      // Flipping about the tip puts the flag's attachment on the stem's
-      // bottom and curls it back up, which is the down-stem shape.
-      ctx.translate(0, tip);
-      ctx.scale(1, -1);
-      ctx.fillText(FLAG[flags], x, FLAG_EM_TIP * size);
-    }
-    ctx.restore();
-  }
-
-  /**
-   * A bare notehead. Hollow for a half or longer, filled below that — the
-   * distinction notation carries the value in.
-   *
-   * An ellipse rather than a glyph, which §1.4.2 allows for exactly this
-   * case: the font's stemmed glyphs bring their own stem, and a chord or a
-   * beamed group needs the head without one.
-   */
-  private head(n: Placed, size: number): void {
-    const ctx = this.ctx;
-    // The glyph's own head, measured: half a staff space tall and
-    // `NOTEHEAD_EM_HALF_WIDTH` either side. Fudged multiples of the staff
-    // space drew it 3% wide and 5% short of the glyph beside it.
-    const rx = size * NOTEHEAD_EM_HALF_WIDTH;
-    const ry = HALF_SPACE;
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(n.x, n.y, rx, ry, -0.32, 0, Math.PI * 2);
-    const hollow = n.fig.figure === "whole" || n.fig.figure === "half";
-    if (hollow) {
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = n.ink;
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = n.ink;
-      ctx.fill();
-    }
-    ctx.restore();
-    void size;
-  }
-
-  /** One stem for a column, from its lowest head past its highest. */
-  /**
-   * The degree row under the staff (handoff 11 §1.2).
-   *
-   * A notehead is 17px of solid ink and carries no text, so unlike the roll
-   * there is nowhere to put the label *inside* it. It goes on its own line
-   * below the staff and above the keyboard, which is also where Hooktheory
-   * puts its numerals.
-   *
-   * Centred on `x`, which is the notehead's centre and not the glyph's ink —
-   * an eighth note's flag reaches right, and centring on ink would put the
-   * digit several pixels off a note whose head is exactly where a quarter's
-   * would be.
-   *
-   * A chord shares one x, so its digits are set side by side and the group is
-   * centred on the column. The frames do not draw that case; a single note is
-   * unaffected, and stacking them was not an option in a one-line row.
-   */
-  /**
-   * Where the degree row sits, given how far below the staff this lesson goes.
-   *
-   * Off the *lesson's* lowest note, not the lowest one on screen: the row must
-   * hold still while the music scrolls past it, and a row that jumped whenever
-   * a low note came into view would be worse than one sitting on a notehead.
-   */
-  private degreeRowY(f: LaneFrame, sys: System): number {
-    const base = sys.grand ? sys.bassBottom : sys.trebleBottom;
-    const lowest = f.hueOrder[0];
-    if (lowest === undefined) return base + DEGREE_DROP;
-    // In the staff the lowest note actually sits on — on a grand staff that is
-    // the bass one, where the same note needs far fewer ledgers, so the row
-    // barely has to give at all.
-    return (
-      base +
-      degreeRowDrop(
-        sys.localOf(spell(lowest, f.keyFifths).step),
-        HALF_SPACE,
-        DEGREE_DROP,
-        DEGREE_CLEAR,
-        DEGREE_SIZE,
-      )
-    );
-  }
-
-  private degreeRow(f: LaneFrame, cols: Placed[][], y: number): void {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.font = `700 ${DEGREE_SIZE}px ${MONO}`;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    for (const col of cols) {
-      if (!col[0].visible) continue;
-      // Low note first, so a chord reads bottom-up the way the staff does.
-      const sorted = [...col].sort((a, b) => a.step - b.step);
-      const parts = sorted.map((n) => ({
-        text: degreeLabel(n.inst.lane, f.keyFifths),
-        // The note's own hue, walked toward the paper's opposite until it is
-        // readable — a dimmed instrument tint on staff paper fails outright.
-        ink: readableInk(hueOf(f.palette, f.instrument, n.laneIndex).full, f.theme, f.palette.lane),
-      }));
-      const widths = parts.map((q) => ctx.measureText(q.text).width);
-      const total = widths.reduce((a, b) => a + b, 0) + DEGREE_GAP * (parts.length - 1);
-      let x = col[0].x - total / 2;
-      parts.forEach((q, i) => {
-        ctx.fillStyle = q.ink;
-        ctx.fillText(q.text, x, y);
-        x += widths[i] + DEGREE_GAP;
+  ): Placed | null {
+    const heads: PlacedHead[] = [];
+    for (const h of chord.heads) {
+      const inst = insts[h.note];
+      if (!inst) return null;
+      heads.push({
+        inst,
+        x: this.headX(chord, h, column, size),
+        y: sys.y(chord.staff, h.step),
+        ink: noteInk(f, inst, hues.get(inst.lane) ?? 0),
       });
     }
-    ctx.restore();
+    const half = this.halfWidth(chord, size);
+    return {
+      chord,
+      column,
+      x: column + (chord.shifted ? 2 * half : 0),
+      half,
+      heads,
+      // The stem leaves the chord at the head it starts from, and wears its ink.
+      ink: heads[chord.up ? 0 : heads.length - 1].ink,
+    };
+  }
+
+  /** One chord: its heads, and everything that hangs off them but a beam. */
+  private chord(
+    f: LaneFrame,
+    score: Score,
+    p: Placed,
+    origin: number,
+    xOfBeat: (b: number) => number,
+    size: number,
+    sys: System,
+  ): void {
+    const ctx = this.ctx;
+    const c = p.chord;
+    const heads = c.heads;
+
+    for (let i = 0; i < heads.length; i++) {
+      const g = p.heads[i];
+      // The highlight is for the strike. The rest of a tied note is held, not
+      // played, and the playhead passing it is not a moment to mark.
+      if (c.struck) this.highlight(f, g);
+      this.ledgers(heads[i].step, g, c.staff, sys);
+      this.accidental(heads[i], g, p, size);
+    }
+
+    if (c.figure === "whole") {
+      // The one figure taken from the font — see `WHOLE_NOTE`.
+      ctx.font = `${size}px ${MUSIC}`;
+      for (const g of p.heads) {
+        ctx.fillStyle = g.ink;
+        ctx.fillText(WHOLE_NOTE, g.x - WHOLE_NOTE_EM.dx * size, g.y + NOTEHEAD_EM_CENTRE * size);
+      }
+    } else {
+      for (const g of p.heads) this.head(g, size, c.figure === "half");
+      // A beamed chord's stem ends on its beam, which only the whole group
+      // can place — `beam` draws those.
+      if (c.beam < 0) {
+        const tip = this.tipOf(
+          p.heads.map((g) => g.y),
+          size,
+          c.up,
+          0,
+          sys.y(c.staff, MIDDLE_LINE_STEP),
+        );
+        this.stem(p, tip, size);
+        const flags = FIGURE_BEAMS[c.figure];
+        if (flags > 0) this.flag(p, tip, size, flags);
+      }
+    }
+
+    for (let i = 0; i < heads.length; i++) {
+      const h = heads[i];
+      const g = p.heads[i];
+      if (h.dot !== null) this.dot(p, g.ink, sys.y(c.staff, h.dot));
+      if (h.tieTo >= 0) {
+        // To the same note's head in the chord it is tied on to. That chord is
+        // placed from the score and not from the frame: a tie that starts on
+        // screen is drawn whether or not its far end is.
+        const next = score.chords[h.tieTo];
+        const far = next.heads.find((x) => x.note === h.note);
+        if (!far) continue;
+        const farX = this.headX(next, far, xOfBeat(origin + next.beat), size);
+        this.tie(p, g, farX - this.halfWidth(next, size), h.tieUp);
+      }
+    }
   }
 
   /**
-   * The stem runs from the head at its own end of the column to the tip: a
-   * chord's stem spans all its heads and then stands the full length clear of
-   * the outermost one.
+   * A bare notehead. Hollow for a half note, filled below that — the
+   * distinction notation carries the value in.
+   *
+   * An ellipse rather than a glyph, which §1.4.2 allows for exactly this case:
+   * the font's stemmed glyphs bring their own stem, and it only ever points
+   * up. The glyph's own head, measured: half a staff space tall and
+   * `NOTEHEAD_EM_HALF_WIDTH` either side.
    */
-  private stem(col: Placed[], size: number, up: boolean): void {
-    if (col[0].fig.figure === "whole") return; // a whole note has no stem
+  private head(g: PlacedHead, size: number, hollow: boolean): void {
     const ctx = this.ctx;
-    const tip = this.stemTip(col, size, up);
-    const foot = up ? Math.max(...col.map((n) => n.y)) : Math.min(...col.map((n) => n.y));
-    ctx.fillStyle = col[0].ink;
-    ctx.fillRect(
-      this.stemX(col, size, up) - STEM_W / 2,
-      Math.min(tip, foot),
-      STEM_W,
-      Math.abs(foot - tip),
-    );
+    ctx.beginPath();
+    ctx.ellipse(g.x, g.y, size * NOTEHEAD_EM_HALF_WIDTH, HALF_SPACE, -0.32, 0, Math.PI * 2);
+    if (hollow) {
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = g.ink;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = g.ink;
+      ctx.fill();
+    }
   }
 
-  /** The free end of a column's stem, a full stem clear of the outermost head. */
-  private stemTip(col: Placed[], size: number, up: boolean): number {
-    return this.tipOf(
-      col.map((n) => n.y),
-      size,
-      up,
-    );
+  /**
+   * Where a stem stands: on the right edge of the heads when it points up and
+   * on the left when it points down. The side it leaves the head on is part of
+   * the convention, not a detail, and a down-stem on the right reads as a
+   * mistake.
+   *
+   * **The one place that offset lives.** Two copies is what came apart before:
+   * the beam kept its own, which tracked something else, and every beamed stem
+   * stood 2.3px clear of the head it belonged to.
+   */
+  private stemX(p: Placed, size: number): number {
+    return p.x + (p.chord.up ? 1 : -1) * size * NOTEHEAD_EM_HALF_WIDTH;
+  }
+
+  /** A chord's stem, from the head it starts at to `tip`. */
+  private stem(p: Placed, tip: number, size: number): void {
+    const ctx = this.ctx;
+    // An up-stem rises out of the lowest head and a down-stem falls from the
+    // highest; the others are passed on the way.
+    const foot = p.chord.up
+      ? Math.max(...p.heads.map((g) => g.y))
+      : Math.min(...p.heads.map((g) => g.y));
+    ctx.fillStyle = p.ink;
+    ctx.fillRect(this.stemX(p, size) - STEM_W / 2, Math.min(tip, foot), STEM_W, Math.abs(foot - tip));
   }
 
   /**
@@ -1056,188 +1251,366 @@ export class SheetStaff implements LaneRenderer {
    * got three and a half spaces plus a fifth, a beamed group spanning an
    * octave got three and a half plus an octave, and on a grand staff those
    * stems and their beams sprawled out of the staff and into the gap, where
-   * they tangled with the other hand's ledger lines. That is what "it still
-   * looks really bad" was: not the spacing, which measures within a tenth of a
-   * space of the printed score, but every stem being half again too long.
+   * they tangled with the other hand's ledger lines.
    *
-   * The clamp is the other half of the rule: a chord wider than a stem is
-   * long still needs its stem to pass the far head, so it grows to
-   * `STEM_MIN_PAST` beyond it and no further.
+   * Two things can make it longer. A chord wider than a stem is long still
+   * needs its stem to pass the far head, so it grows to `STEM_MIN_PAST` beyond
+   * it. And a stem from far outside the staff **reaches the middle line**
+   * (`middle`), as every engraved one does — a note four ledger lines up with a
+   * stem ending in mid-air above the staff reads as belonging to nothing.
+   *
+   * `reserve` is ink that will sit *inside* the tip — a beam stack. Without it
+   * the clamp measures to the stem's end and the beam then grows back toward
+   * the notehead, so a thick beam eats the clearance it was supposed to keep:
+   * at one space past the head a 0.55-space beam leaves 0.45 of visible stem.
+   * Reserving its thickness keeps the clear stem the same whatever the beam
+   * weighs.
    */
   private tipOf(
     heads: readonly number[],
     size: number,
     up: boolean,
-    reserve = 0,
+    reserve: number,
+    middle: number,
   ): number {
     const len = STEM_EM_LEN * size;
     const top = Math.min(...heads);
     const bottom = Math.max(...heads);
-    // `reserve` is ink that will sit *inside* the tip — the beam stack. Without
-    // it the clamp measures to the stem's end and the beam then grows back
-    // toward the notehead, so a thick beam eats the clearance it was supposed
-    // to keep: at one space past the head a 0.55-space beam leaves 0.45 of
-    // visible stem. Reserving its thickness keeps the clear stem the same
-    // whatever the beam weighs.
     const past = STEM_MIN_PAST + reserve;
-    return up ? Math.min(bottom - len, top - past) : Math.max(top + len, bottom + past);
+    return up
+      ? Math.min(bottom - len, top - past, middle)
+      : Math.max(top + len, bottom + past, middle);
   }
 
-  /**
-   * Where a stem attaches to a drawn head — its right edge, and nothing else.
-   *
-   * The head's own half-width, the same measured number `head` draws with.
-   * Two copies of this offset is what came apart: `beamGroup` kept its own
-   * `headHalfWidth(size) * 0.92`, which tracked the *glyph* seating rather
-   * than the head, and when that seating became per-figure the stems in every
-   * beamed group stood 2.3px clear of the heads they belonged to. One
-   * function, read by both callers, is what keeps them touching.
-   */
-  private stemX(col: Placed[], size: number, up: boolean): number {
-    // An up-stem rises from the head's right edge and a down-stem falls from
-    // its left — the side it leaves the head on is part of the convention,
-    // not a detail, and a down-stem on the right reads as a mistake.
-    return col[0].x + (up ? 1 : -1) * size * NOTEHEAD_EM_HALF_WIDTH;
-  }
-
-  /**
-   * A beamed run: bare heads, one stem each, and a beam per subdivision
-   * (§1.4.2). The font's stemmed glyphs carry their own flags and can never be
-   * used inside a group, so this is assembled from parts — the notation set
-   * catalogued under handoff 12's frames is the reference for every figure,
-   * and it draws beams even though the trainer staff beside it happens to
-   * hold no group short enough to need one.
-   *
-   * The whole group takes **one** direction, decided by its own outermost
-   * note, and the beam sits on the far side of the heads from them: above for
-   * stems up, below for stems down. Beams after the first stack back *toward*
-   * the heads, so the outermost beam is always the one the stems reach.
-   */
-  private beamGroup(columns: Placed[][], beams: number, size: number, up: boolean): void {
-    if (columns.length < 2) return;
+  /** A flag, hung off the stem's tip — mirrored about it when the stem is down. */
+  private flag(p: Placed, tip: number, size: number, flags: number): void {
     const ctx = this.ctx;
-
-    // Every stem in a group ends on the same beam line: a full stem clear of
-    // the outermost head in the group, on the side the stems point.
-    // The whole stack has to clear the nearest head, not just the first beam.
-    const stack = BEAM_H + (beams - 1) * BEAM_GAP;
-    const beamY = this.tipOf(columns.flat().map((n) => n.y), size, up, stack);
-
-    for (const col of columns) {
-      for (const n of col) this.head(n, size);
-      const foot = up ? Math.max(...col.map((n) => n.y)) : Math.min(...col.map((n) => n.y));
-      ctx.fillStyle = col[0].ink;
-      ctx.fillRect(
-        this.stemX(col, size, up) - STEM_W / 2,
-        Math.min(beamY, foot),
-        STEM_W,
-        Math.abs(foot - beamY),
-      );
+    ctx.save();
+    ctx.fillStyle = p.ink;
+    ctx.font = `${size}px ${MUSIC}`;
+    // The flag's ink starts at its own pen, so the pen goes on the stem's
+    // outer edge — the side the flag curls away from.
+    const x = this.stemX(p, size) - STEM_W / 2;
+    if (p.chord.up) {
+      ctx.fillText(FLAG[flags], x, tip + FLAG_EM_TIP * size);
+    } else {
+      // Flipping about the tip puts the flag's attachment on the stem's
+      // bottom and curls it back up, which is the down-stem shape.
+      ctx.translate(0, tip);
+      ctx.scale(1, -1);
+      ctx.fillText(FLAG[flags], x, FLAG_EM_TIP * size);
     }
+    ctx.restore();
+  }
 
-    /** The top of beam `b`, counting outward-in from the stems' tips. */
-    const beamTop = (b: number) => (up ? beamY + b * BEAM_GAP : beamY - b * BEAM_GAP - BEAM_H);
+  /**
+   * A beamed run: one stem each, ending on a shared line, and the strokes the
+   * score lists across them (§1.4.2 — the font has no beam, so it is
+   * assembled).
+   *
+   * The whole group takes **one** direction and the beam sits on the far side
+   * of the heads from them: above for stems up, below for stems down. Strokes
+   * after the first stack back *toward* the heads, so the outermost is always
+   * the one the stems reach.
+   */
+  private beam(beam: ScoreBeam, placed: ReadonlyMap<number, Placed>, size: number, sys: System): void {
+    const members: Placed[] = [];
+    for (const i of beam.chords) {
+      const p = placed.get(i);
+      // Part of it lies outside what this pass is drawing, so all of it is off
+      // screen: the margin in `music` is a whole bar, and a beam fits in one.
+      if (!p) return;
+      members.push(p);
+    }
+    const ctx = this.ctx;
+    const up = beam.up;
+    // Every stem ends on the same line, a full stem clear of the group's
+    // outermost head — and the whole stack has to clear the nearest one, not
+    // just the first stroke.
+    const stack = BEAM_H + (beam.depth - 1) * BEAM_GAP;
+    const line = this.tipOf(
+      members.flatMap((p) => p.heads.map((g) => g.y)),
+      size,
+      up,
+      stack,
+      sys.y(members[0].chord.staff, MIDDLE_LINE_STEP),
+    );
+    for (const p of members) this.stem(p, line, size);
 
-    const x0 = this.stemX(columns[0], size, up) - STEM_W / 2;
-    const x1 = this.stemX(columns[columns.length - 1], size, up) + STEM_W / 2;
-    ctx.fillStyle = columns[0][0].ink;
-    for (let b = 0; b < beams; b++) ctx.fillRect(x0, beamTop(b), x1 - x0, BEAM_H);
-
-    // A broken group — a dotted eighth against a sixteenth — gets a
-    // half-length stub on the stem carrying the extra beam (§1.4.2).
-    for (let i = 0; i < columns.length; i++) {
-      const extra = FIGURE_BEAMS[columns[i][0].fig.figure] - beams;
-      for (let b = 0; b < extra; b++) {
-        const sx = this.stemX(columns[i], size, up);
-        const back = i > 0;
-        ctx.fillStyle = columns[i][0].ink;
-        ctx.fillRect(back ? sx - BEAM_STUB : sx, beamTop(beams + b), BEAM_STUB, BEAM_H);
+    /** The top of the stroke at `level`, counting inwards from the stems' tips. */
+    const top = (level: number) => (up ? line + level * BEAM_GAP : line - level * BEAM_GAP - BEAM_H);
+    ctx.fillStyle = members[0].ink;
+    for (const s of beam.strokes) {
+      const x0 = this.stemX(members[s.from], size);
+      if (s.stub === 0) {
+        const x1 = this.stemX(members[s.to], size);
+        ctx.fillRect(x0 - STEM_W / 2, top(s.level), x1 - x0 + STEM_W, BEAM_H);
+      } else {
+        // A note with more beams than its neighbours: a half-length stub on
+        // its own stem, pointing the way the score says (§1.4.2).
+        ctx.fillRect(s.stub > 0 ? x0 : x0 - BEAM_STUB, top(s.level), BEAM_STUB, BEAM_H);
       }
     }
   }
 
-  /** Absolute beat of an instance, which is what the x axis is ruled in. */
-  private absBeatOf(inst: NoteInstance, f: LaneFrame): number {
-    // `beat` is within the loop; the trainer spawns one instance per repeat,
-    // and its `time` already carries the repeat. Convert back through the
-    // clock so the two axes cannot disagree.
-    return f.absBeat + (inst.time - f.now) / f.secPerBeat;
-  }
-
-  /** Half the notehead's width, for centring the glyph on its beat. */
   /**
-   * How far to shift a glyph left so its *notehead* lands on `n.x`.
+   * One staff's rests for one pass of the pattern.
    *
-   * Per figure, not one value for all: a whole note's head is 0.414em wide and
-   * sits further into the glyph box than a stemmed head does. This used to be
-   * a single fudged 0.13em, which put every glyph-drawn note about 5px right
-   * of where the bare heads in a chord or a beamed group were being drawn —
-   * the two paths disagreed about the same beat. Handoff 11 §1.2 names the
-   * constant and warns against deriving it from ink bounds; a flag would drag
-   * the answer several pixels right.
+   * Placed from the pattern beat like the barlines rather than from a note
+   * instance, because a rest is not a note: nothing spawns it, nothing scores
+   * it, and it has no rating to wear. It takes `palette.txt` for the same
+   * reason — a silence is notation, never a result, so it stays outside the
+   * two colour languages entirely. The other hand's silences, in a one-hand
+   * step, are that hand's and take its ink: a staff of faint notes with
+   * black rests among them read as two parts.
    */
-  private headHalfWidth(size: number, figure: Figure = "quarter"): number {
-    return size * noteheadDx(figure);
+  private rests(
+    f: LaneFrame,
+    score: Score,
+    staff: number,
+    origin: number,
+    from: number,
+    to: number,
+    xOfBeat: (b: number) => number,
+    size: number,
+    sys: System,
+  ): void {
+    const ctx = this.ctx;
+    ctx.font = `${size}px ${MUSIC}`;
+    for (const r of score.rests) {
+      if (r.staff !== staff) continue;
+      const beat = origin + r.beat;
+      if (beat < from || beat > to) continue;
+      const seat = REST_SEAT[r.figure];
+      ctx.fillStyle = r.accompaniment ? f.palette.otherHand : f.palette.txt;
+      // A bar's rest sits in the middle of its bar, not on its first beat: it
+      // says the whole bar is silent, and nothing happens on the downbeat.
+      const x = xOfBeat(r.wholeBar ? beat + f.beatsPerBar / 2 : beat);
+      ctx.fillText(
+        REST_GLYPH[r.figure],
+        x - seat.dx * size,
+        sys.y(staff, seat.step + r.shift) + seat.em * size,
+      );
+    }
   }
 
-  private highlight(f: LaneFrame, n: Placed): void {
-    // The note under the playhead, before it has been judged.
-    if (n.inst.resolved) return;
-    const dt = Math.abs(n.inst.time - f.now);
-    if (dt > f.secPerBeat * 0.25) return;
+  /**
+   * The degree row under the staff (handoff 11 §1.2).
+   *
+   * A notehead is 17px of solid ink and carries no text, so unlike the roll
+   * there is nowhere to put the label *inside* it. It goes on its own line
+   * below the staff and above the keyboard, which is also where Hooktheory
+   * puts its numerals.
+   *
+   * **What the row says is the score's** (`Score.degrees`): one group per
+   * struck beat, each degree once, as the staff above spells it. Here it is
+   * only set — centred on the beat's column, a chord's digits side by side
+   * (the frames do not draw that case, and stacking them was not an option in
+   * a one-line row), each in the hue of the note it is named for.
+   *
+   * The row's place is the system's (`System.degreeRow`): pushed clear of the
+   * lesson's lowest note, and holding still while the music scrolls. Its type
+   * and spacing are the lesson's too (`degreeSetting`).
+   */
+  private degreeRow(
+    f: LaneFrame,
+    score: Score,
+    insts: readonly NoteInstance[],
+    origin: number,
+    from: number,
+    to: number,
+    xOfBeat: (b: number) => number,
+    hues: ReadonlyMap<number, number>,
+    sys: System,
+    beatPx: number,
+  ): void {
+    const ctx = this.ctx;
+    const { size, gap } = this.degreeSetting(score, beatPx);
+    ctx.save();
+    ctx.font = `700 ${size}px ${MONO}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (const group of score.degrees) {
+      const beat = origin + group.beat;
+      if (beat < from) continue;
+      if (beat > to) break;
+      // Past the far end of the parked preview nothing is drawn — `place`.
+      if (group.parts.some((q) => !insts[q.note])) continue;
+      const widths = group.parts.map((q) => ctx.measureText(q.label).width);
+      const total = widths.reduce((a, b) => a + b, 0) + gap * (group.parts.length - 1);
+      let x = xOfBeat(beat) - total / 2;
+      group.parts.forEach((q, i) => {
+        const inst = insts[q.note];
+        // The note's own hue, walked toward the paper's opposite until it is
+        // readable — a dimmed instrument tint on staff paper fails outright.
+        // A degree only the other hand strikes is that hand's, and as faint.
+        ctx.fillStyle = inst.accompaniment
+          ? f.palette.otherHand
+          : readableInk(
+              hueOf(f.palette, f.instrument, hues.get(inst.lane) ?? 0).full,
+              f.theme,
+              f.palette.lane,
+            );
+        ctx.fillText(q.label, x, sys.degreeRow);
+        x += widths[i] + gap;
+      });
+    }
+    ctx.restore();
+  }
+
+  /**
+   * The row's type size and the gap between a chord's digits, for a score at
+   * a zoom: the design's, unless this lesson's chords stand too close for it
+   * (`degreeRowFit`). Worked out once — the row is one setting throughout.
+   */
+  private degreeSetting(score: Score, beatPx: number): DegreeSetting {
+    const ctx = this.ctx;
+    // One character's width, asked for each time: the face is a webfont, and a
+    // figure measured off its fallback must not outlive the fallback.
+    ctx.font = `700 ${DEGREE_SIZE}px ${MONO}`;
+    const advance = ctx.measureText("0").width / DEGREE_SIZE;
+    const c = this.degrees;
+    if (c && c.score === score && c.beatPx === beatPx && c.advance === advance) return c.setting;
+    const setting = degreeRowFit(
+      score.degrees.map((g) => ({
+        beat: g.beat,
+        count: g.parts.length,
+        chars: g.parts.reduce((n, q) => n + q.label.length, 0),
+      })),
+      score.loopBeats,
+      beatPx,
+      advance,
+      { size: DEGREE_SIZE, gap: DEGREE_GAP },
+      DEGREE_LEAST,
+    );
+    this.degrees = { score, beatPx, advance, setting };
+    return setting;
+  }
+
+  /**
+   * The note under the playhead, before it has been judged — a note to
+   * strike, so never one of the other hand's, which the app plays.
+   */
+  private highlight(f: LaneFrame, g: PlacedHead): void {
+    if (g.inst.resolved || g.inst.accompaniment) return;
+    if (Math.abs(g.inst.time - f.now) > f.secPerBeat * 0.25) return;
     const ctx = this.ctx;
     ctx.globalAlpha = HIGHLIGHT_ALPHA;
-    ctx.fillStyle = n.ink;
+    ctx.fillStyle = g.ink;
     ctx.beginPath();
-    ctx.arc(n.x, n.y, HIGHLIGHT_R, 0, Math.PI * 2);
+    ctx.arc(g.x, g.y, HIGHLIGHT_R, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
 
-  private ledgers(n: Placed): void {
+  /** The ledger lines a head needs, each centred on the head itself. */
+  private ledgers(step: number, g: PlacedHead, staff: number, sys: System): void {
     const ctx = this.ctx;
-    ctx.fillStyle = n.ink;
-    for (const s of ledgerSteps(n.local)) {
-      const y = n.y + (n.local - s) * HALF_SPACE;
-      ctx.fillRect(n.x - LEDGER_LEN / 2, y - LEDGER_W / 2, LEDGER_LEN, LEDGER_W);
+    ctx.fillStyle = g.ink;
+    for (const s of ledgerSteps(step)) {
+      ctx.fillRect(g.x - LEDGER_LEN / 2, sys.y(staff, s) - LEDGER_W / 2, LEDGER_LEN, LEDGER_W);
     }
   }
 
-  private accidental(n: Placed, size: number): void {
-    if (!n.accidental) return;
+  /**
+   * A head's accidental, left of the column in the place the score gave it.
+   *
+   * Left of the **column**, not of the head: a voice that stepped aside still
+   * writes its accidental before everything struck at that beat. A down-stem
+   * chord with a second in it has a head left of its stem, and the accidentals
+   * clear that one too.
+   */
+  private accidental(h: ScoreHead, g: PlacedHead, p: Placed, size: number): void {
+    if (!h.accidental) return;
     const ctx = this.ctx;
     const accSize = size * ACCIDENTAL_SCALE;
-    ctx.fillStyle = n.ink;
+    ctx.fillStyle = g.ink;
     ctx.font = `${accSize}px ${MUSIC}`;
     ctx.fillText(
-      ACCIDENTAL[n.accidental],
-      n.x - SPACE * 1.5,
-      n.y + ACCIDENTAL_EM_CENTRE[n.accidental] * accSize,
+      ACCIDENTAL[h.accidental],
+      p.column - this.accidentalReach(p.chord, p.half, h.accidentalColumn),
+      g.y + ACCIDENTAL_EM_CENTRE[h.accidental] * accSize,
     );
   }
 
   /**
-   * The augmentation dot. `U+1D16D` is a combining mark with no advance width
-   * and cannot be positioned, so it is drawn (§1.4.1). On a line it lifts into
-   * the space above, which is where an engraver puts it.
+   * How far left of its beat's column the accidental in column `column` of a
+   * chord puts its pen. One function for where it is drawn and for what has
+   * to stand clear of it (`barEdges`).
    */
-  private dot(n: Placed, size: number): void {
-    // A dot on a line is unreadable, so it goes in the space above — which is
-    // also why it is placed off the head's edge rather than its centre.
-    const onLine = ((n.step % 2) + 2) % 2 === 0;
+  private accidentalReach(chord: ScoreChord, half: number, column: number): number {
+    const leftmost = !chord.up && chord.heads.some((x) => x.flipped) ? 2 * half : 0;
+    return leftmost + ACCIDENTAL_X + column * ACCIDENTAL_COLUMN;
+  }
+
+  /**
+   * Where a chord's augmentation dots stand, right of its beat's column: clear
+   * of its rightmost head, which for an up-stem chord with a second in it is
+   * the flipped one.
+   */
+  private dotReach(chord: ScoreChord, half: number): number {
+    const rightmost = chord.up && chord.heads.some((x) => x.flipped) ? 2 * half : 0;
+    return (chord.shifted ? 2 * half : 0) + half + rightmost + DOT_CLEAR + DOT_R;
+  }
+
+  /** The same, on the canvas. */
+  private dotX(p: Placed): number {
+    return p.column + this.dotReach(p.chord, p.half);
+  }
+
+  /**
+   * An augmentation dot, in the space the score put it in. `U+1D16D` is a
+   * combining mark with no advance width and cannot be positioned, so it is
+   * drawn (§1.4.1).
+   */
+  private dot(p: Placed, ink: string, y: number): void {
     const ctx = this.ctx;
-    ctx.fillStyle = n.ink;
+    ctx.fillStyle = ink;
     ctx.beginPath();
-    ctx.arc(
-      n.x + size * NOTEHEAD_EM_HALF_WIDTH + DOT_CLEAR + DOT_R,
-      n.y - (onLine ? HALF_SPACE : 0),
-      DOT_R,
-      0,
-      Math.PI * 2,
-    );
+    ctx.arc(this.dotX(p), y, DOT_R, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  /** A tie from a head to `toX`, the near edge of the head it is held on to. */
+  private tie(p: Placed, g: PlacedHead, toX: number, up: boolean): void {
+    const span = this.tieSpan(p.chord, g.x - p.column, p.half, toX - p.column);
+    if (!span) return;
+    const x0 = p.column + span.x0;
+    const w = span.w;
+    const x1 = x0 + w;
+    const ctx = this.ctx;
+    const d = up ? -1 : 1;
+    const y = g.y + d * TIE_RISE;
+    const bow = this.tieBow(w);
+    ctx.fillStyle = g.ink;
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.bezierCurveTo(x0 + w * 0.3, y + d * (bow + TIE_SWELL), x1 - w * 0.3, y + d * (bow + TIE_SWELL), x1, y);
+    ctx.bezierCurveTo(x1 - w * 0.3, y + d * bow, x0 + w * 0.3, y + d * bow, x0, y);
+    ctx.fill();
+  }
+
+  /**
+   * Where a tie starts and how long it is, from its chord's column: from just
+   * past the head — past the chord's dots when it has them, so the curve
+   * starts in the open — to just short of `to`, the near edge of the head it
+   * is held on to. Null where there is no room to draw one.
+   */
+  private tieSpan(
+    chord: ScoreChord,
+    headX: number,
+    half: number,
+    to: number,
+  ): { x0: number; w: number } | null {
+    const x0 = (chord.dotted ? this.dotReach(chord, half) + DOT_R : headX + half) + TIE_GAP;
+    const w = to - TIE_GAP - x0;
+    return w < TIE_GAP ? null : { x0, w };
+  }
+
+  /** How far a tie of this length bows: longer ties bow further, up to a point. */
+  private tieBow(w: number): number {
+    return Math.min(TIE_BOW_MAX, TIE_BOW_MIN + w * TIE_BOW_RATE);
+  }
 }
 
 /**

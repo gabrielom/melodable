@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
 import { ref, watch } from "vue";
-import type { InstrumentType } from "@/engine/types";
 import type { Theme } from "@/engine/theme";
 import { clampLatency } from "@/engine/calibration";
+import { authoredKey } from "@/engine/lesson-edit";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -65,9 +65,8 @@ export type ColourMode = "all" | "results" | "mono";
 export type NoteLabel = "note" | "degree";
 
 /**
- * The subset of settings we persist across launches (Tauri store, M3).
- * `instrument` is intentionally absent — from M5 the active view follows the
- * restored lesson's instrument, so persisting it separately would conflict.
+ * What is persisted across launches (the Tauri store). Which instrument is on
+ * screen is not a setting: the view follows the current lesson's.
  */
 interface SettingsSnapshot {
   theme: Theme;
@@ -89,8 +88,6 @@ interface SettingsSnapshot {
   colourMode?: ColourMode | "targets";
   noteLabel?: NoteLabel;
   keyOverride?: number | null;
-  pianoLow: number;
-  pianoHigh: number;
   latencyMs: number;
   /** The MIDI input picked by hand, by name; null after Disconnect. */
   midiDevice?: string | null;
@@ -126,15 +123,22 @@ export function busLevelsFrom(
   guideNow: number,
   metronomeNow: number,
 ): { guide: number; metronome: number } {
-  const level = (v: unknown, fallback: number) => (typeof v === "number" ? v : fallback);
-  const guide = level(saved.volGuide, guideNow);
-  const metronome = level(saved.volMetronome, metronomeNow);
+  const guide = busLevel(saved.volGuide, guideNow);
+  const metronome = busLevel(saved.volMetronome, metronomeNow);
   if (typeof saved.metronome !== "boolean") return { guide, metronome };
   return { guide: 0, metronome: saved.metronome ? metronome : 0 };
 }
 
+/**
+ * A stored fader level, or `fallback` when the store holds none. Brought
+ * inside 0..1: a fader cannot show anything else, and a gain above 1 is a
+ * bus louder than the app can otherwise be made.
+ */
+export function busLevel(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback;
+}
+
 export const useSettings = defineStore("settings", () => {
-  const instrument = ref<InstrumentType>("pads");
   /**
    * Dark (Maschine chassis) or light (one flat Ableton grey). Follows the OS
    * on first run, then whatever the player last chose.
@@ -188,10 +192,6 @@ export const useSettings = defineStore("settings", () => {
    */
   const keyOverride = ref<number | null>(null);
 
-  /** Fallback piano range (C3..C6) when a lesson has no notes to frame. */
-  const pianoLow = ref(48);
-  const pianoHigh = ref(84);
-
   /**
    * Timing calibration: milliseconds subtracted from every hardware strike
    * before it is graded (M7). Positive means the rig makes you play late —
@@ -213,10 +213,6 @@ export const useSettings = defineStore("settings", () => {
   /** True once persisted values have been loaded (or confirmed absent). */
   const hydrated = ref(false);
 
-  function setInstrument(i: InstrumentType) {
-    instrument.value = i;
-  }
-
   // Hydrate from the Tauri store (no-op / undefined in the browser).
   void persistGet<SettingsSnapshot>("settings").then((saved) => {
     if (saved) {
@@ -224,18 +220,26 @@ export const useSettings = defineStore("settings", () => {
       // A store written before the split has one level; seed all three from
       // it so an upgrade does not silently reset the player's volume.
       if (typeof saved.volume === "number") {
-        volNotes.value = saved.volume;
-        volGuide.value = saved.volume;
-        volMetronome.value = saved.volume;
+        const all = busLevel(saved.volume, volNotes.value);
+        volNotes.value = all;
+        volGuide.value = all;
+        volMetronome.value = all;
       }
-      if (typeof saved.volNotes === "number") volNotes.value = saved.volNotes;
+      volNotes.value = busLevel(saved.volNotes, volNotes.value);
       const levels = busLevelsFrom(saved, volGuide.value, volMetronome.value);
       volGuide.value = levels.guide;
       volMetronome.value = levels.metronome;
-      if (saved.soundOutput) soundOutput.value = saved.soundOutput;
+      // Each of these is one of a few words, and only those words are taken:
+      // the store is a file, and a value nothing here knows would be handed
+      // to a renderer or the audio gate as though it meant something.
+      if (saved.soundOutput === "internal" || saved.soundOutput === "external") {
+        soundOutput.value = saved.soundOutput;
+      }
       if (typeof saved.monitorOpen === "boolean") monitorOpen.value = saved.monitorOpen;
-      if (saved.padLayout) padLayout.value = saved.padLayout;
-      if (saved.laneOrientation) laneOrientation.value = saved.laneOrientation;
+      if (saved.padLayout === "4x4" || saved.padLayout === "2x8") padLayout.value = saved.padLayout;
+      if (saved.laneOrientation === "vertical" || saved.laneOrientation === "horizontal") {
+        laneOrientation.value = saved.laneOrientation;
+      }
       if (saved.laneMode === "roll" || saved.laneMode === "sheet") laneMode.value = saved.laneMode;
       // The two-state toggle this replaced maps straight onto the ends of
       // the new three, so an upgrade keeps whatever was chosen.
@@ -249,11 +253,10 @@ export const useSettings = defineStore("settings", () => {
         colourMode.value = saved.colourMode;
       }
       if (saved.noteLabel === "note" || saved.noteLabel === "degree") noteLabel.value = saved.noteLabel;
-      if (typeof saved.keyOverride === "number" || saved.keyOverride === null) {
-        keyOverride.value = saved.keyOverride;
-      }
-      if (typeof saved.pianoLow === "number") pianoLow.value = saved.pianoLow;
-      if (typeof saved.pianoHigh === "number") pianoHigh.value = saved.pianoHigh;
+      // A key is fifths from seven flats to seven sharps (`authoredKey`); a
+      // number outside that names no signature, and the staff would be asked
+      // to draw one.
+      keyOverride.value = authoredKey({ key: saved.keyOverride ?? undefined });
       if (typeof saved.latencyMs === "number") latencyMs.value = clampLatency(saved.latencyMs);
       if (typeof saved.midiDevice === "string" || saved.midiDevice === null) midiDevice.value = saved.midiDevice;
     }
@@ -263,32 +266,44 @@ export const useSettings = defineStore("settings", () => {
   // Persist on change. Guarded so the async hydrate above doesn't get
   // clobbered by an initial write before it lands.
   watch(
-    [theme, volNotes, volGuide, volMetronome, soundOutput, monitorOpen, padLayout, laneOrientation, laneMode, colourMode, noteLabel, keyOverride, pianoLow, pianoHigh, latencyMs, midiDevice],
+    [
+      theme,
+      volNotes,
+      volGuide,
+      volMetronome,
+      soundOutput,
+      monitorOpen,
+      padLayout,
+      laneOrientation,
+      laneMode,
+      colourMode,
+      noteLabel,
+      keyOverride,
+      latencyMs,
+      midiDevice,
+    ],
     () => {
-    if (!hydrated.value) return;
-    void persistSet("settings", {
-      theme: theme.value,
-      volNotes: volNotes.value,
-      volGuide: volGuide.value,
-      volMetronome: volMetronome.value,
-      soundOutput: soundOutput.value,
-      monitorOpen: monitorOpen.value,
-      padLayout: padLayout.value,
-      laneOrientation: laneOrientation.value,
-      laneMode: laneMode.value,
-      colourMode: colourMode.value,
-      noteLabel: noteLabel.value,
-      keyOverride: keyOverride.value,
-      pianoLow: pianoLow.value,
-      pianoHigh: pianoHigh.value,
-      latencyMs: latencyMs.value,
-      midiDevice: midiDevice.value,
-    } satisfies SettingsSnapshot);
+      if (!hydrated.value) return;
+      void persistSet("settings", {
+        theme: theme.value,
+        volNotes: volNotes.value,
+        volGuide: volGuide.value,
+        volMetronome: volMetronome.value,
+        soundOutput: soundOutput.value,
+        monitorOpen: monitorOpen.value,
+        padLayout: padLayout.value,
+        laneOrientation: laneOrientation.value,
+        laneMode: laneMode.value,
+        colourMode: colourMode.value,
+        noteLabel: noteLabel.value,
+        keyOverride: keyOverride.value,
+        latencyMs: latencyMs.value,
+        midiDevice: midiDevice.value,
+      } satisfies SettingsSnapshot);
     },
   );
 
   return {
-    instrument,
     theme,
     volNotes,
     volGuide,
@@ -301,11 +316,8 @@ export const useSettings = defineStore("settings", () => {
     colourMode,
     noteLabel,
     keyOverride,
-    pianoLow,
-    pianoHigh,
     latencyMs,
     midiDevice,
     hydrated,
-    setInstrument,
   };
 });

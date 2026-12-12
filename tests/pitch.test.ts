@@ -3,11 +3,18 @@ import {
   keyGeometry,
   isWhiteKey,
   noteName,
-  pitchLetter,
   countWhiteKeys,
   normalizeRange,
 } from "../src/engine/pitch";
-import { noteToPad, looksLikeDrums, padPosition, PADS, PAD_KEY_MAP } from "../src/engine/gm";
+import {
+  noteToPad,
+  padLaneOf,
+  looksLikeDrums,
+  padPosition,
+  PADS,
+  PAD_KEY_MAP,
+  PAD_TO_NOTE,
+} from "../src/engine/gm";
 
 describe("piano key geometry", () => {
   const W = 20; // white key width
@@ -73,10 +80,40 @@ describe("GM drum mapping", () => {
     expect(noteToPad(21)).toBeNull();
   });
 
+  it("never plays a pad with a note that is only numbered like one", () => {
+    // A pads lesson's lanes are pad indexes, and so were the sixteen lowest
+    // notes of the range: note 12, an octave of C nobody mapped, was the kick.
+    expect(padLaneOf(36)).toBe(12);
+    const lanes = new Set<number>();
+    for (let note = 0; note < 128; note++) {
+      const lane = padLaneOf(note);
+      const pad = noteToPad(note);
+      if (pad !== null) expect(lane, `note ${note}`).toBe(pad);
+      else {
+        expect(lane, `note ${note}`).toBeLessThan(0);
+        expect(lanes.has(lane), `note ${note}`).toBe(false);
+        lanes.add(lane);
+      }
+    }
+  });
+
   it("detects drum clips", () => {
     expect(looksLikeDrums([36, 38, 42, 42, 36])).toBe(true);
     expect(looksLikeDrums([60, 62, 64, 65])).toBe(false);
     expect(looksLikeDrums([60, 62], 9)).toBe(true); // channel 10
+    // every note the map knows counts, the shaker at 82 included
+    expect(looksLikeDrums([82, 82, 82, 60])).toBe(true);
+  });
+
+  it("gives every pad a note of its own that routes back to it", () => {
+    // Tom Lo said 45, which the map sends to Tom Mid: clicked on screen, the
+    // monitor logged a note that hardware sending it would have lit another
+    // pad with.
+    PADS.forEach((pad, i) => {
+      expect(noteToPad(pad.outNote), pad.name).toBe(i);
+      expect(PAD_TO_NOTE[i], pad.name).toBe(pad.outNote);
+    });
+    expect(new Set(PADS.map((p) => p.outNote)).size).toBe(PADS.length);
   });
 });
 
@@ -123,18 +160,11 @@ describe("pad positions", () => {
   });
 });
 
-describe("pitchLetter", () => {
-  it("names the pitch class without the octave", () => {
-    expect(pitchLetter(60)).toBe("C"); // C4
-    expect(pitchLetter(72)).toBe("C"); // C5 — same letter, different octave
-    expect(pitchLetter(61)).toBe("C#");
-    expect(pitchLetter(71)).toBe("B");
-  });
-
-  it("agrees with noteName minus the octave", () => {
-    for (let n = 21; n <= 108; n++) {
-      expect(noteName(n).startsWith(pitchLetter(n))).toBe(true);
-      expect(noteName(n).slice(pitchLetter(n).length)).toMatch(/^-?\d+$/);
-    }
+describe("noteName", () => {
+  it("names a bare MIDI number, in sharps, with middle C as C4", () => {
+    expect(noteName(60)).toBe("C4");
+    expect(noteName(61)).toBe("C#4");
+    expect(noteName(71)).toBe("B4");
+    expect(noteName(21)).toBe("A0");
   });
 });

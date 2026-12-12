@@ -8,6 +8,7 @@
  * material itself and are not editable here.
  */
 
+import { keySignatureFor } from "./notation";
 import type { Lesson } from "./types";
 import { TEMPO_MAX, TEMPO_MIN } from "./types";
 
@@ -38,9 +39,48 @@ export function authoredKey(lesson: Pick<Lesson, "key">): number | null {
   return isKey(lesson.key) ? lesson.key : null;
 }
 
+/**
+ * The key a lesson is read in before anything on the bar overrides it: the
+ * one set in edit mode, else the one its own notes are in (`keySignatureFor`).
+ *
+ * One function because three places asked — the trainer, the home card and
+ * the song picker — and two of them had come to ask slightly different
+ * questions (the lesson's notes, and its targets after doubled notes were
+ * merged), which could name one clip two ways on two screens.
+ */
+export function lessonKey(lesson: Pick<Lesson, "key" | "notes">): number {
+  return authoredKey(lesson) ?? derivedKey(lesson);
+}
+
+/**
+ * The key a lesson's own notes are in — what `AUTO` hands the key back to on
+ * a card in edit mode, whatever is set by hand at the moment.
+ */
+export function derivedKey(lesson: Pick<Lesson, "notes">): number {
+  return keySignatureFor(lesson.notes.map((n) => n.pitch));
+}
+
 /** A tempo the transport can play, as a whole number inside the one range. */
 export function clampTempo(bpm: number): number {
   return Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, Math.round(bpm)));
+}
+
+/**
+ * The tempo typed into a field, or null when the field holds nothing a tempo
+ * can be read from.
+ *
+ * A field left blank is not a request for the slowest tempo there is, and
+ * that is what it was: `Number("")` is 0, which the clamp brings up to
+ * `TEMPO_MIN`, so clearing a card's tempo and clicking away set the lesson to
+ * 40 BPM. The import dialog passed its field through with no check at all — a
+ * clip could enter the library at 999 BPM, or at no tempo, and a lesson with
+ * no tempo is dropped by `isUsableLesson` on the next launch.
+ */
+export function tempoFromText(text: string): number | null {
+  const t = text.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? clampTempo(n) : null;
 }
 
 /**

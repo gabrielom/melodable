@@ -38,11 +38,9 @@ export function useCalibration(audio: AudioEngine) {
   /** The finished measurement, or null until there is one. */
   const result = ref<TapSummary | null>(null);
 
-  /** Clicks counted so far, lead-in included — what the rings fill from. */
+  /** Clicks sounded so far, lead-in included. */
   const clicksPlayed = ref(0);
 
-  /** Taps still wanted. */
-  const remaining = computed(() => Math.max(0, CAL_TAPS - errors.value.length));
   /** True during the free clicks at the top, before anything counts. */
   const leadIn = computed(() => active.value && clicksPlayed.value < CAL_LEAD_CLICKS);
 
@@ -63,7 +61,9 @@ export function useCalibration(audio: AudioEngine) {
     while (gridStart + queued * CAL_PERIOD < ahead) {
       // The first of each four is accented, so the pulse has a shape to lock
       // onto rather than being an undifferentiated stream.
-      audio.click(gridStart + queued * CAL_PERIOD, queued % 4 === 0);
+      // On the test's own output, never the metronome's: that fader at zero
+      // is how the run's click is switched off, and this one has to be heard.
+      audio.click(gridStart + queued * CAL_PERIOD, queued % 4 === 0, "calibration");
       queued++;
     }
     clicksPlayed.value = Math.max(0, Math.floor((audio.now - gridStart) / CAL_PERIOD) + 1);
@@ -86,7 +86,7 @@ export function useCalibration(audio: AudioEngine) {
   function cancel(): void {
     stopTimer();
     active.value = false;
-    audio.cancelScheduled("metronome");
+    audio.cancelScheduled("calibration");
   }
 
   /**
@@ -121,8 +121,6 @@ export function useCalibration(audio: AudioEngine) {
     active,
     errors,
     result,
-    clicksPlayed,
-    remaining,
     leadIn,
     start,
     cancel,

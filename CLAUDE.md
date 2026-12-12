@@ -4,9 +4,9 @@
 
 **`build_plan.html`** in this repo is the authoritative spec — open and read it before writing code. It contains the architecture, data models, code sketches, the Melodics design study, and the M0–M7 milestone roadmap with acceptance criteria.
 
-`PadTrainer.jsx` (if present) is a **behavior reference only** — a working React prototype of the transport, scoring, and pad view. Port its *logic* into TypeScript in `src/engine/`; do not copy its React specifics or add React to this project.
+`reference-prototype.jsx` (the plan calls it `PadTrainer.jsx`) is a **behavior reference only** — a working React prototype of the transport, scoring, and pad view. Port its *logic* into TypeScript in `src/engine/`; do not copy its React specifics or add React to this project.
 
-Note where the app has **deliberately diverged from the plan**: the plan's adaptive/Auto-BPM tempo ramp was removed — tempo is set by hand on the bar's slider. `adaptive.ts` now only tracks the lesson-clear streak. Don't reintroduce automatic tempo changes.
+Note where the app has **deliberately diverged from the plan**: the plan's adaptive/Auto-BPM tempo ramp was removed — tempo is set by hand on the bar's slider. All that is left of it is one rule, `clearsLesson` in `engine/advance.ts`: which run clears a lesson. Don't reintroduce automatic tempo changes.
 
 ## How to work
 
@@ -28,7 +28,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
 ## Conventions
 
 - Vue 3 Composition API with `<script setup lang="ts">`; Pinia for state; `@/` aliases `src/`.
-- Design tokens live in **two places that must stay in step**: `src/styles.css` (CSS custom properties, for the DOM) and `src/engine/theme.ts` (the same values as data, because canvas can't read custom properties). Change one, change the other. Don't introduce a new palette. These now supersede the palette in `build_plan.html`, which predates the trainer redesign.
+- Design tokens live in **two places that must stay in step**: `src/styles.css` (CSS custom properties, for the DOM) and `src/engine/theme.ts` (the same values as data, because canvas can't read custom properties). Change one, change the other. Don't introduce a new palette. These now supersede the palette in `build_plan.html`, which predates the trainer redesign. `theme.ts` carries **only what a canvas draws** — the window, the bar and the dialogs are the DOM's alone — while `styles.css` keeps the whole sheet, including the few a canvas alone reads (`--lane`, `--grid`, `--mini-off`, `--view-fill`, `--view-edge`, `--rate-late`), because a design handoff names a token by its CSS name.
+- **What every renderer does the same way is written once**, in `views/lane-geometry.ts`: sizing the canvas (`fitCanvas`), a note's rounded box (`fillRounded`), the count-in (`paintCountIn`), the two type stacks (`MONO`, `SANS`), `noteInk`, the grid, the holds, the ribbon. Each had been copied into each renderer and the copies had begun to differ — the sheet's sizing compared the canvas's integer width with a fractional one, so on a display scaled by 1.25 or 1.5 it reallocated its canvas on every frame at most window sizes (a Mac's 1 and 2 never showed it). A change to one of these is checked by drawing fixed frames through all four canvases and comparing them with what they drew before, pixel for pixel; no unit test sees a canvas.
 - Two themes, `dark` and `light`, swapped by `data-theme` on `<html>` from `settings.theme`. Light is one flat grey, so on-states **invert** to a dark chip and every field needs the `--outline` hairline — a lighter fill reads as nothing.
 - **Two colour languages, and a note wears exactly one.** The **instrument hues** name a lane or a pitch — *what* to hit. The **rating** colours name a result — *how well*. They share no value, so a dimmed target can never be misread as a judgement. `noteInk` (`src/views/lane-geometry.ts`) is the single place that decides, and every renderer goes through it. The switch is `resolved`, not which side of the playhead a note is on: a note sitting on the playhead has no result yet. During the count-in nothing is judged, so everything shows its tint.
 - Rating colors live in the palette: `PALETTE[theme].rating[r]` (`src/engine/theme.ts`). Renderers read that, never a hardcoded rating colour.
@@ -101,6 +102,28 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   worth knowing: in a lane whose notes are closer together than twice the
   grace, no strike can ever be wrong, which is right — "completely out of time"
   has to mean completely.
+  **In a pads lesson a hardware note no pad answers to is such a strike, on a
+  lane of its own** (`padLaneOf`, `engine/gm.ts`). A pads lesson's lanes are
+  pad indexes, 0 to 15, and note numbers start at 0 as well: handed to the
+  scorer under its own number, each of the sixteen lowest notes of the range
+  *was* a pad — note 12 struck on the beat was graded as the kick (reproduced,
+  3 in 3). An unmapped note is negative now, so it is nobody's lane and still
+  wrong, and its note-off closes the same lane. `noteOn` used to call this
+  case "a no-op"; it never was.
+- **The run takes strikes from one loose window before its first beat**
+  (`inRun`, `engine/scoring.ts`), judged on the strike's own time. Nothing is
+  judged in the count-in — but the count-in, for a strike, ends where the
+  first note can first be graded, not on the beat. The gate was
+  `transport.position(now).countIn` at the moment the handler ran: a first
+  note struck even a few milliseconds early arrived while the transport still
+  said count-in and was **thrown away**, and the note it was aimed at was
+  swept as a miss a tenth of a second later. Most lessons start on their first
+  beat and about half of all strikes are early, so that was the first note of
+  roughly every other run. Reproduced in the app before it was changed (Tauri
+  bridge faked, First Chords, C4 struck 45ms early): graded 0 times in 5
+  before, 5 in 5 after. A strike in that last tenth of a second which hits
+  nothing is a wrong note like any other; anything earlier is still the
+  count-in and costs nothing.
 - **A song is lessons combined into steps, and the steps stay lessons.**
   **Edit mode — the pencil on the home bar — is where songs are made and
   unmade**, and **nothing of it is drawn on home until it is on** (the user's
@@ -134,26 +157,41 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   `MAX_ATTEMPTS` runs, so a passing run would eventually fall out of it and
   the step would quietly re-lock. `courseProgress` keeps the best
   *qualifying* run per step, and it only goes up.
-  **Qualifying means the lesson's own tempo or faster** (`qualifies`, the same
-  rule `AdvanceTracker` uses) — the user's decision. A slower run is recorded
+  **Qualifying means the lesson's own tempo or faster** (`qualifies`, which
+  `clearsLesson` asks of a run too) — the user's decision. A slower run is recorded
   in history like any other and says `PASSES COUNT AT <bpm> BPM` rather than
   a bare "try again", because the fix is different.
   **The mark is judged on the number shown** (`passes`): the summary rounds, so
   79.6% reads `80`, and refusing it beside a mark of 80 would have the screen
   arguing with itself.
+  **So is the tempo** (`shownTempo`, a tenth of a BPM, which is what the bar
+  reads and what `qualifies` compares). Ableton Link carries tempo as whole
+  microseconds a beat, so Live at 78 BPM reaches a peer as 77.99998: the bar
+  said `78.0`, the run was compared at 77.99998, and a clean run at the
+  lesson's own tempo neither cleared the lesson nor passed the step — at any
+  tempo that does not divide sixty million, which is most of them (reproduced
+  with a faked session: `Run complete — 97%` before, `Lesson cleared at 97%`
+  after). The follower's 0.01 BPM deadband hid it whenever the trainer was
+  already at the lesson's tempo, so it showed only when Live's tempo was set
+  *after* the lesson was opened. The summary's tempo is the bar's too, where
+  it used to round to a whole number and could name a tempo the run was then
+  told it had not reached.
   **Nothing is locked; 80% only marks a section complete** — the user's
   rule. The first version opened steps one at a time behind the one before;
   they asked to move between sections freely, so `StepState` is `passed |
   todo` and there is no locked state anywhere. The song's order decides one
   thing only: the **suggestion** (`suggestedStep`), the first section not yet
   complete — ringed in amber, and what the main buttons offer. Don't bring
-  gating back without asking.
+  gating back without asking. The mark is `PASS_MARK`, and every `80` the
+  screens show is `PASS_PERCENT` read off it — the captions, and the tick on
+  the picker's best bar — where each had been typed in by hand.
   **Opening a song puts its section picker up first** (`SongLightbox`, the
   user's rule): the trainer loads the suggested section behind it, any row
   plays its section, `PLAY <suggestion>` plays that one, `✕ LESSONS` goes
-  home. It comes down when a run starts any way at all — a row, Space, START
-  behind it — because `watch(playing)` clears `songMenu`; and when the view
-  leaves the trainer. **Handoff 14 (11m) made it a list**: one 38px row per
+  home. It comes down when a run starts any way at all — a row, Space, the
+  four-corner gesture — because `watch(playing)` clears `songMenu`; and when
+  the view leaves the trainer. (The bar's START is under the scrim and cannot
+  be clicked while the picker is up.) **Handoff 14 (11m) made it a list**: one 38px row per
   part — chip, length, best bar with the amber 80% tick, score, status, play
   mark — and the full song under its own rule, because five tiles already
   filled the width and rows hold eight or ten without shrinking. The summary
@@ -164,7 +202,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   bar, and past that the list scrolls while the header and buttons hold.
   That cap needs the scrim to be **flex, not grid**: a grid item in an
   auto-sized track has nothing to resolve a percentage max-height against,
-  and the sheet silently grew past the window.
+  and the sheet silently grew past the window. That list is now **pads
+  only** — a piano song gets handoff 15's two panes (next-but-one entry).
   On home a song stands where its first step would be and its steps are not
   drawn. **A song's card is its full song's card, unchanged** — no strip, no
   step count, no progress line; that was built and removed at the user's
@@ -210,6 +249,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   and clamped to `TEMPO_MIN`..`TEMPO_MAX`; key is fifths -7..7, or `AUTO`,
   which hands it back to the notes and names what it would read them as.
   The notes, bars and instrument are the material and are **not** editable.
+  **A field left holding nothing usable keeps what the card had, and is put
+  back to it** (`editName`, `editTempo`). A cleared tempo field is not a
+  number — but `Number("")` is 0, the clamp brings 0 up to `TEMPO_MIN`, and
+  so clearing the field and clicking away set the lesson to **40 BPM**
+  (reproduced in the app). `tempoFromText` is the one reading of a typed
+  tempo, and says null for a blank. The field is rewritten by hand afterwards
+  because its value is bound one way: an edit that changes nothing re-renders
+  nothing, so `999` typed over a lesson already at 240 went on reading `999`,
+  and a blanked name went on reading blank over a name that was kept.
   **An edit replaces the lesson object**, and the trainer now resets on the
   lesson's identity rather than its id — a new tempo only reaches the
   transport through `resetForLesson`, so resetting on the id alone left an
@@ -271,12 +319,34 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   decision, a position out of room is only a limit. Resizing clamps the
   *dragged edge* to the run in the handler instead, because `clampRegion`'s
   rule would haul the far edge along behind it. Whole bars throughout.
+  **The pattern a run is going round and the one the strip now selects are
+  two things**, and the trainer keeps both: `selected` is what the next Start
+  will play, `running` is the pattern the scorer was actually given, and
+  `onLane` is the run's own while one is going or held and the selection
+  otherwise. They part company whenever the region is dragged, or the button
+  pressed, during a run or over a held frame. Everything that describes *the
+  music under the playhead* — the score, the ribbon and its overrides, what
+  is played back, where a rating lands on the strip — reads the lane's;
+  reading the selection instead played the **new** region's guide and
+  other-hand notes over the old region for as long as a drag lasted, and
+  rewrote a held frame's figures from a pattern that was not the one frozen
+  on it. Parked, the lane previews `selected`: with LOOP on that is the
+  region from its first bar, where it used to show the lesson's opening bars
+  under a strip pointing somewhere else.
   Loop mode drops on a lesson change: a region is placed in *this* run's bars
   and means nothing in another's. The ribbon and the chord overrides are
   region-aware — the ribbon describes the region, since that is the pattern
   under the playhead, and an override is still stored against the *lesson's*
-  bar (`patternBarToLesson`) so it survives being looked at through a region
-  starting anywhere.
+  bar (`lessonBarOf`) so it survives being looked at through a region
+  starting anywhere. **`barsOnLane` re-keys them to the lane's bars once, and
+  whoever reads the result indexes it by the lane's own bar.** The ribbon
+  mapped it a second time, so under a region that started anywhere but a
+  pattern boundary a bar named by hand kept its dot and lost its name — the
+  block went on showing the derived chord (seen in the app: `vi` with a dot
+  before, `ii` with a dot after).
+  **A note ends with the region**, as it ends with its pattern (the sustain
+  entry below): one that starts in the region's last bar stops at the loop
+  point, and is no longer a hold if that leaves it under the floor.
   **The region is edged in `palette.accent`**, which is `--led1`, the amber the
   home screen rings a chosen card with — and the LOOP button's on-state is the
   same amber rather than the bar's usual inverted chip, so the control and the
@@ -312,6 +382,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   Verified in the browser rather than by unit test — the check is that the
   canvas fingerprints identically across seconds while held, differs from the
   parked preview, and returns to the parked one after leaving.
+  **A tempo change reaches the transport by one rule for the three states**
+  (`retune`): running, the playhead stays put and the notes are retimed;
+  parked, the transport is simply told, because the parked lane is drawn from
+  its tempo — the slider used to change `bpm` and leave the transport behind,
+  so the lead-in before the count-in (a fixed time, so a different number of
+  beats at each tempo) was drawn at the old one and the lane twitched a few
+  pixels on Start; held, the transport is left alone, because the frozen
+  frame's notes carry the times they were playing at and Link's tempo used to
+  stretch the picture under them. The next Start builds its transport from
+  `bpm` in every case.
 - **The wrong-note mark is a small dot, and it scrolls with the music.** Not a
   flash at the playhead: that would be gone before you could look at it and
   would say only *that* something was wrong, never *where*. Left in the
@@ -331,6 +411,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   clamped edge would name a note the player did not play. Sheet is never in
   that position, notation having a place for every pitch.
 - **A note can have a length.** `NoteEvent.duration` is in beats; anything under `HOLD_MIN_BEATS` is an ornament and normalised to zero by `lessonTargets`. A held note is judged twice and independently: the onset rating is unchanged and alone decides the colour, and the sustain is measured from the note's *written* onset so a late strike is not charged twice. Overholding is not an error — the fraction clamps at 1, and a hold still open at the written end closes itself, which is also what stops a controller that never sends note-off from scoring every hold as dropped. Combo breaks on a dropped hold, survives a short one. Pads carry no duration on import (a drum has decayed before you could let go), though the renderers support pad holds if a lesson authors them.
+  **A note ends with its pattern** (`endWithPattern`, applied in
+  `lessonTargets` and at a region's end in `regionTargets`). A clip's last
+  chord is often held past the clip's own last bar — played with a fermata, or
+  simply let ring; the imported Ave Maria's runs nine beats from the top of a
+  four-beat bar — and the pattern is all the run plays. Left longer than that
+  the note asked for a hold nobody could give: letting go as the run ended
+  read as `dropped` and broke the combo on the last note of a clean run, and
+  each surface drew a different note (the staff has always cut it at the
+  barline; the roll drew it running on over the next pass). One length now,
+  for the scorer, the roll and the staff.
+  **A note still down when the run ends was held** (`closeAllHolds`): it was
+  measured to the moment the run stopped, which marks a hand that never let go
+  as having let go early. With the rule above every hold has normally closed
+  itself by then; what is left is a hold whose end was fixed before a tempo
+  change brought the finish forward, `retime` leaving a sounding note alone.
 - **Everything lives in the one transport bar**, which is also the macOS titlebar (left padding clears the traffic lights). It is 34px tall with every control 20px, and stays a single row with nothing hidden. No second toolbar row, no in-stage header.
 - **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. Handoff 12 §4 names the next lever if it is ever needed: compress the colour cells from 20px to 14px (−18px) before truncating anything. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
 - The bar carries **`data-tauri-drag-region="deep"`**, not the bare attribute. Tauri's shim walks up from the clicked node and stops at the first interactive element, so controls opt out of dragging by themselves; the bare form only catches direct hits on the header, which at this density is gaps and nothing else. Anything non-interactive that hangs off the bar — the dropdowns — needs `="false"` so a click on its own chrome doesn't drag the window. `-webkit-app-region` is Electron-only and does nothing here.
@@ -345,7 +440,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   crate stays lowercase `melodable`. A *bundled* build takes its name from
   `productName` and was always right — if a built app still shows the old one,
   that is the LaunchServices cache, not the bundle.
-- **App icons**: `npm run icons` renders the PNGs full-bleed for Windows/Linux and builds `icon.icns` inset to Apple's grid (824 of 1024). macOS needs that inset or the icon renders visibly larger than every other app in the Dock; the other platforms don't. In `tauri dev` on macOS there is no `.app`, so the Dock icon comes from the icns embedded into the binary by `generate_context!` — `src-tauri/build.rs` carries a `rerun-if-changed=icons` because tauri-build doesn't emit one, and without it an icon change never recompiles and the old artwork stays baked in.
+- **App icons**: `npm run icons` renders the PNGs full-bleed for Windows/Linux and builds `icon.icns` inset to Apple's grid (824 of 1024). macOS needs that inset or the icon renders visibly larger than every other app in the Dock; the other platforms don't. In `tauri dev` on macOS there is no `.app`, so the Dock icon comes from the icns embedded into the binary by `generate_context!` — `src-tauri/build.rs` carries a `rerun-if-changed=icons` because tauri-build doesn't emit one, and without it an icon change never recompiles and the old artwork stays baked in. **`icon.ico` is not written by the script**: it is rebuilt from the same master with `tauri icon` into a scratch folder (the script's header has the command), taking that one file. **Never run `tauri icon` over `src-tauri/icons`** — its icns is full-bleed. The set it once left there (`Square*Logo.png`, `StoreLogo.png`, `icon.png`) and the root `app-icon.png` were the M0 pad-grid artwork, read by nothing (Tauri's own docs call the Store logos unused, and `icon.png` is only a fallback for a config that lists no PNG), and the README still told you to regenerate from them; they are gone.
 - **The run-history chart fills its axis at any count.** `stepFor` divides the
   number of attempts, not `MAX_ATTEMPTS`: six runs span the same width as
   twenty-eight, oldest at the left and this run hard right. It used to divide
@@ -358,8 +453,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
 - **Weakest lanes are back, on the history chart's own axis** — the user
   missed them after handoff 09 took them out, chose "beside the chart" from
   three layouts, and handoff 14 (11i) then drew that as **one figure**: a
-  620×166 SVG whose left 424 units are the run history and whose right are up
-  to `WEAKEST_LANES` (3) bars on the same `y = 132 − 1.1v` scale, with a
+  620×166 SVG whose left 372 units are the run history and whose right are up
+  to `WEAKEST_LANES` (**5** since handoff 15, was 3) bars, 24 wide on a 40
+  pitch, on the same `y = 132 − 1.1v` scale, with a
   dashed line carrying this run's score from its dot across them — a bar
   under the line fell short of the run. Lowest first, each in the lane's own
   dimmed hue (`hueOf` at its place in `hueOrder`, so it reads as that lane),
@@ -368,9 +464,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   judged on the number shown like `passes`; a clean run has none, and then
   the divider, lanes, dashed line and key go and the plot runs the **whole
   width, exactly as before**. `laneBars` and `PLOT_END` in
-  `components/run-history.ts` are the geometry, pinned in the tests. A long
-  pad name (`CLOSED HAT` is a whole bar pitch at 9px) is set smaller rather
-  than colliding — the frame's lesson is piano, so that case was ours.
+  `components/run-history.ts` are the geometry, pinned in the tests. Fewer
+  lanes keep the pitch and leave the empty slots on the right; the bars are
+  never stretched. **Draw order is bars → dashed line → words**, and each
+  value is outlined in the sheet's surface (`--gutter`, `paint-order:
+  stroke`): the line has to cross every bar to show which beat the run, and a
+  value just under the run's score would otherwise be struck through. A long
+  pad name (`CLOSED HAT` is half again the 40 pitch at 9px) is set smaller,
+  names kept 4 units apart, rather than colliding — the frames' lessons are
+  piano, so that case was ours.
   **The figures are the whole run's.** `Scorer.laneStats` is counted as notes
   resolve (`countLane`, beside `counts`, in `hit` and `sweepMisses`). The
   first version read the surviving instances at the end, and `pruneBefore`
@@ -381,7 +483,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   336px beside a panel of lanes and its type shrank with it; the figure is
   now exactly the sheet's content width — **the sheet is 668px border-box**,
   the design's 620 being a content-box figure — so every label is drawn at
-  the size written. Only the plot's end moves (424 or 614).
+  the size written. Only the plot's end moves (372 or 614).
 - **The chart's scores are on hover, and BEST is always drawn.** Hovering a
   run names its score below the dot. The pointer answers to a **strip per
   run** (`hitStrips`), halfway to each neighbour and the height of the plot —
@@ -429,6 +531,83 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   hex in dark (their question 1). Their permanent BEST badge was left out at
   first and is now built, on the user's word, on the best run rather than
   only this one.
+- **Handoff 15: a piano part is learned right hand, left hand, then both.**
+  Each part of a piano song becomes three steps; pads parts, a piano part
+  with notes in only one hand, and the full song are both hands alone
+  (`stepHandsFor`). **A part is complete when its both-hands step passes** —
+  R and L are practice, and passing both completes it even if they were
+  never played. Counting stays per part (the `2 / 5`, the stepper). Nothing
+  is locked. The suggestion is the first incomplete part at its first step
+  not yet passed (`handToPlay`), so a part already complete is never
+  suggested for its hands.
+  **Progress per step lives under `stepKey`**: the lesson id for both hands,
+  `id#R` / `id#L` for one. Both-hands keeps the bare id because that is what
+  every part score was saved under before, so old progress *is* the BOTH
+  best with no migration. **Run history is per step too** (the same key):
+  a right hand alone and both hands together are different exercises.
+  **Which hand plays which note** (`engine/hands.ts`): a clip that kept its
+  hands on two tracks or two channels says so, and the importer writes
+  `NoteEvent.hand` (`statedHands`, by mean pitch — exactly two parts, or it
+  says nothing). Otherwise the hands are **read off the music**
+  (`inferHands`, its own entry below). The handoff says middle C; no line
+  across the page is right for music whose hands move, and reading the hands
+  means a one-hand step is exactly that hand's staff.
+  **The trainer during a one-hand step** was undrawn; the user chose the
+  designer's suggestion: **the other hand is played back by the app and
+  drawn greyed, never graded.** Its notes stay in `targets`, marked
+  `accompaniment`, so the lane, staff, key, hues and range are exactly the
+  both-hands ones. The scorer never hits, misses or counts them; striking
+  one near its time is `along` — no charge, **no dot** (it is not a mistake);
+  far from any note it is wrong as ever. `noteInk` greys it
+  (`palette.otherHand`) in every colour mode, the overview strip too.
+  **That grey is fainter than any note still to be played** — the user's
+  answer to the question the first build left open. It wore `txt3`, the
+  quietest ink there was, and that is not quiet beside a *dimmed hue*:
+  against the lane bed `txt3` is 3.27:1 in dark where the dimmed hues run 1.5
+  to 2.3, so the hand nobody was playing was the loudest thing on the lane,
+  and one of the fourteen hues is a neutral grey (`stone`) it could not be
+  told from. `otherHand` is `txt3` carried 0.6 of the way to the bed
+  (`OTHER_HAND_FADE`, derived like the dimmed hues and canvas-only): half
+  way, by contrast, between the bed and the dimmed stone, about 1.5:1 from
+  each in both themes and under every dimmed hue. `tests/theme.test.ts` pins
+  both ends. On the sheet the whole of that hand takes it — stems, beams,
+  ties, accidentals, **its rests** (`ScoreRest.accompaniment`; faint notes
+  with black rests among them read as two parts) and its digits in the
+  degree row — and none of its notes is ringed at the playhead, the ring
+  being a cue to strike. The roll's letters fade with their notes, on
+  purpose. **Playback is in the guide's
+  own voice** (`playNote` at 0.4 for 0.9s, the guide bus) so a one-hand step
+  with nobody playing sounds exactly like the both-hands lesson with the
+  guide up — the user heard the first version (louder, cut to written
+  length, notes bus) as a different instrument. With the guide fader at zero
+  it moves to the notes bus, since the other hand plays regardless; a
+  one-hand *stop* cancels that bus as well, and a run that ends on its own
+  does not, so its last chord rings out. **The voice's envelope
+  is `noteEnvelope`**, which keeps peak, settle and silence in order for any
+  length: its settle point was a fixed 0.16s, and a note shorter than that
+  (a quaver at 200 BPM is 0.15s) fell silent and swelled back — Web Audio
+  plays automation in time order. That blip on every short note is what the
+  user heard as the audio "sounding odd". `schedulePlayback` also stops at
+  the run's last pass; the lookahead used to queue a second past the end.
+  With the guide fader up, a one-hand step plays **both** hands from the app
+  — the guide is your hand, the accompaniment the other — which is the guide
+  doing its job, not a duplicate. The bar's title names the hand.
+  The selected hand lives in the lessons store beside the current lesson
+  (`selectId(id, hand)`); every other way of choosing a lesson resets it.
+  **The summary after a one-hand run** says `PART C · LEFT HAND · RUN
+  COMPLETE`, flags `LEFT HAND PASSED` (only a both-hands pass says `PART C
+  COMPLETE`), and **NEXT goes to the next step** — R → L → BOTH, then the
+  next part at its first open step — both confirmed by the user.
+  **The picker for a piano song is two panes**: parts on the left (chip,
+  R/L/BOTH chips, both-hands best; choosing a row only shows its steps) and
+  the chosen part's step cards on the right, each saying what that hand
+  plays (`describeStep`: chords or single notes, how many, lowest to
+  highest). The parts list scrolls on its own past about eight parts at the
+  1050×620 floor; the steps pane holds still. **Two divergences, both
+  ours:** the steps pane heading says `PART C · 16 BARS` where the frame
+  says `BARS 29–44` — parts are separate clips and where one sits in the
+  song is not known, so a position would be a guess; and a part with one
+  hand gets no hand steps (an empty step would pass itself).
 - **Sheet is a third trainer mode, not a third instrument** (handoff 10 §1).
   `ROLL | SHEET` swaps the renderer under the same transport and scorer —
   invariant 4 still holds, and `SheetStaff` is a renderer plus a pitch→staff
@@ -438,56 +617,98 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   about a drum pad, and no percussion staff was ever drawn. Six of the seven
   built-ins are pads, so for most of the library the pair is simply absent —
   `sheetAvailable` is the gate.
-- **The bass clef appears only for music that needs it, and the threshold is
-  the ledger count, not the clef's range.** `needsBassStaff` asks for the
-  grand staff once a lesson reaches past **two ledgers either side** of the
-  treble staff — below A3 (-4) *or* above C6 (12). A melody that merely dips
-  is better read with a couple of ledger lines than split across two staves,
-  so A3 is deliberately the limit and the imported No One, which bottoms out
-  on exactly A3, stays on one staff. **The high half is not decoration**: a
-  two-hand piece whose left hand never goes low climbs off the *top* instead,
-  and the low-only rule drew a montuno spanning B3 to G6 on one staff with
-  four ledgers above and three below. One guard on top: the split must leave
-  **each staff something to hold**, so music living entirely above the treble
-  staff keeps its ledgers rather than gaining an empty bass clef. Everything
-  else about a single-staff lesson is **untouched** by the grand staff: the
-  gutter is the same 92px, the clef sits at the same x, and the staff is
-  centred in the same field.
-- **Where the hands divide is derived, and middle C is only the default.**
-  `handSplit` reads the line off the music; `onBassStaff(step, split)` applies
-  it. Middle C is the textbook answer and is wrong for a great deal of real
-  music: the mambo montuno plays `G3 B3 C4 D4` in the left hand against
-  `G4 B4 C5 D5 G5` in the right, so splitting at C4 sends the left hand's own
-  C4 and D4 up onto the treble staff — a grand staff that still reads like one
-  crowded one, which is exactly what the user reported as "worse".
-  **No ledger-line argument finds the real line either**, and that is the
-  thing to understand before changing this: C4 and D4 sit perfectly
-  comfortably on the treble staff, so a cost function counting ledgers is
-  indifferent. What finds it is that the hands **sound together** — every
-  onset of that montuno is one low note against one high one, and the gap
-  between them is never crossed. Each simultaneity votes for the splits inside
-  its own widest gap, and the winner is the line the music never crosses.
-  A gap under `MIN_HAND_GAP` (a fifth) is a chord, not two hands, so a triad
-  is never split down the middle; a clip with no simultaneities is a melody
-  and keeps middle C; ties go to middle C too. Bounded to A3..G4, the band
-  both staves can still reach. Derived from the **whole lesson** and passed in
-  as `LaneFrame.staffSplit`, never recomputed per frame — a note that changed
-  staff as the music scrolled would be unreadable.
-  What is pinned in the tests is the **division**, not the number: several
-  lines separate the montuno's hands identically and which one comes back is a
-  tie-break, not a fact about the music.
-  The two staves are not one continuous ladder — E4 and A3 are four diatonic steps apart but a whole staff height
-  apart on the page — so `GRAND_STEP_OFFSET` (12 steps, E4 over G2) rebases
-  every bass note into its own staff's coordinates and *everything* under a
-  note then works there unchanged: ledgers, the accidental, the degree row's
-  collision test. The whole system is **centred as one**, so adding the bass
-  staff lifts the treble rather than pushing the music off the bottom.
+- **The staff is drawn from a score, and the score is written once**
+  (`buildScore`, `engine/score.ts`). This is the root cause behind every round
+  of "the sheet does not match the PDF": for as long as the sheet existed it
+  had **no model of the music**. Each frame it took the notes on screen and
+  re-derived, piece by piece, how each might be written — a figure per onset
+  (one, for both hands), rests from the gaps, beams from the figures,
+  accidentals from the bar so far — and every piece had its own shortcut. A
+  note held over a barline was one figure that does not fit its bar; a note
+  held under moving ones lent its length to all of them; the two hands shared
+  a rhythm; and what was drawn could change with what happened to be on
+  screen. A fix to one piece could not reach the others, which is why none of
+  them held.
+  Now the pattern on the lane is written out in the engine, as data, the way
+  an engraver would write it: per staff, chords with their figure and stem
+  direction, each head with its accidental (and the column it stands in), its
+  side of the stem, its dot's space and its tie onwards; beams with their
+  strokes and stubs; rests with their seat. **`SheetStaff` only draws it** —
+  it decides pixels and ink, never what is written. A head knows which note
+  of the pattern it stands for (`ScoreHead.note`), an instance knows the same
+  (`NoteInstance.index`), and that pair is the whole link between the page
+  and the run: the renderer lays the score over each pass on screen and inks
+  every head from its instance, through `noteInk` as before.
+  **If the staff is wrong, fix what the score says** — `tests/score.test.ts`
+  is written to be read like a page of music for that reason — and do not
+  teach the renderer another exception. The reference is the user's printed
+  Lavoe transcription: its parts A to D come out bar for bar in rhythm,
+  beams, rests, dots, ties, stems and accidentals. Their MIDI and PDF are
+  not in the repo (it is public and they are someone's transcription), so
+  the tests carry bars of it written out by hand.
+- **A staff holds one voice, and a second only where the music overlaps**
+  (`assignVoices`). Most of a piano part is one thing at a time per hand, and
+  writing that as two voices — a bass note in one, the chord after it in the
+  other, each trailing rests — is correct and unreadable. Notes struck
+  together with one length are a chord and share a stem. A second voice opens
+  only where something is held while other notes move against it, and then
+  the higher takes stems up and the lower stems down, which is the whole of
+  how a reader tells them apart. **Running into the next note by less than
+  half your own length is legato, not a second voice**: the note is written
+  at the length it was meant (`TRIM`). Two voices is all a staff gets — a
+  third length struck with two others takes the nearer one's (`MERGE`), and
+  only when both voices are truly busy is a note cut short to let the next
+  one in (`CUT`). The prices are an order, each well clear of the one below,
+  so the order is the rule and no number is tuned to a file.
+  In a bar with two voices, **a voice that sounds for under half the bar is a
+  visitor**: its notes are written and its rests are not, as a piano score
+  leaves them out. Otherwise each voice's rests sit two spaces off the middle
+  line, up or down, further where they must clear the other voice's heads; a
+  silence the two share is said once, in the usual place. Where the lower
+  voice's heads would land on the upper's, its chord steps to the right
+  (`shifted`) — except the same pitch with the same kind of head, which is
+  one head with two stems and is drawn as exactly that.
+- **Two hands, two staves; one hand, one staff** (`staffPlan`). A lesson
+  played with both hands is written on a grand staff whatever its range, the
+  right hand on the treble staff and the left on the bass, **each wherever it
+  reaches** (`staffOf`). A lesson for one hand is one line of music and keeps
+  one staff, in whichever clef asks for fewer ledger lines, the treble on a
+  tie: a melody that dips under middle C keeps the treble staff and its
+  ledgers, and a bass line or triads around F3 get a **lone bass staff**
+  rather than a ladder under the treble one. **A hand that only visits does
+  not open a staff**: one that plays in under an eighth of the clip's beats
+  (`GUEST_SHARE`) and never further than two ledger lines from the other
+  hand's staff is written there, as a second voice. The imported Ave Maria
+  arpeggio is one hand for seventy-two bars and then holds a C under its last
+  four, and a staff for that would be seventy-two bars of rests.
+  This used to be decided by range — a bass staff once the notes passed two
+  ledgers either side of the treble (`needsBassStaff`) — which is a property
+  of the notes and not of how they are played: it drew the two I Follow Rivers
+  clips, triads one hand holds between F3 and E4, as a chord torn across two
+  staves. The staves are the lesson's answer and are passed in as
+  `LaneFrame.staves`; a note never changes staff, nor a staff its clef, as the
+  music scrolls. **A strike that hit nothing has no hand**, so on two staves
+  it goes below `strayLine`, half way between where the two hands play.
+  **A note is placed on its own staff, never on one ladder.** The staves of a
+  grand staff are not diatonically continuous — E4 and A3 are four steps
+  apart but five spaces apart on the page — so `CLEF_STEP_OFFSET` (12 for
+  the bass clef, E4 over G2) rebases a note into its own staff's coordinates
+  and *everything* under it works there unchanged: ledgers, the accidental,
+  the stem's direction. The whole system is **centred as one**, so a second
+  staff lifts the first rather than pushing the music off the bottom — unless
+  the score itself would leave the field (the degree row's entry below).
+  **The staves are five spaces apart** (`GRAND_GAP`). It was four, one staff
+  height; the printed Lavoe transcription sets its staves 5.7 and 5.8 apart
+  on the systems measured, and in the middle of every bar of a montuno the
+  left hand reaches three spaces above its staff while the right hand's
+  down-stems and their beam hang under the other. At four they met.
   **A stem belongs to one staff.** Two hands strike together constantly, so
   keying a column on the beat alone made those notes one chord: a single stem
   ran from the right hand's head down through the gap into the left hand's,
-  and a beam joined them across it. `columnsOf` is now run per staff and only
-  the **degree row spans both**, because it names what is *sounding* and not
-  what is written where — a two-hand unison rightly shows both digits.
+  and a beam joined them across it. The score writes each staff on its own —
+  chords, beams, rests and accidentals all belong to one — and only the
+  **degree row spans both**, because it names what is *struck* and not what
+  is written where.
   Barlines and the playhead span the system; beat hairlines do too, which is
   why a grand staff can look "continuous" in a screenshot when the staves are
   in fact a clean `GRAND_GAP` apart. Measure before believing it.
@@ -495,6 +716,108 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   (`bassSignatureMarks`), which keeps every accidental on the staff up to six
   either way; the seventh flat lands a space under the bottom line and is left
   there, no lesson having ever derived it.
+- **A barline stands before its bar's first note; the hairline is what
+  stands on the beat.** Both used to be drawn at the bar's first beat, so
+  every barline ran straight through the note it introduces — the one thing
+  on the staff no printed page does. They are different things. A hairline is
+  **time**: on every beat, the first of the bar like any other, and the note
+  struck there is drawn on it. A barline is **notation**, and stands clear of
+  that note (`leadOf`). The distance is the page's, measured off the printed
+  Lavoe transcription (a 23.5px staff space at 300dpi): `1.23` spaces before
+  a plain notehead and `0.34` before an accidental's ink, which come to
+  nearly the same place — the accidental fits in the room a plain note
+  leaves.
+  **This staff cannot do the other half of what the page does**, which is
+  stretch the room before the line: a note is drawn where its beat is,
+  because the playhead is the grading line. So where the music before the
+  line leaves less room than that — quavers either side at the zoom's 34px —
+  the line stands **half way between the two inks** (`barlineLead`). And
+  where an accidental on the downbeat already meets the note before it, the
+  line goes down the seam between them: the least bad place for a line that
+  has to go somewhere, and the one spot where this still falls short of the
+  page. Don't fix that spot by moving a note or changing the zoom; the user
+  chose the existing spacing (`MIN_NOTE_GAP_PX`).
+  Where the ink stands either side of each barline is worked out **once per
+  score and zoom** (`barEdges`), never from what is on screen, so a line
+  keeps its place from the moment it scrolls in to the moment it leaves. A
+  flag and a tie do not hold the line off — a tie is meant to cross it — and
+  the count-in's bars, having no music, take the distance a plain note would.
+  **Where the run ends there is a final barline**, thin then thick in the
+  page's proportions (`FINAL_BAR_W`, `FINAL_BAR_GAP`); a loop region never
+  ends and has none. **Nothing is ruled after it**: there are no bars there,
+  and the staff used to go on being barred past its own last line. The
+  hairlines go on, being time. The chord ribbon's blocks stay on the beat:
+  they are time, like the hairlines.
+- **The hands are read off the music, not divided by a line** (`inferHands`).
+  The user put the printed Lavoe transcription beside the sheet and asked for
+  it "written the same way", and the parts they practise are Ableton clip
+  exports: one channel, no hands. The rule before this drew **one line across
+  the clip** (`handSplit`, voted for by the moments the hands play together).
+  No line is right for music whose hands move — that score has the left hand
+  on G4 in its mambo and the right hand on F4 in section C — and a short clip
+  gives a line less to vote with. Measured against the two-channel file with
+  its channels hidden: 24 notes in the wrong hand whole, and **12, 20 and 44**
+  when the same music is cut into four-, eight- and sixteen-bar clips. Those
+  were the notes on the wrong staff.
+  What replaced it is what a pianist reading the clip does. At every onset
+  the sounding notes are cut low/high between the hands somewhere (all in one
+  hand is also somewhere), and the reading of the **whole clip** that asks
+  least of two real hands wins, found exactly (Viterbi over the cut at each
+  moment) — so a choice early in the clip can be overturned by what comes
+  later. A hand is charged for stretching past an octave (steeply past a
+  tenth), for playing on the far side of middle C, for leaping more than an
+  octave, and for coming in or dropping out; a cut is charged for passing
+  through a gap under a fifth, which is what keeps a triad whole; and **a held
+  note stays in the hand that struck it**. On the same file: **1 note of 2122**
+  (a three-octave G at a section change, a genuine toss-up), and 0, 1 and 3
+  as clips.
+  **The constants were not fitted to that file, and that was checked**: each
+  can be halved or doubled without moving those scores, bar two — `CENTRE`,
+  which is middle C and holds from A2 up to C4, and `REACH`, which fails at
+  half an octave (and at an octave and a half gets the last note too; it is
+  left at the octave a hand actually spans, not tuned to one file). So a
+  wrong reading on a new clip is more likely a texture
+  this does not model (crossed hands, a tenor melody shared between the
+  thumbs) than a number to nudge; and a clip that states its hands is never
+  second-guessed. **A consequence to expect**: a leap of two octaves in a
+  single line goes to the other hand, so a melody with one very low note gets
+  a second staff for it — which is how it would be played.
+  `handsOf` remembers its reading per notes array (a `WeakMap`): the home
+  screen asks for every part's hands on every render, and a lesson's notes
+  are never edited in place.
+- **A note is written on its hand's staff.** The printed score's left hand
+  plays F4 in the intro and its right hand plays the same F4 in section C,
+  one on each staff — **no split line can place both**, which is the thing to
+  understand before touching this. So `targets` carry each note's hand
+  (`handsOf`: stated, else read) and `staffOf` puts `L` on the lower staff
+  wherever it reaches; the rests are split by the same answer. **A clip
+  imported before handoff 15 carries no stated hands** — it is read like any
+  other one-channel clip now, so re-importing is no longer needed to get two
+  staves, only to get the file's own hands where the reading differs.
+- **An accidental lasts until the barline**, on its own line or space and its
+  own staff (`barAccidentals`). `spell` answers one note against the
+  signature alone, so every B♮ of a C-minor bar wore its own natural — four
+  on one G7 chord bar — where the score marks the first and lets it stand.
+  Each bar starts over from the signature, so the next bar's first B♮ is
+  marked again, as printed. A note returning to the key's alteration in the
+  same bar gets its cancelling accidental. **A tied head is the same note
+  still sounding**: it shows no accidental and changes nothing that is in
+  force. Notes struck together share **columns** (`accidentalColumn`): taken
+  from the top note down, each accidental stands in the nearest column where
+  nothing nearer than a seventh already is, so a chord's sharps step out to
+  the left as on the page instead of printing on top of each other.
+- **The score is laid over the run's own passes only** (`LaneFrame.passes`).
+  The sheet once repeated the pattern's rests for every pass the window
+  touched, the count-in's included, so the piece's last bar of rests appeared
+  in the bar before its first. Nothing of the score is drawn before pass 0 or
+  after the last; a loop region's passes are `Infinity`. Within a pass, what
+  is drawn is everything within **a bar's margin** of the window: a beam lives
+  inside one bar and a tie reaches no further than the next, so anything with
+  a part on screen is drawn whole and the canvas clips the rest. The trainer
+  spawns instances a bar further ahead than the lane can see for the same
+  reason (`loopSpan`, and the parked preview's `reach`) — a note is wider
+  than its beat, and a repeat spawned only as its first beat reached the edge
+  had its first notehead and accidental pop in rather than scroll in.
 - **Three more numbers measured off Noto Music, and one of them is a bearing.**
   The bass clef is seated on the **midpoint of its two dots** (`0.6445em`) —
   the dots straddle the F line, and that is the font saying where the clef
@@ -519,14 +842,83 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   a tie going to the simpler signature. So a bare triad, which is diatonic to
   three keys, is written in the plainest of them rather than an arbitrary one,
   and **a lesson that uses only part of a scale will honestly get a smaller
-  signature**; that is the rule working, not a bug. Major and relative minor
-  share a signature, so there is no mode to guess. `spell` then places and
-  inks each note against it: bare in the key, a natural where the signature
-  would alter it, a sharp or flat outside it — which is what makes flat keys
-  spell as flats instead of the sharp equivalents the key-less pair gave them.
-  `spell(p, 0)` reproduces `staffStep`/`accidentalFor` exactly, and
-  `tests/notation.test.ts` pins that plus a full round trip over every key and
-  every pitch.
+  signature**; that is the rule working, not a bug. **One note outside the
+  scale is charged at half: the leading note of the signature's minor key**
+  (`LEADING_NOTE_COST`), because a piece in the minor raises its seventh as a
+  matter of course and that is the one accidental a signature expects to see.
+  At full price the Lavoe parts — Cm, B♭ and G7, no A of either kind — tied
+  between two flats and three and took the simpler, **a flat short of their
+  own printed score**; at nothing a bare E major triad would be read as the
+  dominant of A minor and written with a sharp on every G. Checked across the
+  fifteen reference files: three change (parts A, B and C, to the print's
+  three flats) and one more for the better (Gerudo Valley, six sharps to the
+  four of C♯ minor). Major and relative minor
+  share a signature, so there is no mode to guess. Every note is then placed
+  and inked against it: bare in the key, and outside it under one of its two
+  names — which one is the next entry.
+  **One function says what key a lesson is in** (`lessonKey`,
+  `engine/lesson-edit.ts`): the one set in edit mode, else the one read off
+  `lesson.notes`. Three places used to ask, and two asked different questions
+  (the raw notes on home, the targets in the trainer).
+- **Which name a note outside the key takes is read off the music**
+  (`spellNotes`, `engine/spelling.ts`). The staff used one rule per key —
+  sharps in a sharp key, flats in a flat one, C counted as sharp — so C major
+  wrote the B♭ of every C7 as A♯ and the A♭ of every F minor bar as G♯, and
+  three flats wrote the F♯ that leads to G as G♭. A printed score is never in
+  doubt because whoever wrote it knew the harmony; this reads the harmony off
+  the notes. **The rule is the line of fifths** (`fifthsOf`): notes that
+  belong together sit close on it and a note's two names are twelve steps
+  apart, so each bar's notes outside the key are named, together, whichever
+  way leaves the bar most compact on that line, the key itself weighing half
+  what the bar's own notes do (`KEY_SHARE`). Per bar and per pitch class, both hands at
+  once. Two things are heard besides, because harmony does not always say:
+  **a note that steps straight up a semitone as a line is a leading note**,
+  settled as one before the harmony is read and left out of it (never a note
+  struck inside a chord, and only if that is all the bar does with that key);
+  and **where a note goes once it stops recurring** (`RISE_COST`,
+  `FALL_COST`) breaks what is otherwise a dead heat, which is the only thing
+  that can name a diminished seventh. There is **no rule going down**, on
+  purpose: a minor key's leading note falls to the seventh under it in every
+  line cliché and is still G♯. With nothing to go on a note takes the key's
+  habit — ♯1 ♭3 ♯4 ♯5 ♭7 (`RAISED_DEGREES`), which is all `spell` knows and
+  what a label for a pitch on its own still gets.
+  **Checked against the print**: the two Ave Maria files come out with the
+  Bach prelude's accidentals bar for bar (F♯ 19–20, B♭ and C♯ 31–32, A♭ 35–36,
+  E♭ and F♯ 51–52 …), the Lavoe keeps its B♮ everywhere, Song of Storms gets
+  the C♯ of its A major bars and Epona's Song its E♯.
+  **Tried and taken out, so do not bring them back to fix a bar**: counting
+  notes that sound *together* a second time (a tune passing over a spread
+  chord is not the chord — it turned the Ave Maria's bar-32 C♯ into D♭);
+  holding a much-used ♯5 to its sharp name (a loop of C and F minor uses A♭
+  exactly as much as one of C minor and G7 uses B♮); a price for stepping
+  *down* a semitone; and the leading note as a price to weigh rather than a
+  note settled first. **What it cannot do**: a bar is read as one harmony, so
+  two chords far apart in one bar pull each other's notes (D♭ then G7 in three
+  flats can come out with a C♭); an augmented sixth is read as a dominant
+  seventh; a blues line G B♭ B C writes its B♭ as A♯. The file's header says
+  the same at more length, and `tests/spelling.test.ts` is written to be read
+  as bars of music.
+  **One note has one name on every surface.** The roll's letters and degrees
+  come from the same answer (`LaneFrame.spelt`, by `NoteInstance.index`). A
+  label for a *key* — on the keyboard, under a lane of the summary, at the
+  ends of a range on a home or step card — goes through `noteNameIn`: a black
+  key takes the way the lesson writes that note most (`commonSpellings`,
+  counted over every octave), or the key's habit where nothing has read the
+  music; **a white key keeps its own letter whatever is written on it**, so
+  the F key is `F4` under a bar that writes its note as E♯ and a range never
+  reads "B#3 to G5". They all said `D#` for the E♭ of a piece in three flats
+  before. **The MIDI monitor and the import sheet still say `D#`**
+  (`noteName`), deliberately: they show what a device or a file sent, before
+  there is a key to read it in.
+  **A pads lesson has no such names, and `pitchNames` is empty for one.** It
+  was not: it asked `commonSpellings` for the writing of lanes nobody had
+  spelt, which throws on the second note of a lane — inside the render that
+  puts the summary up. So the end of *every* pads run lost a render: the
+  summary came up on the next one, but the toast, and the title after a
+  lesson cleared, could be left as they were. It shipped with the spelling
+  work and nothing caught it, because every check of that work was on a piano
+  lesson. **A change to anything the summary, the picker or home reads is
+  checked on a pads lesson played to its end as well.**
 - **The `KEY` chip is the design's read-out with a way into the list added.**
   Handoff 11 §1.5 draws a plain `.field`: `gap: 5px`, `0 7px` padding, `KEY` in
   `--txt3` beside the key in `--txt`, 68.4px wide — measured off the frame. Ours
@@ -538,14 +930,28 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   which is how it came to read `KEYC maj` inside a 2px inset. One button now,
   so the whole chip inverts when the menu is open. `DEG` in the pair is spelled
   `DEGREE` in full (handoff 12 §5).
+  **The menu's `AUTO` row names what `AUTO` would give, not the key in
+  force** (`autoKey` on the bar: the key set in edit mode, else the notes';
+  `derivedKey` on a card). The bar handed it `keyFifths`, which is the key
+  after the override — so with A major set by hand the row read `AUTO · A
+  maj`, and the one row that says what you would go back to said where you
+  already were. The chord menu's `AUTO` row had the same fault and has the
+  same fix (`derivedChords`).
 - **Degree mode is a relabelling and nothing else** (handoff 11 §1). The chip
   swaps what a note is *called* — colour, geometry, the grid and every
   timing rule are the same run either way. Piano only, like the key chip and
   sheet: a degree is a statement about a scale and a drum pad is not in one.
-  `degreeOf` reads the letter out of `spell`, so the two labellings can never
-  disagree about which note they are naming. Its alteration is **not** the
-  notation accidental: it is measured against the scale's own version of that
-  degree, so an F♮ in E major is written with a natural sign and called `♭2`.
+  A degree is read off the **letter the note is written on** (`degreeAt`) —
+  the staff's own spelling in the sheet's row and in the roll, `spell`'s for a
+  pitch on its own — so the two labellings can never disagree about which
+  note they are naming: an A♭ on the staff is `6b` under it, never `5#`. Its
+  alteration is **not** the notation accidental: it is measured against the
+  scale's own version of that degree, so a G♮ in E major is written with a
+  natural sign and called `♭3`. **The keyboard's white-key column is the one
+  thing that is not a note's name** (`whiteKeyDegree`): it counts the scale
+  along the white keys, so a white key outside the key carries its own
+  letter's digit — asked as a note, E major's F♮ is E♯, the raised 1, and the
+  column would count 1 1 3 4 5 5 7.
   Roll puts the digit inside the notehead where the letter was, and a degree on
   every white key of the rotated gutter with the note name pushed to the edge
   facing the roll — the name stays because it is still the key you press.
@@ -562,14 +968,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   1.61:1 dark — so `readableInk` walks the hue toward black on light paper or
   white on dark and stops at the first step clearing 4.5:1. Smallest shift
   that works, so the hue stays recognisable.
-- **Everything under a notehead is anchored on `NOTEHEAD_EM_DX`, never on ink
-  bounds** (§1.2). An eighth note's flag reaches right, so an ink-centred label
-  lands pixels off a note whose head is exactly where a quarter's is. The whole
-  note's `0.257em` is measured off the font and matches the handoff exactly;
-  the stemmed `0.2006em` is the handoff's, corroborated against the half note.
-  `SheetStaff.headHalfWidth` was a single fudged `0.13em` before this, which
-  put every glyph-drawn note about 5px right of the bare heads a chord or a
-  beamed group draws — the two paths disagreed about the same beat.
+- **Everything is anchored on the notehead's centre, never on ink bounds**
+  (§1.2). An eighth note's flag reaches right, so an ink-centred label lands
+  pixels off a note whose head is exactly where a quarter's is. Every stemmed
+  note is assembled — a drawn head centred on its beat, a stem at `stemX`, a
+  flag at the tip — so there is **one path**, and everything else is measured
+  from the beat's column and the head's centre on it (`headX`): the ledger
+  through a head, the dot after it, the tie leaving it, the accidentals before
+  the column and the degree digits under it. The whole note is the one glyph
+  left, seated by `WHOLE_NOTE_EM`: its head's centre is `0.257em` right of
+  the pen (measured off the font; the handoff names the same figure) and its
+  half-width is `0.207em`, a good deal wider than a stemmed head's `0.1464`.
+  When lone notes were glyphs and chords were drawn, a single fudged `0.13em`
+  put every glyph note about 5px right of the bare heads beside it — two
+  paths that disagreed about the same beat, which is the reason there is one.
 - **The chord ribbon is derived, and it is a map rather than a score.**
   `chordsForLoop` costs every diatonic triad by how much of a bar it accounts
   for — a note on a chord tone counts for it, one off it counts against — and
@@ -684,9 +1096,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   function and has to go on saying that. The hit geometry is recorded by
   `paintRibbon` and read back through `LaneRenderer.ribbonBarAt`, for the same
   reason `visibleBeats` is recorded rather than recomputed: the blocks scroll,
-  so working it out again a frame later names the wrong bar. **Not designed** —
+  so working it out again a frame later names the wrong bar. The menu's head
+  names the **lesson's** bar (`lessonBarOnLane`), the one the name is kept
+  against — under a region it used to count from the region's first bar — and
+  its `AUTO` row reads `derivedChords`, the notes' own reading, which
+  `chords` is with the bars named by hand laid over it. **Not designed** —
   built in the dropdowns' existing language, like the calibration dialog, and
-  it wants drawing. Shown only
+  it wants drawing. **The ribbon names the run's own bars**
+  (`RibbonFrame.passes`): nothing in the count-in, and nothing after the last
+  pass, where it used to go on naming chords over bars with no music in them.
+  Shown only
   with degrees on, because the ribbon is the harmonic half of that reading;
   empty means **hide the strip**, never draw empty blocks (§1.5). It **never
   takes a timing colour** — history is a 3px top rule and the current bar a 2px
@@ -753,8 +1172,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   Every stem went up before this, whatever the note, which was the single
   thing that most kept the staff from reading like a piano part: the user put
   a real engraved score beside a screenshot and asked for the score.
-  The font cannot do it — `GLYPH` is stem-up — so everything but the whole
-  note is **assembled**: a bare head, a drawn stem, and a combining flag
+  The font cannot do it — its composed figures are stem-up — so everything
+  but the whole note is **assembled**: a bare head, a drawn stem, and a combining flag
   (`FLAG`, U+1D16E…) mirrored about the tip when the stem is down. The whole
   note keeps its glyph, having no stem to point and a head a good deal wider
   than a stemmed one. An up-stem leaves the head's right edge and a down-stem
@@ -783,7 +1202,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   ours is already the more generous. Every stem simply being half again too
   long was. The clamp is the other half: a chord wider than a stem is long
   still has to pass its far head, so it grows to `STEM_MIN_PAST` past it and
-  no further.
+  no further. And a stem from far outside the staff **reaches the middle
+  line**, as every engraved one does: a note four ledger lines up whose stem
+  ends in mid-air above the staff reads as belonging to nothing.
   A **single** note is unaffected either way — one head is both ends — which
   is why this survived the check that an assembled note matches the glyph.
 - **The beam's weight is the printed page's; every other rule on the staff is
@@ -813,9 +1234,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the clamp existed to keep: at one space past the head a `0.553` beam leaves
   `0.45` of visible stem, and the group reads as heads stuck to a slab. That
   is what "on no one it looked odd with the notes that were close to the
-  glyph" was. `beamGroup` passes the whole stack's depth — `BEAM_H +
-  (beams - 1) * BEAM_GAP`, so a semiquaver group clears as well as a quaver
-  one — and the clear stem is then the same whatever the beam weighs.
+  glyph" was. The beam passes the whole stack's depth — `BEAM_H +
+  (depth - 1) * BEAM_GAP`, `ScoreBeam.depth` being the most strokes on any one
+  stem, so a semiquaver group clears as well as a quaver one — and the clear
+  stem is then the same whatever the beam weighs.
+  **In two voices the direction is not the note's to choose**: the upper
+  voice's stems go up and the lower's down wherever they sit, and `stemsUp`
+  decides only for a voice alone in its bar.
 - **Beams run to the half-bar for plain eighths, and to the beat for
   everything else.** Beaming by the beat is what `beamGroups` builds, and it
   is correct — but a running quaver passage engraved that way comes out as a
@@ -832,28 +1257,71 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   how two eighths straddling beat 1 come to be beamed at all.
 - **The augmentation dot was inside its own notehead.** `DOT_GAP` was 7px from
   the head's **centre** and a head's half-width is 9.88px at this staff size.
-  It is measured off the head's right edge now (`DOT_CLEAR`). Nothing caught
-  it because a dotted figure needs an onset gap of exactly 1.5 beats and no
-  built-in lesson has one — it took a probe written for the stem work.
+  It is measured off the head's right edge now (`DOT_CLEAR`) — the rightmost
+  head's, so a chord with a second in it keeps its dots in one column.
+  Nothing caught it because a dotted figure needs an onset gap of exactly 1.5
+  beats and no built-in lesson has one — it took a probe written for the stem
+  work. **Which space a dot sits in is the score's** (`ScoreHead.dot`): a note
+  in a space keeps its dot beside it, and a note on a line takes the space
+  above — a dot on a line cannot be seen — or the one below when a
+  neighbour's is already there.
 - **The degree row's drop is derived too, and its clearance is read off the
   design's own number.** Handoff 11 §1.2 puts the row 35px below the bottom
   staff line, which is right until the music goes under the staff: A3 puts its
   notehead *centre* 34px down, a pixel off the row's centre, so the note and
   the digit naming it are drawn on top of each other. `degreeRowDrop` keeps 35
-  unless the lesson's lowest note would collide, then moves the smallest amount
-  that clears — the same trade `sheetPxPerBeat` makes. **`DEGREE_CLEAR` is
-  3.5px because that is the gap 35 already leaves at C4**, one ledger down and
-  much the commonest note under the staff; deriving it that way means every
-  lesson the design drew stays exactly where it drew them, and the built-in
-  `First Chords` bottoms out on precisely C4 and does not move. Off the
-  *lesson's* lowest note (`hueOrder[0]`), never the lowest on screen: the row
-  has to hold still while the music scrolls, and one that jumped whenever a low
-  note came into view would be worse than one sitting on a notehead.
+  unless what the score writes under the staff would collide, then moves the
+  smallest amount that clears — the same trade `sheetPxPerBeat` makes.
+  **`DEGREE_CLEAR` is 3.5px because that is the gap 35 already leaves at C4**,
+  one ledger down and much the commonest note under the staff; deriving it
+  that way means every lesson the design drew stays exactly where it drew
+  them, and the built-in `First Chords` bottoms out on precisely C4 and does
+  not move.
+  **What the row clears is the score's lowest ink, not its lowest notehead**
+  (`reach`). Once a staff could hold two voices the lower one's stems point
+  down whatever its notes are, so a held middle C under a melody hangs three
+  and a half spaces under the staff with its ties beside it, and the row sat
+  across all of it — the last four bars of the imported Ave Maria arpeggio.
+  `reach` measures everything the score writes outside its staves (heads,
+  stems and their beams, ties, accidentals, dots, rests) with the functions
+  that draw them, once per score and zoom. The price is that one low passage
+  moves the row for the whole lesson; a row that moved only while the passage
+  was on screen would be worse. Off the whole score, never what is on screen:
+  the row has to hold still while the music scrolls.
+  **The system is placed by the same measure.** Centred in the field, unless
+  the score's highest ink, its lowest or the degree row would leave it — a
+  part four ledger lines above its staff had its top notes cut off at the
+  window's floor. Then it moves the least that keeps them in
+  (`SYSTEM_MARGIN`), and where the field cannot hold everything it centres
+  what there is. A loop region is a score of its own, so the staff and the
+  row can sit a little differently in a region than in the whole lesson;
+  they never move within a run.
+- **The degree row is written by the score and set once for the lesson.**
+  `Score.degrees` is a group for every struck beat: what is struck there on
+  either staff, low to high, **each degree once**, named as the staff above
+  spells it. The row named every note until it was put beside a montuno,
+  which doubles each note at the octave in both hands: six digits on every
+  quaver, on beats 34px apart, each group printed over the next. The octave
+  is on the staff above; what the row adds is the degree, and `6 1 3` says
+  everything `6 1 3 6 1 3` did. (It reverses an earlier line here, that a
+  two-hand unison rightly shows both digits.) A degree is named for the
+  lowest note that has it — in a one-hand step, the lowest the player is
+  asked for — and wears that note's hue.
+  **How it is set is `degreeRowFit`**: the design's 12px digits 4px apart
+  wherever every beat's group stands clear of the next, which is every lesson
+  the design drew, and otherwise the least squeeze that clears — the gap
+  between a chord's digits first, down to 2px, and only then the type, down
+  to 9px. **One setting for the whole row**, off the whole pattern: digits
+  that tightened only where the music was dense would read as two kinds of
+  label. The Lavoe intro's `3 5# 7` on each quaver sets its row at about
+  10px. Past the floor the row is left to collide; nothing readable is
+  smaller. Not designed — the frames draw one digit a beat — so this wants
+  drawing like the calibration dialog does.
 - **What a note is worth on the staff comes from its written length, never
   from the gap to the next onset.** `TargetNote` carries **two** lengths:
   `duration`, which answers "is this a hold and how long must I keep it down"
   and is zeroed below `HOLD_MIN_BEATS` because a short note is not a hold; and
-  `written`, the length the clip actually carries. `engraveOnsets` reads
+  `written`, the length the clip actually carries. The score reads
   `written`.
   It used to read `duration` and fall back to the **gap** whenever that was
   zero — which is every quaver at every tempo, since the hold floor is 0.75
@@ -869,19 +1337,36 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   `lesson.notes` rather than `targets` for exactly this reason. The staff
   cannot do that, because a loop region rebases the beats, so both lengths
   travel on the target instead and neither is re-derived.
-- **Silences are drawn, and a rest belongs to a staff.** `restsFor` derives
-  them from the same `written` lengths the figures come from: the gap between
-  a note's written end and the next onset, plus anything before the first
-  onset and after the last.
+  **A length is spelled, not rounded** (`spellLength`). One figure where one
+  fits; otherwise figures tied together: cut at every barline, and inside the
+  bar the longest figure that may stand where it is (`mayStand`) — on its own
+  grid or half way between, and **never hiding a beat twice its size unless
+  it starts on one**. So a crotchet may sit across the middle of a beat pair
+  (quaver, crotchet, quaver: the montuno's own figure), but a note across the
+  half-bar is cut there and tied, because the reader needs to see beat three.
+  Before this a note held over a barline was the nearest single figure, which
+  is a different rhythm, and the bar it started in did not add up.
+  A tie runs from each head to the same note's next figure, curving away from
+  the stem, or away from the other voice when there are two. The tied figure
+  is `struck: false`: drawn, and inked from the note it continues, but not a
+  target, not in the degree row, and silent about its accidental.
+  A length no chain of figures can spell — a triplet's third of a beat —
+  still gets the single figure nearest it. **There are no tuplets**: three
+  tied fragments would misstate the rhythm worse than one approximate quaver,
+  and a bracketed 3 is not built. `mayStand` also assumes beats pair up, which
+  is 4/4 and 2/4; 3/4 is spelled legally but not always as printed.
+- **Silences are drawn, and a rest belongs to a voice on a staff.** The
+  score finds them from the same lengths the figures come from: within each
+  bar, whatever a voice's notes leave uncovered (`silenceRests` writes one
+  stretch out).
   **Per staff, never per system** — the two hands rest independently and
   constantly. In the imported Lavoe the right hand has 14 silences and the
   left 38 and almost none coincide, so one set derived from the merged onsets
-  would find only what both hands happen to share. The corollary bit on the
-  way in: on **one** staff there is no bass half to ask for, and asking
-  anyway hands `restsFor` an empty note set, which correctly answers "a bar
-  rest for every bar" — silence for a staff carrying the whole lesson.
-  `useTrainer` splits only when `needsBassStaff` says there are two staves.
-  Two engraving rules shape the decomposition and both are in `fillSilence`:
+  would find only what both hands happen to share. A staff with nothing in a
+  bar gets that bar's whole rest, **centred in the bar** rather than on its
+  first beat (`wholeBar`): it is a statement about the bar, and nothing
+  happens on the downbeat.
+  Two engraving rules shape the decomposition and both are in `silenceRests`:
   a rest **never crosses a barline**, and never crosses a metrical boundary
   coarser than itself — enforced by only placing a value on a multiple of
   itself, so a silence from beat 0.5 to 2 is a quaver rest then a crotchet
@@ -890,7 +1375,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   4/4 reaches that by the greedy fill anyway, 3/4 would not. A length no
   undotted figure can spell — a tuplet — draws **nothing**, because the
   nearest figure would misstate the rhythm.
-  **A beam stops at a rest.** `beamGroups` takes the staff's rest beats and
+  **A beam stops at a rest.** `beamGroups` takes the voice's rest beats and
   breaks a run across them, and `joinEighths` will not merge across one
   either. Without it the half-bar rule swept a beam straight over the quaver
   rest in the Lavoe's opening bar, which reads as a run of notes that is not
@@ -918,8 +1403,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   grid at all, and `sheetPxPerBeat` scales the staff so the *closest* pair of
   onsets clears `MIN_NOTE_GAP_PX`. Its closest pair is a melody note landing
   0.031 beats before the chord under it, which asks for **1090 pixels a
-  beat**: the sheet drew an empty staff and nothing else. `restsFor` and
-  `beamGroups` were wrong on the same clip for the same reason. The chord
+  beat**: the sheet drew an empty staff and nothing else. Its rests and its
+  beams were wrong on the same clip for the same reason. The chord
   ribbon's own `BEAT_TOLERANCE` is this problem solved once, locally, for one
   reader; this is it solved upstream for all of them, and the ribbon's
   workaround stays because it reads the raw notes.
@@ -956,6 +1441,59 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   The cost is that a clip played with swing or rubato is graded as though it
   were even. For a trainer that is the right way round — the exercise is to
   play in time, not to reproduce someone else's wobble.
+  **The same note twice at one beat is one note** (`lessonTargets`, after the
+  snap): a clip that doubles a note — two takes merged, or two onsets a hair
+  apart that land on one grid point — used to make two targets on one key at
+  one moment. One strike can only ever resolve one of them, so the other was
+  swept as a miss on every pass and **a perfect run could not score 100%**.
+  The twin with the longer written length is the one kept.
+- **A clip is as long as its music, and a bar is counted in quarter notes.**
+  Two things the importer (`engine/midi-file.ts`) has to decide for itself,
+  because the file does not say them the way the app needs.
+  **How many bars** (`clipBars`): up to the bar line nearest the end of the
+  last note, and never short of a bar a note starts in. Live writes a clip's
+  end-of-track where its last note stops, not where the clip does (checked
+  against Ableton's own forum and against the four exported parts, which end
+  exactly on a bar), so the length is only what the notes show — and it used
+  to be read off where they **start**. A clip whose last bar holds only the
+  rest of a note tied into it came out a bar short: a four-bar loop imported
+  as three, went round a bar early and drifted a bar against its own set on
+  every pass. *Nearest*, not next: a chord let ring a beat past its bar is a
+  hand, not another bar of music, and half a bar or more is. Read on the
+  clip's own grid, so a last note struck a hair before a bar line gets the
+  bar it was aimed at instead of landing on the pattern's end. Across the
+  fifteen reference files it changes three: the two Ave Marias go from 79
+  bars to 80 (the final chord is written out) and Song of Time from 26 to 27;
+  the Lavoe parts are untouched. **A clip already in the library keeps the
+  bars it was imported with**; import it again to get the new count.
+  **How long a bar is** (`quartersPerBar`): a beat is a quarter note
+  everywhere in this app, so a bar is as many quarters as its signature
+  holds — 6/8 is three, 12/8 six, **2/2 four**. It read 6/8 and 2/2 as two,
+  the beats a musician taps, against note times still measured in quarters:
+  every bar line after the first was in the wrong place and the count-in was
+  part of a bar. Cut time is how a great deal of salsa is written, so a chart
+  exported from a notation program came out as twice as many bars of half the
+  length. A bar that is not a whole number of quarters (7/8, 9/8) is doubled
+  until it is. **Not done, and it is a limit:** compound time is not counted
+  in its own beats — a 6/8 bar is clicked, beamed and signed as 3/4. Bars of
+  the right length are the part that cannot be done without; a dotted-quarter
+  beat would be a different beat for the transport, the scorer and the score.
+  Two parser faults went with these. **Running status is a channel message's
+  to leave behind**: a meta or sysex event was taken for it, so a file that
+  carries its status across one had the next event's data read as a meta
+  event and lost the rest of the track. **The open-note table is per track**:
+  ticks start again with each track, so a note one track never closed was
+  "ended" by a note-off in the next. And a file cut short after a delta time
+  says `Unexpected end of MIDI data` rather than throwing a `RangeError`.
+  A lesson's notes no longer carry `velocity`: the importer wrote it and
+  nothing read it.
+- **The scheduling window never opens behind the playhead**
+  (`Transport.advanceScheduler`). The caller is the frame loop, and a frame
+  loop stands still while its window is hidden or covered; the audio clock
+  does not. The first frame back used to be handed every beat that had gone
+  by, and an event scheduled in the past sounds at once — a whole gap's worth
+  of clicks and guide notes in one burst. They are skipped now. The notes of
+  the gap are still swept as misses, which is what happened to them.
 - **`MIN_NOTE_GAP_PX` is two staff spaces, and it was measured.** Taking every
   adjacent pair of note columns across the three pages of a printed piano
   transcription and normalising by its own staff space (23.7px at 300dpi):
@@ -975,11 +1513,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   a sixteenth falls 15px after its neighbour while a notehead is 19px wide.
   `sheetPxPerBeat` keeps the roll's five bars unless the lesson's closest pair
   would collide, then zooms in until it clears — so nothing is ever drawn
-  colliding and nothing zooms further than it must.
-- The **window floor stays 1052** after adding the `ROLL | SHEET` pair. It was
-  re-measured, per the rule above: the piano-plus-sheet bar fits at 1026px,
-  inside the existing floor, because the floor is set by the longest *pads*
-  title ("Syncopated Groove") and pads never show the pair.
+  colliding and nothing zooms further than it must. The pair is the closest
+  two beats **anything is drawn at** (`Score.beats`): a tied figure and a rest
+  need their room as much as an onset does.
 - **One tempo range, `TEMPO_MIN`/`TEMPO_MAX` in `engine/types.ts`, and both
   controls read it.** There were two: the transport readout clamped to 50-160
   while the import dialog offered 40-240, so a clip could enter the library at
@@ -993,6 +1529,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   bounds on the readout were a third copy of the numbers and are bound now.
   `Transport.setBpm` has never clamped and still doesn't — `applyTempo` is the
   one gate, which is what made this a single-line fault with a two-file cause.
+  **The import dialog's field was the other way past the range.** Its `min`
+  and `max` only colour a number field; nothing stopped 999 being typed, or
+  the field being cleared, and the dialog passed on whatever it held: a clip
+  joined the library at 999 BPM, and one imported with the field blank was
+  stored with no tempo at all and **dropped by `isUsableLesson` on the next
+  launch** (both reproduced). It reads the field through `tempoFromText` now
+  and falls back to the clip's own tempo.
 - **The bar's icons are SVG paths, not characters.** Volume, import and Ableton Link carry path data copied verbatim from handoff 08. They were a system glyph (`⇪`) and hand-built curves before, and that is exactly why they drifted from the drawings — a character is at the mercy of the font stack and the platform's rasteriser. **Do not substitute a font character, an emoji, an icon-set component, or rebuild the curves from `border-radius`.** They ink from `currentColor`, which `.ico` sets to `--txt2` — the same value handoff 08 names for both themes.
 - **A fader at zero is the switch; there is no `GUIDE | CLICK` pair.** Both
   were gates on *scheduling audio* and nothing else — neither touched the
@@ -1010,7 +1553,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   like — click silent if the flag was false whatever its level, guide silent
   always. That costs a returning player a guide level they never actually
   used, which is the price of not surprising them with sound.
-- **Home-bar-only controls**: the instrument switch, the Ableton Link toggle, the import button and the **MIDI device chip**. All four are decisions made *before* a run — what to play, what is plugged in, what is in the library — and the trainer bar is the one that is tight for width. Link stays joined once you start; there is simply no toggle mid-run, and the device is the same. The chip was the last one still drawn in both bars, which the Link toggle's own comment had already argued against. The connection is untouched by the move: it lives in Tauri state (invariant 5) and the port stays open across the screen change. Its LED goes with it, so **the trainer no longer reports whether a device is connected** — a run you can hear is the same fact, and the monitor is there for the detail. `openMenu` is cleared on any view change, because half the bar's menus belong to one screen and the flag also lifts the bar and suppresses every tooltip while it is set.
+- **Home-bar-only controls**: the instrument switch, the Ableton Link toggle, the import button and the **MIDI device chip**. All four are decisions made *before* a run — what to play, what is plugged in, what is in the library — and the trainer bar is the one that is tight for width. Link stays joined once you start; there is simply no toggle mid-run, and the device is the same. The chip was the last one still drawn in both bars, which the Link toggle's own comment had already argued against. The connection is untouched by the move: it lives in Tauri state (invariant 5) and the port stays open across the screen change. Its LED goes with it, so **the trainer no longer reports whether a device is connected** — a run you can hear is the same fact, and the monitor is there for the detail. `openMenu` is cleared on any view change, because half the bar's menus belong to one screen and the flag also lifts the bar and suppresses every tooltip while it is set. **The instrument on screen is the current lesson's** (`lessons.current.instrument`) and is kept nowhere else: the switch selects the first lesson of the other kind. A `settings.instrument` ref used to mirror it, kept in step by a watcher on the lesson — a second copy of one fact with nothing of its own to say, and it is gone.
 - **The MIDI device is remembered by name and reopened at launch.**
   `settings.midiDevice` holds the port picked from the menu — by name, since
   an index is only a position in today's list. `portToOpen`
@@ -1031,7 +1574,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   says Drum mode then reports on the DAW port, channel 10 — so the user's
   pads went silent in Melodable whenever Ableton was running, while the keys
   (which stay on the MIDI port) worked. Only **note on/off on channel 10**
-  from it reaches the trainer (`isDrumPadNote`): the rest of that port is the
+  from it reaches the trainer (`reachesTrainer`): the rest of that port is the
   control-surface conversation (encoders, session pads, buttons), which would
   arrive as wrong notes. **The monitor shows the port whole**, each row marked
   with a green ring rather than the amber dot, and a notice row says whether
@@ -1055,24 +1598,53 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   same gesture; the user asked for it for their Launchkey MK4, on both keys
   and pads, and for every controller. The rule is pure in
   `engine/edge-gesture.ts` and is **written in shapes, never note numbers**,
-  because no controller reports its size, octave or pad bank: the keyboard's
-  edges are two tight pairs at least an octave apart (a 25-key's sit 22
-  apart), each a **semitone or a whole tone** — the outermost keys counting
-  the black one (C C♯), or the outermost *white* keys (C D), which is where
-  the user's hand actually landed on the Launchkey: C3 D3 and B6 C7, read off
-  the MIDI monitor, refused by the first, semitone-only rule; a pad bank is
-  any four held pads whose lowest and highest are **exactly 15 apart** — a
-  sixteen-pad bank's first and last notes, which every layout puts on two of
-  its corners. The first version listed three layouts (MPC 4×4, two 2×8s)
-  and the gesture did nothing on the user's Launchkey MK4 pads: they send
-  36–51 on channel 10, but Novation's guide draws the grid only as a picture,
-  so the layouts were a guess. **The pad notes the user pressed were never
-  seen** — if the span-15 rule also fails, ask for the MIDI monitor while
-  holding the corner pads before changing it again. Holding only what every layout shares cost a little
-  precision — four held pads including the bank's two ends fire it, whatever
-  the other two — and pads are struck and let go, so four held at once is a
-  grab, not a groove.
-  **What stops it firing mid-song**: all four must land within
+  because no controller reports its octave or pad bank.
+  **The keys shape is two tight pairs whose outer notes are as far apart as
+  the keyboard is wide.** Each pair is a **semitone or a whole tone** — the
+  outermost keys counting the black one (C C♯), or the outermost *white* keys
+  (C D), which is where the user's hand actually landed on the Launchkey:
+  C3 D3 and B6 C7, read off the MIDI monitor, refused by the first,
+  semitone-only rule. **The pairs alone are not the rule, and were for too
+  long**: "two tight pairs at least an octave apart" is exactly what two
+  hands moving by step make. Play the Lavoe intro with any legato and bar 4
+  holds D4 and F5 while E♭4 and G5 go down — a semitone below, a whole tone
+  above — and the run stopped there on every pass and started again four bars
+  later, which the user reported as *"when I hit certain keys on the piano at
+  the same time it stops and starts the song"*. Reproduced by playing their
+  own clip through the rule before anything was changed; no tightening of the
+  pairs fixes it. What separates the gesture from music is *where on the
+  keyboard* it is: two notes as far apart as the keyboard is wide can only be
+  its first and last key, in any octave it is shifted to.
+  **So the width is what has to be known, and it is a floor.** It must be one
+  keyboards are made in (`KEYBOARD_SIZES` — a 17-semitone grab is no
+  keyboard), and at least the width already known (`keySpan`): read off the
+  port's name where it carries a key count (`keySpanFromName`, "Launchkey MK4
+  49 MIDI Out" → 48) and raised by every keys gesture taken, because a grab
+  can be narrower than the keyboard by coincidence and never wider. A grab
+  wider than was thought is therefore *taken* and learned from. **The width
+  is kept for the sitting and never stored** — a stored figure goes stale the
+  day another keyboard turns up under the same port name, and one too wide
+  would refuse that keyboard's real corners for ever; relearning costs one
+  grab. What is left open is narrow: with a name that says nothing, before
+  the first real grab, a coincidence of *exactly* a keyboard's width (two,
+  three or four octaves, say) still fires. A keyboard of a size not in the
+  list cannot make the gesture until the size is added.
+  `EdgeWatcher` is the gesture followed through a sitting — what is held,
+  what has been acted on, the width — and `App.vue` only feeds it note-ons
+  and note-offs and resets it when the device changes (the held notes lived
+  in `App.vue` before and were never cleared on a disconnect).
+  **A pad bank** is any four held pads whose lowest and highest are **exactly
+  15 apart** — a sixteen-pad bank's first and last notes, which every layout
+  puts on two of its corners. The first version listed three layouts (MPC
+  4×4, two 2×8s) and the gesture did nothing on the user's Launchkey MK4
+  pads: they send 36–51 on channel 10, but Novation's guide draws the grid
+  only as a picture, so the layouts were a guess. **The pad notes the user
+  pressed were never seen** — if the span-15 rule also fails, ask for the
+  MIDI monitor while holding the corner pads before changing it again.
+  Holding only what every layout shares cost a little precision — four held
+  pads including the bank's two ends fire it, whatever the other two — and
+  pads are struck and let go, so four held at once is a grab, not a groove.
+  **What else stops it firing mid-song**: all four must land within
   `GESTURE_WINDOW` (1.5s) with nothing else struck in it still held, and the
   pad shape counts only from pads — channel 10 or a pads lesson — because a
   doubled minor triad on the keys *is* the 4×4 shape. It fires once per grab and
@@ -1084,11 +1656,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   reported the gesture "not working"; a two-handed grab that sets one pair
   down before the other can take longer, and since only held notes count the
   width costs nothing. **Every recognised gesture logs a `corners` row in the
-  MIDI monitor**, acted on or not — so a failure can be split into "the
-  notes never arrived", "they arrived and were not recognised" (read their
-  numbers and channels off the rows above) and "recognised, but not where
-  Space works" (on home, say). Verified with MIDI faked through the Tauri
-  bridge, not yet on the user's hardware.
+  MIDI monitor**, acted on or not, **and a corner-shaped grab that was not
+  taken logs why** (`corners not taken · 36 semitones across, this keyboard's
+  edge keys are 48 apart`, only for grabs at least as wide as the smallest
+  keyboard) — so a failure can be split into "the notes never arrived", "they
+  arrived and were not recognised" (read their numbers and channels off the
+  rows above, and the reason off the notice), and "recognised, but not where
+  Space works" (on home, say). Verified by unit test, by playing all fifteen
+  of the user's reference MIDI files through the watcher at several legato
+  lengths (no gesture fires in any), and in the app with MIDI faked through
+  the Tauri bridge — **not yet on the user's hardware**.
 - **The computer keyboard is a piano, and a text field outranks it.**
   `PIANO_KEY_MAP` claims fifteen letters (`a`-`l` on the home row, the black
   keys above) on a **window-wide** listener, and its `preventDefault` swallows
@@ -1103,6 +1680,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the body's `user-select: none`, so a field's text can be selected and
   replaced. **Test a field by typing into it** — the combine flow shipped with
   a check that read the auto-filled name and never typed a key.
+  **A key still down when the window loses the keyboard is let go**
+  (`onWindowBlur`): cmd-tab away with a note held and its key-up goes to the
+  other app, so the note stayed lit and the key's next press was taken for a
+  repeat and swallowed.
+- **A key is let go by whatever pressed it, and lit before the audio is asked
+  for.** Two faults with one shape — a key shown down that nothing was
+  holding, or up under a finger. The on-screen keyboard released a key on
+  every `pointerleave`, pressed or not, so moving the mouse across it **let
+  go of notes held on the controller**: the key went dark and its hold ended
+  in the scorer (32 keys held, 31 after the mouse crossed one — reproduced).
+  `PianoKeyboard` now keeps the keys its own pointer pressed and releases only
+  those. And `noteOn` lit the key *after* `await ensureAudio()`: the first
+  strike of a sitting waits for the audio to start, so a note let go while it
+  waited was lit after its own release and stayed lit. The key is lit first
+  now; the sound and the strike still follow the audio.
 - **Bar tooltips are `data-tip`, never `title`.** WKWebView's native tooltip is not dependable in the titlebar — late, often absent, sometimes a flash — so `BarTooltip.vue` draws them from one delegated listener. A control opts in by carrying the attribute. **Do not leave `title` on the same element**: the platform would draw its own on top, which is the thing being replaced. `data-tip` is a tooltip and not a name, so a glyph-only button still needs its own `aria-label`. Dialogs and the monitor keep plain `title` — they are ordinary page content and behave normally.
 - Don't add code for a future milestone "while you're there". If something is unused today, it doesn't belong in the tree.
 
@@ -1209,7 +1801,12 @@ thing measured is the gap between click and strike. **Taps are fed
 `rawHitTime`, not `hardwareHitTime`** — applying the offset under test would
 report only its residual. `settings.latencyMs` is then subtracted from every
 *hardware* strike; a mouse click or a computer key carries no offset, having no
-rig to cancel.
+rig to cancel. **The test's click has an output of its own** (`Output`,
+`CALIBRATION_LEVEL` in `engine/audio.ts`), which no fader reaches. It went out
+through the metronome's bus, and that fader at zero is the only switch the
+run's click has — so anyone taking the beat from their DAW ran the tap test
+in silence, rings counting and no click (measured at the speakers: nothing
+with the fader at zero, the same level as at 90 now).
 
 **Persistence.** Settings, last lesson and per-lesson history already persisted;
 M7 added `latencyMs` and, the real gap, **imported clips**. They used to live
@@ -1218,11 +1815,26 @@ existed. `src/engine/library.ts` validates what comes back out of the store —
 a lesson with no notes does not fail at the store, it fails three screens later
 inside the scorer. Invariant 7 still holds: no `localStorage`.
 
-The plan's "streaks, a session log" were **not** built. `AdvanceTracker` resets
-every `play()` and clears at a streak of one, so persisting it would persist a
-number that is always zero; a session log nothing reads is dead weight. Say so
-rather than building either — and if a streak is wanted, it needs a reason to
-exist first.
+**Everything read back from the store is checked, not only the lessons.** The
+store is a file: an older build wrote it and nothing stops it being edited.
+Lessons go through `isUsableLesson` (a note before beat 0, or with a length
+that is not one, is not a note); songs and their progress through
+`usableCourses` and `usableProgress` (a song id is taken once, and a lesson
+listed twice in one song is one step); run history through `usableHistory` —
+an entry that is no number reads as a run of 0%, or makes a lesson's best
+`NaN`; chords named by hand through `usableChordOverrides` — a degree outside
+1..7 reaches the ribbon as a chord `romanOf` has no numeral for, and that
+throws **in the frame loop**; and settings field by field in the store's own
+hydrate: the words a setting can be, a key that is a key, fader levels inside
+0..1. `JSON.stringify` writes `NaN` as `null`, which is how a bad number
+survives a round trip looking like data.
+
+The plan's "streaks, a session log" were **not** built. One strong run at the
+lesson's own tempo clears it (`clearsLesson`, 90%), so there is no streak to
+keep: the class that counted one was reset on every `play()` and held a number
+that was always zero, and is now that plain rule. A session log nothing reads
+is dead weight. Say so rather than building either — and if a streak is
+wanted, it needs a reason to exist first.
 
 **Focus and motion.** `styles.css` now carries one global `:focus-visible` rule,
 because per-component rings meant the dialogs' buttons had none. `useFocusTrap`
@@ -1230,6 +1842,12 @@ keeps Tab inside a modal — `aria-modal` marks the page behind inert for a
 screen reader and does *nothing* to the Tab key. Both dialogs take focus on open
 and hand it back on close. Reduced motion is one global `* { animation: none
 !important; transition: none !important; }`; don't repeat it per component.
+**A segment says whether it is the one chosen**: every button of a segmented
+control carries `aria-pressed`, and a menu's either-or rows are
+`menuitemradio` with `aria-checked`. Only the `on` class said it before, which
+is a colour. **Not done**: the run summary and the song picker are
+`aria-modal` dialogs that neither take focus nor trap it — Space has to go on
+starting a run from both, and that wants deciding with care, not in passing.
 
 **Packaging.** `docs/packaging.md` is the reference. Signing credentials come
 from environment/secrets only, never a checked-in file, and the release workflow

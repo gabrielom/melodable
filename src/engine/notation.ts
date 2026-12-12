@@ -55,20 +55,6 @@ export const NOTEHEAD_EM_HEIGHT = 0.252;
 export const NOTEHEAD_EM_CENTRE = 0.134;
 
 /**
- * How far right of the glyph's origin the *notehead* sits, in em.
- *
- * Handoff 11 §1.2: derive from this, never from measured ink bounds. An
- * eighth note's flag extends its ink to the right, so ink-centre puts a label
- * ~8px off while its head is at the same offset as a quarter's.
- *
- * The whole note's `0.2570` is measured off the font binary and agrees with
- * the handoff exactly. The stemmed figure is the handoff's, corroborated
- * against the half note — the one stemmed glyph whose head is a separate
- * contour — which measures `0.1975`, within 0.003em.
- */
-export const NOTEHEAD_EM_DX = { stemmed: 0.2006, whole: 0.257 } as const;
-
-/**
  * Half a notehead's width, in em — and therefore where its stem attaches.
  *
  * Rasterised from the font at the drawn size: a stemmed head spans `0.0519`
@@ -76,15 +62,26 @@ export const NOTEHEAD_EM_DX = { stemmed: 0.2006, whole: 0.257 } as const;
  * edge. So the same number places a bare head in a chord *and* the stem beside
  * it, which is what keeps the two touching.
  *
- * The bare heads have to match the glyph's, because a chord's heads and a
- * single note's glyph appear side by side on the same staff.
+ * Measured off the font's stemmed glyphs because the stem and flag metrics
+ * (`STEM_EM_LEN`, `FLAG_EM_TIP`) are read off the same ones: a note assembled
+ * from a drawn head, a drawn stem and a combining flag is the glyph's twin.
  */
 export const NOTEHEAD_EM_HALF_WIDTH = 0.1464;
 
-/** That offset for a given figure. */
-export function noteheadDx(figure: Figure): number {
-  return figure === "whole" ? NOTEHEAD_EM_DX.whole : NOTEHEAD_EM_DX.stemmed;
-}
+/**
+ * The whole note, the one figure still drawn from the font's own glyph: it
+ * has no stem to point, and its head is a good deal wider than a stemmed one
+ * (`0.414em` against `0.293`), a difference the glyph carries and a drawn
+ * ellipse would not.
+ *
+ * `dx` is how far right of the pen the head's **centre** sits, measured off
+ * the font binary (handoff 11 §1.2 names the same figure) — the glyph is
+ * drawn that far left of its beat. `halfWidth` is what anything set beside it
+ * has to clear: the other note of a second, a voice stepping aside, the end
+ * of a tie.
+ */
+export const WHOLE_NOTE = "\u{1D15D}";
+export const WHOLE_NOTE_EM = { dx: 0.257, halfWidth: 0.207 } as const;
 
 /**
  * Where an accidental's own centre sits, in em above the baseline.
@@ -96,6 +93,13 @@ export function noteheadDx(figure: Figure): number {
  * not: its bowl hangs below a stem that rises out of the way, so centring it
  * like the others lifts it off its own line.
  */
+/**
+ * How far right of its pen an accidental's ink starts — its left bearing, the
+ * same `0.05em` for all three. What stands clear of an accidental stands
+ * clear of its ink.
+ */
+export const ACCIDENTAL_EM_BEARING = 0.05;
+
 export const ACCIDENTAL_EM_CENTRE = {
   sharp: 0.134,
   natural: 0.134,
@@ -103,15 +107,6 @@ export const ACCIDENTAL_EM_CENTRE = {
 } as const;
 
 /** Codepoints, all verified present in the bundled Noto Music. */
-export const GLYPH: Record<Figure, string> = {
-  whole: "\u{1D15D}",
-  half: "\u{1D15E}",
-  quarter: "\u{1D15F}",
-  eighth: "\u{1D160}",
-  sixteenth: "\u{1D161}",
-  thirtysecond: "\u{1D162}",
-};
-
 export const REST_GLYPH: Record<Figure, string> = {
   whole: "\u{1D13B}",
   half: "\u{1D13C}",
@@ -168,19 +163,7 @@ const REST_FIGURES: readonly Figure[] = [
 const REST_EPS = 1e-6;
 
 /**
- * The silences in one staff's worth of music, as rests.
- *
- * **Per staff, never per system.** The two hands rest independently and
- * constantly: in the imported Lavoe the right hand has 14 silences and the
- * left 38, and almost none of them line up. Deriving from the merged onsets
- * would have found the 14 the hands happen to share and drawn nothing for the
- * rest — which is worse than drawing none at all, because the page would look
- * finished.
- *
- * A note with **no written length** ends where the next one starts, so it
- * leaves no silence — that is the pad case, and a clip whose note-offs never
- * arrived. Everything else is the gap between a note's written end and the
- * next onset.
+ * A silence from `from` to `to`, as the rests it is written in.
  *
  * Two rules shape the decomposition, and both are what an engraver does:
  * a rest **never crosses a barline**, and it never crosses a metrical
@@ -193,37 +176,12 @@ const REST_EPS = 1e-6;
  * A silence covering a whole bar is a **bar rest** — one whole rest, whatever
  * the metre. In 4/4 the greedy fill arrives there anyway; in 3/4 it would
  * otherwise write a minim and a crotchet, which is wrong.
+ *
+ * Which stretches are silent is the score's to say (`buildScore`): silence
+ * belongs to a voice on a staff, never to the system.
  */
-export function restsFor(
-  notes: readonly { beat: number; written: number }[],
-  beatsPerBar: number,
-  loopBeats: number,
-): Rest[] {
-  const at = new Map<number, number>();
-  for (const n of notes) at.set(n.beat, Math.max(at.get(n.beat) ?? 0, n.written));
-  const onsets = [...at.keys()].sort((a, b) => a - b);
-
+export function silenceRests(from: number, to: number, beatsPerBar: number): Rest[] {
   const out: Rest[] = [];
-  const fill = (from: number, to: number) => fillSilence(from, to, beatsPerBar, out);
-
-  if (onsets.length === 0) {
-    fill(0, loopBeats);
-    return out;
-  }
-  // A pattern that starts after beat 0 starts with a silence, and one that
-  // ends early ends with one — both are real rests on the page.
-  fill(0, onsets[0]);
-  for (let i = 0; i < onsets.length; i++) {
-    const written = at.get(onsets[i]) ?? 0;
-    const next = i + 1 < onsets.length ? onsets[i + 1] : loopBeats;
-    if (written <= 0) continue; // no length to end: it runs to the next onset
-    fill(Math.min(onsets[i] + written, next), next);
-  }
-  return out;
-}
-
-/** Split a silence at every barline, then fill each piece. */
-function fillSilence(from: number, to: number, beatsPerBar: number, out: Rest[]): void {
   let t = from;
   while (t < to - REST_EPS) {
     const barEnd = (Math.floor(t / beatsPerBar + REST_EPS) + 1) * beatsPerBar;
@@ -236,6 +194,7 @@ function fillSilence(from: number, to: number, beatsPerBar: number, out: Rest[])
     }
     t = end;
   }
+  return out;
 }
 
 /** Largest value that both fits and may legally start here, until it is full. */
@@ -271,12 +230,13 @@ export const ACCIDENTAL = { sharp: "♯", flat: "♭", natural: "♮" } as const
  * The **combining** flags, indexed by how many the figure carries.
  *
  * These are what make a stem-down note drawable at all. The font's composed
- * figures (`GLYPH`) are stem-**up** only, so for years every note on the staff
- * pointed up whatever its position — which is the single thing that most made
- * the trainer's staff not look like engraved music. The flags have no advance
- * width and are drawn to hang off a stem whose tip is at `FLAG_EM_TIP`; for a
- * down-stem the same glyph is mirrored about the tip, which is how it curls
- * the right way.
+ * figures (U+1D15E and on) are stem-**up** only, so for years every note on
+ * the staff pointed up whatever its position — which is the single thing that
+ * most made the trainer's staff not look like engraved music. Nothing is
+ * drawn from them any more: a note is a head, a stem and one of these. They
+ * have no advance width and are drawn to hang off a stem whose tip is at
+ * `FLAG_EM_TIP`; for a down-stem the same glyph is mirrored about the tip,
+ * which is how it curls the right way.
  */
 export const FLAG = ["", "\u{1D16E}", "\u{1D16F}", "\u{1D170}"] as const;
 
@@ -380,75 +340,16 @@ export function beatsOf(e: Engraved): number {
   return FIGURE_BEATS[e.figure] * (e.dotted ? 1.5 : 1);
 }
 
-/**
- * The engraved value of every distinct onset in a loop.
- *
- * Read from `written`, the length the clip actually carries, **not** from
- * `duration`, which answers how long you must hold a note and is zeroed below
- * `HOLD_MIN_BEATS` because a short note is not a hold.
- *
- * That zeroing is why this used to fall back to the **gap to the next onset**,
- * and the fallback is wrong wherever a note is shorter than its slot. Every
- * quaver at every tempo is under the hold floor, so on a montuno of running
- * quaver chords — `Ⓑ 0, 0.5, 1.5, 2.0 …` — the note at 0.5 was a quaver
- * followed by a quaver rest and came out a **crotchet**, because that is the
- * distance to the next one. Crotchets carry no beam, so a passage printed as
- * beamed fours was drawn as alternating quavers and crotchets, and no amount
- * of fixing the beaming rules could have reached it.
- *
- * The gap survives only as the answer for a note with no length at all — a
- * pad hit, or a clip whose note-offs never arrived.
- *
- * Notes struck together are one onset and take one value — a chord is a
- * column, and its longest written note speaks for it.
- */
-export function engraveOnsets(
-  notes: readonly { beat: number; written: number }[],
-  loopBeats: number,
-): Map<number, Engraved> {
-  const held = new Map<number, number>();
-  for (const n of notes) {
-    held.set(n.beat, Math.max(held.get(n.beat) ?? 0, n.written));
-  }
-  const onsets = [...held.keys()].sort((a, b) => a - b);
-
-  const out = new Map<number, Engraved>();
-  for (let i = 0; i < onsets.length; i++) {
-    const beat = onsets[i];
-    // The last onset runs to the end of the loop, where the pattern repeats.
-    const next = i + 1 < onsets.length ? onsets[i + 1] : loopBeats;
-    const gap = Math.max(0, next - beat);
-    const written = held.get(beat) ?? 0;
-    const value = written > 0 ? Math.min(written, loopBeats) : gap;
-    out.set(beat, figureFor(value));
-  }
-  return out;
-}
-
 // ------------------------------------------------------------------- pitch
 
-/** Diatonic index within an octave, and whether the pitch is a raised note. */
-const PITCH_CLASS: ReadonlyArray<readonly [number, boolean]> = [
-  [0, false], // C
-  [0, true], // C#
-  [1, false], // D
-  [1, true], // D#
-  [2, false], // E
-  [3, false], // F
-  [3, true], // F#
-  [4, false], // G
-  [4, true], // G#
-  [5, false], // A
-  [5, true], // A#
-  [6, false], // B
-];
+/** The white key each pitch class is, or is the sharp of: C C♯ D D♯ E F F♯ G G♯ A A♯ B. */
+const WHITE_KEY = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6] as const;
 
 /**
  * The staff's bottom line in the treble clef is E4 (MIDI 64). Positions are
  * counted from there in **diatonic steps** — one step is half a space, so the
  * five lines are at steps 0, 2, 4, 6, 8.
  */
-export const BOTTOM_LINE_PITCH = 64;
 const BOTTOM_LINE_DIATONIC = 30; // E4: octave 4 × 7 + E's index 2
 
 /** The middle line, which is what decides a stem's direction. */
@@ -475,153 +376,38 @@ export function stemsUp(steps: readonly number[]): boolean {
   return steps.every((s) => Math.abs(s - MIDDLE_LINE_STEP) < furthest || s < MIDDLE_LINE_STEP);
 }
 
-/** Diatonic step of `pitch` above the bottom staff line. Negative is below. */
+/**
+ * Diatonic step of `pitch` above the bottom staff line; negative is below.
+ *
+ * With no key: a black key is read as the sharp of the white key under it.
+ * That is right for asking roughly where a pitch sits — how many ledger lines
+ * a part would need — and for nothing that is drawn; what is drawn is
+ * `spell`'s, which knows the key.
+ */
 export function staffStep(pitch: number): number {
   const octave = Math.floor(pitch / 12) - 1;
-  const [index] = PITCH_CLASS[((pitch % 12) + 12) % 12];
-  return octave * 7 + index - BOTTOM_LINE_DIATONIC;
+  return octave * 7 + WHITE_KEY[((pitch % 12) + 12) % 12] - BOTTOM_LINE_DIATONIC;
 }
 
+/** The two clefs a keyboard part is written in. */
+export type Clef = "treble" | "bass";
+
 /**
- * The grand staff: a bass staff under the treble one, for music that needs it.
+ * What to add to a step to read it on a staff in each clef.
  *
  * Positions everywhere in this module are diatonic steps above the **treble**
- * staff's bottom line, E4. The bass staff's own bottom line is G2, which is
- * twelve steps below that — so one `spell` still answers for both staves and
- * a note on the bass staff is drawn from its own bottom line at `step + 12`.
- * The two staves are *not* diatonically continuous on the page, and must not
- * be: real engraving separates them by far more than the four steps between
- * E4 and A3, which is why each note is placed against its own staff rather
- * than on one long ladder.
- */
-export const GRAND_STEP_OFFSET = 12;
-
-/**
- * Which staff a note goes on, given where this lesson's hands divide.
+ * staff's bottom line, E4. The bass staff's own bottom line is G2, twelve
+ * steps below that — so one `spell` answers for either clef, and a note on a
+ * bass staff sits `step + 12` above its own bottom line. Everything that is
+ * about a note's place *on its staff* — ledger lines, which way its stem
+ * points, where a rest sits — is asked in those local steps.
  *
- * Middle C is the classic line and is still the default, but it is **not** a
- * constant: plenty of two-hand music keeps the left hand above middle C, and
- * splitting such a piece at C4 leaves the bass staff nearly empty while the
- * left hand crowds in under the right. `handSplit` reads the real line off
- * the music; this only applies it.
+ * The two staves of a grand staff are *not* diatonically continuous on the
+ * page, and must not be: engraving separates them by far more than the four
+ * steps between E4 and A3, which is why each note is placed against its own
+ * staff rather than on one long ladder.
  */
-export function onBassStaff(step: number, split = MIDDLE_C_STEP): boolean {
-  return step < split;
-}
-
-/**
- * What one treble staff holds without the reader counting lines: two ledgers
- * either side, `A3` (-4) below and `C6` (12) above.
- *
- * The low half is the older rule and its reasoning is unchanged — a melody
- * that merely dips, like the imported No One bottoming out on exactly A3,
- * belongs on one staff, because a single line of music does. The high half is
- * the same sentence the other way up, and it is what a two-hand piece trips
- * when its left hand never goes low: the right hand climbs off the top
- * instead. Without it a montuno sitting between B3 and G6 was drawn on one
- * staff with four ledgers above and three below.
- */
-const TREBLE_LOW = -4;
-const TREBLE_HIGH = 12;
-
-/**
- * Whether a lesson's pitches need the bass staff at all.
- *
- * Derived, like the key signature and the harmony: nothing authors it, and a
- * clip that stays in one register keeps the single treble staff it has always
- * had. Only music that reaches past what one staff holds gets the second one.
- */
-export function needsBassStaff(pitches: readonly number[], split = MIDDLE_C_STEP): boolean {
-  if (pitches.length === 0) return false;
-  const steps = pitches.map(staffStep);
-  const tooWide = Math.min(...steps) < TREBLE_LOW || Math.max(...steps) > TREBLE_HIGH;
-  if (!tooWide) return false;
-  // And only if the split leaves each staff something to hold. Music living
-  // entirely above the treble staff is still too wide for it, but a second
-  // staff underneath would be empty — that case wants ledger lines, or an
-  // `8va` we do not draw, and never a bass clef with nothing on it.
-  return steps.some((s) => s < split) && steps.some((s) => s >= split);
-}
-
-/** C4, one ledger under the treble staff — the classic line between the hands. */
-export const MIDDLE_C_STEP = -2;
-/**
- * How far the derived split may stray from middle C: down to A3 and up to G4,
- * which is the band both staves can still reach without absurd ledgers.
- */
-const SPLIT_LOW = -4;
-const SPLIT_HIGH = 2;
-/**
- * The smallest gap inside one simultaneity that counts as two hands rather
- * than one chord — a fifth. A triad's internal gaps are thirds; hands are
- * usually an octave or more apart.
- */
-const MIN_HAND_GAP = 4;
-/** Onsets within this many beats are the same moment, as everywhere else here. */
-const ONSET_TOLERANCE = 1 / 16;
-
-/**
- * Where a lesson's hands divide, read off the moments they play together.
- *
- * Middle C is the textbook answer and is wrong for a great deal of real
- * music. A mambo montuno plays `G3 B3 C4 D4` in the left hand against
- * `G4 B4 C5 D5 G5` in the right: split at C4 and the left hand's C4 and D4
- * climb onto the treble staff with the right hand, which is how ours came to
- * draw two staves and still look like one crowded one. There is no ledger-line
- * argument that finds the real line either — C4 and D4 sit perfectly
- * comfortably on the treble staff. What finds it is that the two hands
- * **sound together**: every onset of that montuno is one low note and one high
- * one, and the gap between them is never crossed. Each such moment votes for
- * the splits lying inside its own widest gap, and the winner is the line the
- * music itself never crosses — here G4, which is exactly where the printed
- * score puts it.
- *
- * A clip with no simultaneities is a melody and has no hands to divide, so it
- * keeps middle C; so does one whose gaps are all chord-sized. Ties go to
- * middle C as well. Derived from the whole lesson, never from what is on
- * screen — a staff that moved a note as you scrolled would be unreadable.
- */
-export function handSplit(notes: readonly { time: number; pitch: number }[]): number {
-  const moments = new Map<number, number[]>();
-  for (const n of notes) {
-    const key = Math.round(n.time / ONSET_TOLERANCE);
-    const at = moments.get(key);
-    if (at) at.push(staffStep(n.pitch));
-    else moments.set(key, [staffStep(n.pitch)]);
-  }
-
-  const votes = new Map<number, number>();
-  for (const steps of moments.values()) {
-    const sorted = [...new Set(steps)].sort((a, b) => a - b);
-    if (sorted.length < 2) continue;
-    let widest = 0;
-    let at = 0;
-    for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i] - sorted[i - 1] > widest) {
-        widest = sorted[i] - sorted[i - 1];
-        at = i;
-      }
-    }
-    if (widest < MIN_HAND_GAP) continue;
-    // A split of `v` sends everything below `v` down, so the splits that
-    // divide this moment cleanly are the ones inside its gap.
-    const from = Math.max(SPLIT_LOW, sorted[at - 1] + 1);
-    const to = Math.min(SPLIT_HIGH, sorted[at]);
-    for (let v = from; v <= to; v++) votes.set(v, (votes.get(v) ?? 0) + 1);
-  }
-
-  let best = MIDDLE_C_STEP;
-  let bestVotes = 0;
-  for (let v = SPLIT_LOW; v <= SPLIT_HIGH; v++) {
-    const n = votes.get(v) ?? 0;
-    const closer = Math.abs(v - MIDDLE_C_STEP) < Math.abs(best - MIDDLE_C_STEP);
-    if (n > bestVotes || (n === bestVotes && n > 0 && closer)) {
-      bestVotes = n;
-      best = v;
-    }
-  }
-  return bestVotes > 0 ? best : MIDDLE_C_STEP;
-}
+export const CLEF_STEP_OFFSET: Record<Clef, number> = { treble: 0, bass: 12 };
 
 /**
  * A signature's accidentals as the bass clef writes them.
@@ -632,17 +418,6 @@ export function handSplit(notes: readonly { time: number; pitch: number }[]): nu
  */
 export function bassSignatureMarks(fifths: number): SignatureMark[] {
   return signatureMarks(fifths).map((m) => ({ ...m, step: m.step - 2 }));
-}
-
-/**
- * The accidental to draw before `pitch`, in the key of C.
- *
- * Sharps only, which is all the key of C ever needs. `spell` supersedes this
- * for a lesson in any other key — it is kept because it is the honest answer
- * for C, and `spell(pitch, 0)` is pinned against it.
- */
-export function accidentalFor(pitch: number): "sharp" | null {
-  return PITCH_CLASS[((pitch % 12) + 12) % 12][1] ? "sharp" : null;
 }
 
 // --------------------------------------------------------- key signatures
@@ -711,48 +486,207 @@ export interface Spelling {
   step: number;
   /** What to draw before the notehead, or null when the signature covers it. */
   accidental: "sharp" | "flat" | "natural" | null;
+  /** The written letter's alteration in semitones: −1 flat, 0 natural, +1 sharp. */
+  alter: number;
+}
+
+/** A letter, C to B as 0 to 6, and how it is altered: −1 flat, 0 natural, +1 sharp. */
+export interface Written {
+  letter: number;
+  alter: number;
+}
+
+/**
+ * Where a written note sits on the **line of fifths** — … B♭ F C G D A E B F♯
+ * C♯ … with C at 0, a flat seven steps down and a sharp seven up.
+ *
+ * It is the one measure on which a harmony's notes sit close together: a
+ * triad spans four steps, a seventh chord six, a whole key seven. The two
+ * ways of writing a black key are twelve steps apart on it, which is what
+ * lets the notes around one say which is meant (`spellNotes`).
+ */
+const LETTER_FIFTHS = [0, 2, 4, -1, 1, 3, 5] as const;
+export function fifthsOf(w: Written): number {
+  return LETTER_FIFTHS[w.letter] + 7 * w.alter;
+}
+
+const mod12 = (n: number): number => ((n % 12) + 12) % 12;
+
+/**
+ * The ways a pitch can be written in a key, with one accidental at most.
+ *
+ * In the key there is one: its own letter, as the signature has it. Outside
+ * it there are two — the scale note below **raised**, or the one above
+ * **lowered** — and one of them can be missing where it would take a double
+ * accidental (the tonic of F♯ major, raised, is F𝄪). Never both: a signature
+ * is all sharps or all flats.
+ */
+export function writingsOf(
+  pitch: number,
+  fifths: number,
+): { inKey: Written | null; raised: Written | null; lowered: Written | null } {
+  const alters = signatureAlters(fifths);
+  const pc = mod12(pitch);
+  const find = (shift: number): Written | null => {
+    for (let letter = 0; letter < 7; letter++) {
+      const alter = alters[letter] + shift;
+      if (Math.abs(alter) <= 1 && mod12(LETTER_SEMITONE[letter] + alter) === pc) {
+        return { letter, alter };
+      }
+    }
+    return null;
+  };
+  const inKey = find(0);
+  return inKey
+    ? { inKey, raised: null, lowered: null }
+    : { inKey: null, raised: find(1), lowered: find(-1) };
+}
+
+/** `pitch`, written as `w`: its line or space, and the accidental that takes in this key. */
+export function spellAs(pitch: number, w: Written, fifths: number): Spelling {
+  const inSignature = signatureAlters(fifths)[w.letter];
+  return {
+    // Exact: the octave that puts this letter, so altered, on this pitch — so
+    // B♯ and C♭ land on the letter they are written with, not the one they
+    // sound like.
+    step:
+      ((pitch - w.alter - LETTER_SEMITONE[w.letter]) / 12 - 1) * 7 + w.letter - BOTTOM_LINE_DIATONIC,
+    accidental:
+      w.alter === inSignature ? null : w.alter === 0 ? "natural" : w.alter > 0 ? "sharp" : "flat",
+    alter: w.alter,
+  };
+}
+
+/**
+ * Which of the five notes outside a major key are written **raised** when
+ * nothing around them says, as semitones above the tonic: ♯1, ♯4 and ♯5. The
+ * other two are lowered: ♭3 and ♭7.
+ *
+ * These are the notes a key reaches for most. ♯4 is the leading note of the
+ * dominant and ♭7 belongs to the subdominant's — the two nearest keys, and
+ * the two nearest notes on the line of fifths. ♯5 is the leading note of the
+ * relative minor, which shares the signature (`LEADING_NOTE_COST` charges it
+ * half for the same reason). ♯1 is the third of the chord that leads to ii,
+ * and ♭3 is the blue third. The same five in every key, which is also what
+ * keeps a degree's name from changing with the signature it is read in.
+ */
+const RAISED_DEGREES: ReadonlySet<number> = new Set([1, 6, 8]);
+
+/** Whether a note outside the key is written raised by default — see `RAISED_DEGREES`. */
+export function raisedByDefault(pitch: number, fifths: number): boolean {
+  return RAISED_DEGREES.has(mod12(pitch - fifths * 7));
 }
 
 /**
  * Where `pitch` is written on the staff in a given key, and what accidental it
- * needs there.
+ * needs there — **on its own**, with nothing known about the music around it.
  *
  * The signature does the work: a note the signature already alters is drawn
- * bare, one it alters the *other* way needs a natural, and anything outside
- * the key takes a sharp in a sharp key or a flat in a flat key. This is the
- * difference between a page of E major and the same music in C with a sharp
- * stuck on four notes out of seven.
+ * bare, and one outside the key is written as the scale note below it raised
+ * or the one above it lowered, whichever that degree usually is
+ * (`RAISED_DEGREES`). The accidental then follows from the signature — a
+ * raised note is a sharp, or a natural where the signature had flattened it.
  *
- * The octave comes out of the arithmetic rather than being assumed, so B♯ and
- * C♭ land on the letter they are spelled with and not the one they sound like.
+ * It used to be "sharps in a sharp key, flats in a flat one", with C counted
+ * as sharp. That wrote the B♭ of every C7 in C major as A♯, and the leading
+ * note of D minor as D♭.
+ *
+ * This is the answer for a label that stands for a pitch wherever it occurs —
+ * a key on the keyboard, a degree in the roll. The staff asks `spellNotes`,
+ * which reads the music and falls back to this.
  */
 export function spell(pitch: number, fifths: number): Spelling {
-  const alters = signatureAlters(fifths);
-  const pc = ((pitch % 12) + 12) % 12;
-  const at = (letter: number, alter: number): Spelling => ({
-    // Exact: the octave that puts this letter, so altered, on this pitch.
-    step: ((pitch - alter - LETTER_SEMITONE[letter]) / 12 - 1) * 7 + letter - BOTTOM_LINE_DIATONIC,
-    accidental: alter === alters[letter] ? null : alter === 0 ? "natural" : alter > 0 ? "sharp" : "flat",
-  });
+  const w = writingsOf(pitch, fifths);
+  if (w.inKey) return spellAs(pitch, w.inKey, fifths);
+  const first = raisedByDefault(pitch, fifths) ? w.raised : w.lowered;
+  return spellAs(pitch, (first ?? w.raised ?? w.lowered)!, fifths);
+}
 
-  // In the key, so nothing to draw.
-  for (let l = 0; l < 7; l++) {
-    if (((LETTER_SEMITONE[l] + alters[l]) % 12 + 12) % 12 === pc) return at(l, alters[l]);
-  }
-  // The letter's own natural, which the signature is altering — so, a natural.
-  for (let l = 0; l < 7; l++) {
-    if (LETTER_SEMITONE[l] === pc && alters[l] !== 0) return at(l, 0);
-  }
-  // Outside the key: raise in a sharp key, lower in a flat one.
-  const dir = fifths < 0 ? -1 : 1;
-  for (let l = 0; l < 7; l++) {
-    if (((LETTER_SEMITONE[l] + alters[l] + dir) % 12 + 12) % 12 === pc) {
-      return at(l, alters[l] + dir);
-    }
-  }
-  // Nothing a single accidental can reach (a double alteration). Fall back to
-  // the C-major spelling rather than refusing to draw the note at all.
-  return { step: staffStep(pitch), accidental: accidentalFor(pitch) };
+/**
+ * A written note's name as a label sets it: the letter and its mark — "Eb",
+ * "F#" — and the octave when asked, "Eb4".
+ *
+ * ASCII `#`/`b` rather than the music glyphs, for the reason `degreeLabel`
+ * gives: these sit in the mono face beside digits and have to measure the
+ * same. The octave is the **written letter's**, so the C♭ a semitone under
+ * middle C is `Cb4` and not `Cb3` — scientific pitch notation counts the
+ * letter, and that is the line the note is drawn on.
+ */
+export function nameOf(s: Pick<Spelling, "step" | "alter">, octave = false): string {
+  const at = s.step + BOTTOM_LINE_DIATONIC;
+  const mark = s.alter > 0 ? "#" : s.alter < 0 ? "b" : "";
+  return `${LETTER_NAME[((at % 7) + 7) % 7]}${mark}${octave ? Math.floor(at / 7) : ""}`;
+}
+
+/**
+ * What the key that plays `pitch` is called in a piece in this key: "Eb4" in
+ * three flats, where a bare MIDI number can only be called "D#4" (`noteName`,
+ * which is still what the MIDI monitor and the import sheet say — they show
+ * what a device sent, before there is a key to read it in).
+ *
+ * `written` is how the music writes that note, where something has read it
+ * (`commonSpellings`); without it the key's own habit answers (`spell`).
+ *
+ * **A white key keeps its own letter whatever is written on it.** This names
+ * a key — on the keyboard, under a lane of the summary, at the ends of a
+ * range — and the F key is F, also in the bar that writes the note on it as
+ * E♯. A note drawn in the roll or on the staff says E♯; the key under it
+ * says which one that is. It also keeps a range from reading "B#3 to G5".
+ */
+export function noteNameIn(
+  pitch: number,
+  fifths: number,
+  written: Pick<Spelling, "step" | "alter"> = spell(pitch, fifths),
+): string {
+  const white = (LETTER_SEMITONE as readonly number[]).includes(mod12(pitch));
+  return nameOf(white ? { step: staffStep(pitch), alter: 0 } : written, true);
+}
+
+/** One written note, for `barAccidentals`: where it is and how it is altered. */
+export interface WrittenNote {
+  /**
+   * The bar it is in, on its own staff — anything that is equal for two notes
+   * exactly when they share both. An accidental lasts to the end of its bar
+   * and belongs to one staff.
+   */
+  bar: string | number;
+  /** Its line or space (`Spelling.step`). */
+  step: number;
+  /** Its alteration (`Spelling.alter`). */
+  alter: number;
+}
+
+/**
+ * Which accidentals a run of notes actually needs drawn, as a score writes
+ * them: **an accidental lasts until the barline**, on the line or space it was
+ * written on and in that staff only.
+ *
+ * `spell` answers for one note against the signature alone, so every B♮ of a
+ * bar in C minor came out wearing its own natural sign — the second, the
+ * third, every chord of the Lavoe transcription's G7 bar — where the printed
+ * score marks the first and lets it stand. So this walks the notes in order
+ * and keeps, per bar and staff position, the alteration in force: the key's to
+ * begin with, then the last one written. A note matching it is drawn bare;
+ * one that differs draws its own, a natural when it returns to the plain
+ * letter. Each bar starts over from the signature, which is why the next bar's
+ * first B♮ is marked again, as the score marks it.
+ *
+ * `notes` must be in time order (a chord's notes together, in any order).
+ */
+export function barAccidentals(
+  notes: readonly WrittenNote[],
+  fifths: number,
+): ("sharp" | "flat" | "natural" | null)[] {
+  const alters = signatureAlters(fifths);
+  const inForce = new Map<string, number>();
+  return notes.map((n) => {
+    const key = `${n.bar}|${n.step}`;
+    const letter = (((n.step + BOTTOM_LINE_DIATONIC) % 7) + 7) % 7;
+    const current = inForce.get(key) ?? alters[letter];
+    inForce.set(key, n.alter);
+    if (n.alter === current) return null;
+    return n.alter === 0 ? "natural" : n.alter > 0 ? "sharp" : "flat";
+  });
 }
 
 // --------------------------------------------------------- scale degrees
@@ -786,8 +720,16 @@ export interface Degree {
  * signature's F♯ is what degree 2 is, and this note is a semitone under it.
  */
 export function degreeOf(pitch: number, fifths: number): Degree {
+  return degreeAt(spell(pitch, fifths).step, pitch, fifths);
+}
+
+/**
+ * The same, for a note already written on line or space `step` — the sheet's
+ * degree row names each head as the staff above it spells it, so a note the
+ * music made an A♭ is `♭6` under it and never `♯5`.
+ */
+export function degreeAt(step: number, pitch: number, fifths: number): Degree {
   const alters = signatureAlters(fifths);
-  const step = spell(pitch, fifths).step;
   const letter = (((step + BOTTOM_LINE_DIATONIC) % 7) + 7) % 7;
   const scalePc = (((LETTER_SEMITONE[letter] + alters[letter]) % 12) + 12) % 12;
   const pc = ((pitch % 12) + 12) % 12;
@@ -798,15 +740,35 @@ export function degreeOf(pitch: number, fifths: number): Degree {
 }
 
 /**
+ * The digit on a white key in the keyboard's degree column.
+ *
+ * The column is the scale counted along the white keys, so a white key that is
+ * not in the key still carries **its own letter's** degree: in E major the F
+ * key is the 2 the F♯ beside it is, lowered. Asking `spell` instead names a
+ * note, not a key — it calls that F an E♯, the raised 1 — and the column would
+ * count 1 1 3 4 5 5 7. Only a white key the scale itself reaches under another
+ * letter takes that letter's digit: the F key of F♯ major is E♯, the 7.
+ */
+export function whiteKeyDegree(pitch: number, fifths: number): number {
+  const inKey = writingsOf(pitch, fifths).inKey;
+  const step = inKey ? spellAs(pitch, inKey, fifths).step : staffStep(pitch);
+  return degreeAt(step, pitch, fifths).degree;
+}
+
+/**
  * A degree as the roll writes it inside a notehead: the digit, then its mark.
  *
  * Digit-then-mark, matching `C♯` — the accidental is a qualifier on the
  * degree, not its equal (handoff 11 §1.1). ASCII `#`/`b` rather than the music
  * glyphs, because this is set in the same mono face as the letters it
  * replaces and has to measure the same.
+ *
+ * `step` is the line or space the note is already written on, where a staff
+ * has decided that (`degreeAt`); without it the note is spelled on its own.
  */
-export function degreeLabel(pitch: number, fifths: number): string {
-  const { degree, alter } = degreeOf(pitch, fifths);
+export function degreeLabel(pitch: number, fifths: number, step?: number): string {
+  const { degree, alter } =
+    step === undefined ? degreeOf(pitch, fifths) : degreeAt(step, pitch, fifths);
   return `${degree}${alter > 0 ? "#" : alter < 0 ? "b" : ""}`;
 }
 
@@ -825,14 +787,32 @@ export function keyName(fifths: number): string {
 }
 
 /**
+ * What the leading note of a signature's minor key costs, against 1 for any
+ * other note outside the scale.
+ *
+ * A signature names a major key and its relative minor, and a piece in the
+ * minor raises its seventh as a matter of course — the B♮ of every G7 in C
+ * minor. That is the one accidental a signature expects to see, so it is
+ * charged at half. At full price the three flats of C minor only beat the two
+ * of B♭ major if the music happens to use A♭, and a montuno vamping on Cm,
+ * B♭ and G7 does not: it was written a flat short of its own printed score,
+ * with every A a reader of that score would expect flattened left to chance.
+ * At nothing it would be worse the other way — a bare E major triad is the
+ * dominant of A minor, and would be written with no signature and a sharp on
+ * every G.
+ */
+const LEADING_NOTE_COST = 0.5;
+
+/**
  * The key signature that suits a set of pitches.
  *
  * Chosen by the only measure that matters on the page: how many accidentals
  * the reader would have to be shown. Every candidate signature is costed as
  * the number of *notes* — not pitch classes, so a passing chromatic does not
- * outvote a tonic — that fall outside its scale, and the cheapest wins. A tie
- * goes to the simpler signature, so a fragment that fits several keys equally
- * is written in the plainest of them rather than an arbitrary one.
+ * outvote a tonic — that fall outside its scale, the minor's leading note
+ * counting for half (`LEADING_NOTE_COST`), and the cheapest wins. A tie goes
+ * to the simpler signature, so a fragment that fits several keys equally is
+ * written in the plainest of them rather than an arbitrary one.
  *
  * Major and relative minor share a signature, so there is no mode to guess.
  */
@@ -848,11 +828,15 @@ export function keySignatureFor(pitches: readonly number[]): number {
   // a coin toss, and this repertoire is written sharp.
   for (const fifths of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7]) {
     const alters = signatureAlters(fifths);
-    const inKey = new Array(12).fill(false) as boolean[];
-    for (let l = 0; l < 7; l++) inKey[(((LETTER_SEMITONE[l] + alters[l]) % 12) + 12) % 12] = true;
+    const price = new Array(12).fill(1) as number[];
+    for (let l = 0; l < 7; l++) price[(((LETTER_SEMITONE[l] + alters[l]) % 12) + 12) % 12] = 0;
+    // The relative minor's tonic is the major's sixth degree; its leading note
+    // is the semitone under that.
+    const major = (((fifths * 7) % 12) + 12) % 12;
+    price[(major + 8) % 12] = LEADING_NOTE_COST;
 
     let cost = 0;
-    for (let pc = 0; pc < 12; pc++) if (!inKey[pc]) cost += count[pc];
+    for (let pc = 0; pc < 12; pc++) cost += price[pc] * count[pc];
     if (cost < bestCost - 1e-9) {
       bestCost = cost;
       best = fifths;
@@ -860,9 +844,6 @@ export function keySignatureFor(pitches: readonly number[]): number {
   }
   return best;
 }
-
-/** Steps of the five staff lines, bottom to top. */
-export const LINE_STEPS = [0, 2, 4, 6, 8] as const;
 
 /**
  * Ledger line positions for a note at `step`, as diatonic steps.
@@ -892,30 +873,23 @@ export interface BeamGroup {
 
 /** What `beamGroups` needs to know about a note. */
 export interface BeamCandidate {
-  /**
-   * Beats from the start of the loop — the note's *written* position.
-   *
-   * Exact lesson data, never a position reconstructed from the clock. A beat
-   * recomputed each frame jitters in its last bits, and a note sitting on a
-   * beat line then falls either side of `Math.floor` from one frame to the
-   * next: the group breaks and reforms, and the note is seen to flick between
-   * a beam and a flag.
-   */
+  /** Beats from the start of the pattern — the note's *written* position. */
   beat: number;
   figure: Figure;
-  /** Which repeat of the pattern. A group never spans two. */
-  loop?: number;
 }
 
 /**
  * Which runs of short notes are beamed together.
  *
- * Beamed within a beat, never across one: that is what makes a bar's pulse
- * readable, and it is the rule beginner notation is engraved by. Anything a
- * quarter or longer breaks a group, because it carries no beam to share.
+ * Beamed within a beat — that is what makes a bar's pulse readable — and then
+ * plain eighths are joined on to the half-bar, as print beams a running
+ * passage (`joinEighths`). Anything a quarter or longer breaks a group,
+ * because it carries no beam to share.
  *
- * A lone eighth is left out — it keeps its own flag from the font, which is
- * the one case where the single-note glyph is usable (handoff 10 §1.4.2).
+ * A lone eighth is left out — it wears a flag instead.
+ *
+ * `notes` is one voice's figures in time order, tied continuations included,
+ * and `restBeats` where that voice's rests start: a beam stops at a silence.
  */
 export function beamGroups(
   notes: readonly BeamCandidate[],
@@ -925,7 +899,6 @@ export function beamGroups(
   const groups: BeamGroup[] = [];
   let run: number[] = [];
   let runBeat = -1;
-  let runLoop = -1;
 
   // A run of one is kept this far so `joinEighths` can still pair it with the
   // next beat's; what cannot be beamed to anything is dropped at the end.
@@ -946,26 +919,20 @@ export function beamGroups(
       flush();
       continue;
     }
-    // Which beat of the bar this note falls in; a new beat starts a new group,
-    // and so does a new repeat of the pattern.
-    const inBar = ((n.beat % beatsPerBar) + beatsPerBar) % beatsPerBar;
-    const beatIndex = Math.floor(inBar + 1e-9);
-    const loop = n.loop ?? 0;
+    // Which beat this note falls in; a new beat starts a new group.
+    const beatIndex = Math.floor(n.beat + 1e-9);
     // A silence ends a beam. The printed score breaks its beam either side of
     // a quaver rest rather than carrying one over the top of it, and a beam
     // spanning a rest reads as a run of notes that is not there.
     const prev = run.length > 0 ? notes[run[run.length - 1]] : undefined;
     const rested =
       prev !== undefined && restBeats.some((r) => r > prev.beat + 1e-9 && r < n.beat - 1e-9);
-    if (run.length > 0 && (beatIndex !== runBeat || loop !== runLoop || rested)) flush();
-    if (run.length === 0) {
-      runBeat = beatIndex;
-      runLoop = loop;
-    }
+    if (run.length > 0 && (beatIndex !== runBeat || rested)) flush();
+    if (run.length === 0) runBeat = beatIndex;
     run.push(i);
   }
   flush();
-  // A lone note has no beam — it wears the font's flag instead.
+  // A lone note has no beam — it wears a flag instead.
   return joinEighths(groups, notes, beatsPerBar, restBeats).filter((g) => g.members.length > 1);
 }
 
@@ -996,10 +963,9 @@ function joinEighths(
 ): BeamGroup[] {
   if (beatsPerBar % BEAM_SPAN_BEATS !== 0) return groups;
   const plain = (g: BeamGroup) => g.members.every((m) => FIGURE_BEAMS[notes[m].figure] === 1);
-  const halfBarOf = (m: number) => {
-    const inBar = ((notes[m].beat % beatsPerBar) + beatsPerBar) % beatsPerBar;
-    return Math.floor(inBar / BEAM_SPAN_BEATS + 1e-9);
-  };
+  // Counted from the start of the pattern, which is a barline: in a metre the
+  // half-bar divides, every barline is a half-bar boundary too.
+  const halfBarOf = (m: number) => Math.floor(notes[m].beat / BEAM_SPAN_BEATS + 1e-9);
 
   const out: BeamGroup[] = [];
   for (const g of groups) {
@@ -1011,7 +977,6 @@ function joinEighths(
       // Adjacent in the music, not merely adjacent in the list: a rest or a
       // longer note between them has already ended the beam.
       prev.members[prev.members.length - 1] + 1 === g.members[0] &&
-      (notes[g.members[0]].loop ?? 0) === (notes[prev.members[0]].loop ?? 0) &&
       halfBarOf(g.members[0]) === halfBarOf(prev.members[0]) &&
       // …and nothing rests between them, for the reason above.
       !restBeats.some(
@@ -1026,43 +991,120 @@ function joinEighths(
 }
 
 /**
- * How far below the bottom staff line the degree row sits.
+ * How far below the bottom staff line the degree row's centre sits.
  *
- * Handoff 11 §1.2 puts it 35px down, and that is where it goes when the music
- * leaves room. A note a few ledger lines below the staff does not: A3 puts its
- * notehead *centre* 34px down, a pixel off the row's own centre, so the note
- * and the digit naming it are drawn on top of each other.
+ * Handoff 11 §1.2 puts it 35px down (`drop`), and that is where it goes when
+ * the music leaves room. Music under the staff does not: A3 puts its notehead
+ * *centre* 34px down, a pixel off the row's own centre, so the note and the
+ * digit naming it are drawn on top of each other. Then the row moves the
+ * least that clears.
  *
- * Read off the *lesson's* lowest step, never the lowest on screen: the row has
- * to hold still while the music scrolls past it, and one that jumped whenever
- * a low note came into view would be worse than one sitting on a notehead.
+ * `ink` is how far below the bottom line the score's writing reaches: its
+ * lowest notehead, and what hangs from one — a tie curving under it, the stem
+ * of a lower voice, a rest moved down out of another voice's way.
+ *
+ * Off the whole score, never what is on screen: the row has to hold still
+ * while the music scrolls past it, and one that jumped whenever a low note
+ * came into view would be worse than one sitting on a notehead.
  *
  * Same trade `sheetPxPerBeat` makes — the design's number unless the material
  * collides with it, then the smallest move that clears.
  */
-export function degreeRowDrop(
-  lowestStep: number,
-  halfSpace: number,
-  drop: number,
-  clear: number,
-  size: number,
-): number {
-  // The bottom edge of the lowest notehead. Its ledger line sits at the head's
-  // own step or above it, so the head is what governs.
-  const ink = -lowestStep * halfSpace + halfSpace;
+export function degreeRowDrop(ink: number, drop: number, clear: number, size: number): number {
   return Math.max(drop, ink + clear + size / 2);
+}
+
+/** How the degree row is set: the size of its digits, and the gap between one beat's. */
+export interface DegreeSetting {
+  size: number;
+  gap: number;
+}
+
+/**
+ * The least clear space between one beat's digits and the next beat's, as a
+ * share of the type size. A row whose groups stand no further apart than
+ * their own digits do is one long number.
+ */
+const DEGREE_APART = 0.5;
+
+/**
+ * How the sheet's degree row is set for one score at one zoom.
+ *
+ * The design's own figures (`ideal`) wherever every beat's digits stand clear
+ * of the next beat's, which is every lesson the design drew. Where they would
+ * not — a chord on each quaver, at the zoom's 34 pixels — the row gives the
+ * least that clears: first the gap between a chord's digits, down to
+ * `least.gap`, and only then the size of the type, down to `least.size`.
+ * Past that it is left to collide; nothing readable is smaller.
+ *
+ * **One setting for the whole row**, off the whole pattern and never what is
+ * on screen: digits that tightened where the music was dense and loosened
+ * where it was not would read as two kinds of label, and a row whose type
+ * changed size as a chord scrolled in would be worse than either. The same
+ * trade `sheetPxPerBeat` and `degreeRowDrop` make.
+ *
+ * `groups` is each struck beat in time order — how many digits it has and how
+ * many characters they come to — and `advance` one character's width as a
+ * share of the type size (the row is set in a monospace face). The pattern
+ * repeats, so its last group also has to clear its first.
+ */
+export function degreeRowFit(
+  groups: readonly { beat: number; count: number; chars: number }[],
+  loopBeats: number,
+  pxPerBeat: number,
+  advance: number,
+  ideal: DegreeSetting,
+  least: DegreeSetting,
+): DegreeSetting {
+  // Per neighbouring pair: `size * a + gap * b <= apart` is what clearing means.
+  const pairs = groups.map((g, i) => {
+    const next = groups[(i + 1) % groups.length];
+    const wrap = i + 1 === groups.length ? loopBeats : 0;
+    return {
+      apart: (next.beat + wrap - g.beat) * pxPerBeat,
+      a: (advance * (g.chars + next.chars)) / 2 + DEGREE_APART,
+      b: (g.count + next.count - 2) / 2,
+    };
+  });
+  const fits = (s: DegreeSetting) => pairs.every((p) => s.size * p.a + s.gap * p.b <= p.apart + 1e-9);
+  if (fits(ideal)) return ideal;
+
+  const gap = Math.min(
+    ideal.gap,
+    ...pairs.filter((p) => p.b > 0).map((p) => (p.apart - ideal.size * p.a) / p.b),
+  );
+  if (gap >= least.gap) return { size: ideal.size, gap };
+
+  const size = Math.min(ideal.size, ...pairs.map((p) => (p.apart - least.gap * p.b) / p.a));
+  return { size: Math.max(least.size, size), gap: least.gap };
+}
+
+// --------------------------------------------------------------- barlines
+
+/**
+ * How far before its bar's first beat a barline stands, in pixels from that
+ * beat's column to the line's centre.
+ *
+ * A barline is not *on* the downbeat — the first note of the bar is. The page
+ * sets the line a fixed distance before that note (`ideal`) and lets the room
+ * before it stretch. This staff cannot stretch: a note is drawn where its
+ * beat is, because the playhead is the grading line. So the line takes the
+ * page's distance where the music before it leaves room, and otherwise
+ * stands **half way between** the two things it separates.
+ *
+ * `ink` is how far left of the column the bar's first ink reaches (a head's
+ * edge, or its accidental), and `room` how far back the ink before the
+ * barline ends — both from the column, in pixels. With nothing before it
+ * (`Infinity`) the line is at `ideal`. Where the two inks already meet or
+ * overlap, half way is the seam between them, which is the least bad place
+ * for a line that has to go somewhere.
+ */
+export function barlineLead(ideal: number, ink: number, room: number): number {
+  return Math.min(ideal, (ink + room) / 2);
 }
 
 // ------------------------------------------------------------------- zoom
 
-/**
- * Horizontal room a notehead needs before its neighbour, in pixels.
- *
- * A notehead is 19px wide at the drawn staff size and needs air either side,
- * or consecutive notes touch. Handoff 10 §1.7 measures the collision: at the
- * drawn zoom of 60px per beat a sixteenth falls 15px after its neighbour and
- * overlaps.
- */
 /**
  * The closest two onsets may be drawn, in pixels — **two staff spaces**.
  *

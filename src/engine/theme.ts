@@ -200,16 +200,17 @@ function hueTable(theme: Theme): Readonly<Record<HueName, Hue>> {
   return Object.freeze(out);
 }
 
+/**
+ * The tokens a canvas draws with — `styles.css` holds the same values for the
+ * DOM, and has more besides (the window, the bar, the dialogs), which no
+ * canvas paints and which are therefore not repeated here.
+ */
 export interface Palette {
-  /** Window behind the panels. */
-  win: string;
   /** Lane bed and the overview strip. */
   lane: string;
   /** Lane label gutter. */
   gutter: string;
-  /** The already-played strip behind the playhead. */
-  elapsed: string;
-  /** Bar lines inside the overview strip. */
+  /** The beat hairlines on the staff. */
   grid: string;
   /** Playhead. */
   head: string;
@@ -218,6 +219,12 @@ export interface Palette {
   txt: string;
   txt2: string;
   txt3: string;
+  /**
+   * The other hand of a one-hand step: written, played back by the app, and
+   * not asked for. Derived (`OTHER_HAND_FADE`), and canvas-only — nothing in
+   * the DOM draws that hand, so `styles.css` has no twin of it.
+   */
+  otherHand: string;
   /**
    * The instrument hues for this theme, keyed by name. Renderers reach them
    * through `hueOf`, which knows the per-instrument order; this is here so a
@@ -242,11 +249,32 @@ export interface Palette {
   accent: string;
 }
 
-const DARK: Palette = {
-  win: "#0e0e0f",
+/**
+ * How far the other hand's ink is carried from `txt3` toward the lane bed.
+ *
+ * It wore `txt3` itself, the quietest ink there was — and that is not quiet
+ * beside a *dimmed hue*, which is what every note still to be played wears.
+ * Measured against the bed, `txt3` is 3.27:1 in dark, where the dimmed hues
+ * run 1.5 to 2.3: the hand nobody is playing was the loudest thing on the
+ * lane. In light it is 2.86 among hues of 1.85 to 2.94. And one of the
+ * fourteen is a neutral grey (`stone`), whose dimmed tint a grey of about
+ * that weight cannot be told from.
+ *
+ * At 0.6 it stands half way, by contrast, between the bed and that dimmed
+ * stone — about 1.5:1 from each in both themes — which is as far from both
+ * as one grey can get, and under every dimmed hue. Fainter and it is gone;
+ * `tests/theme.test.ts` pins both ends.
+ */
+const OTHER_HAND_FADE = 0.6;
+
+const withOtherHand = (p: Omit<Palette, "otherHand">): Palette => ({
+  ...p,
+  otherHand: mix(p.txt3, p.lane, OTHER_HAND_FADE),
+});
+
+const DARK: Palette = withOtherHand({
   lane: "#141415",
   gutter: "#1b1b1d",
-  elapsed: "#0b0b0c",
   grid: "#202021",
   head: "#4ccfe0",
   hair: "#2a2a2c",
@@ -265,13 +293,11 @@ const DARK: Palette = {
   viewFill: "#1b1b1d",
   viewEdge: "#4a4a4e",
   accent: "#f0a129",
-};
+});
 
-const LIGHT: Palette = {
-  win: "#cccccc",
+const LIGHT: Palette = withOtherHand({
   lane: "#cccccc",
   gutter: "#cccccc",
-  elapsed: "#c4c4c4",
   grid: "#c2c2c2",
   head: "#2c2d2e",
   hair: "#b0b0b0",
@@ -290,7 +316,7 @@ const LIGHT: Palette = {
   viewFill: "#d4d4d4",
   viewEdge: "#8f8f8f",
   accent: "#b1720f",
-};
+});
 
 export const PALETTE: Readonly<Record<Theme, Palette>> = { dark: DARK, light: LIGHT };
 

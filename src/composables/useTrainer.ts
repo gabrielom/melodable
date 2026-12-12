@@ -7,15 +7,17 @@
  * grading — never graded at "whenever the Vue handler ran".
  */
 
-import { computed, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch, type Ref } from "vue";
 import { useSettings } from "@/stores/settings";
 import { useLessons } from "@/stores/lessons";
 import { useHistory } from "@/stores/history";
 import { useChords } from "@/stores/chords";
 import { useCourses } from "@/stores/courses";
-import { qualifies, stepReport, type StepReport } from "@/engine/course";
-import { authoredKey } from "@/engine/lesson-edit";
+import { qualifies, stepKey, stepReport, type StepReport } from "@/engine/course";
+import { handsOf, staffPlan, stepHandsFor, type StaffPlan, type StepHand } from "@/engine/hands";
+import { lessonKey } from "@/engine/lesson-edit";
 import type { HoldResult, LinkState, Rating } from "@/engine/types";
+import { shownTempo } from "@/engine/types";
 import {
   Transport,
   phaseDelta,
@@ -26,15 +28,17 @@ import {
 import { PALETTE } from "@/engine/theme";
 import {
   Scorer,
+  inRun,
   lessonTargets,
   lessonRepeats,
   visibleLoopSpan,
   previewInstances,
   weakestLanes,
   type NoteInstance,
+  type TargetNote,
   type WeakLane,
 } from "@/engine/scoring";
-import { AdvanceTracker } from "@/engine/adaptive";
+import { clearsLesson } from "@/engine/advance";
 import { HostClock } from "@/engine/host-clock";
 import { noteToPad, PADS } from "@/engine/gm";
 import type { AudioEngine } from "@/engine/audio";
@@ -43,23 +47,20 @@ import { PadLanes } from "@/views/pads/PadLanes";
 import { PianoRoll } from "@/views/piano/PianoRoll";
 import { SheetStaff } from "@/views/sheet/SheetStaff";
 import { useNotationFont } from "@/composables/useNotationFont";
-import {
-  engraveOnsets,
-  handSplit,
-  keySignatureFor,
-  needsBassStaff,
-  onBassStaff,
-  restsFor,
-  staffStep,
-} from "@/engine/notation";
+import { noteNameIn } from "@/engine/notation";
+import { buildScore } from "@/engine/score";
+import { commonSpellings, spellNotes } from "@/engine/spelling";
 import { chordsForLoop, diatonicTriad, hasHarmony } from "@/engine/harmony";
 import {
+  barsOnLane,
   clampRegion,
+  lessonBarOf,
   regionAt,
   regionBeats,
   regionTargets,
   runBeatOf,
   type LoopRegion,
+  type RegionSource,
 } from "@/engine/loop-region";
 import type { WrongMark } from "@/views/lane-geometry";
 import { Overview, type LoopGrab } from "@/views/Overview";
@@ -78,6 +79,21 @@ export interface RatingPop {
  * go round often. Only a starting length; the strip is where it is set.
  */
 const LOOP_BARS = 8;
+
+/**
+ * Something the transport can play round: the lesson's own pattern, or a loop
+ * region standing in for one.
+ */
+interface Pattern {
+  targets: readonly TargetNote[];
+  bars: number;
+  /** How many times it plays: the lesson's repeats, or `Infinity` for a region. */
+  passes: number;
+  /** The region it is, or null for the lesson's own pattern. */
+  region: LoopRegion | null;
+  /** For a region: each target's own note in the run (`regionTargets`). */
+  sources: readonly RegionSource[] | null;
+}
 
 /** How far ahead (seconds) clicks and guide notes are scheduled. */
 const LOOKAHEAD = 1.0;
@@ -112,7 +128,7 @@ export function useTrainer(
   const playing = ref(false);
   const bpm = ref(lesson.value.bpm);
   /** Link tempos are fractional; the bar shows one decimal, as designed. */
-  const bpmLabel = computed(() => Math.round(bpm.value * 10) / 10);
+  const bpmLabel = computed(() => shownTempo(bpm.value));
   /**
    * Whether the guide part sounds — its fader being up, and nothing else.
    *
@@ -190,7 +206,44 @@ export function useTrainer(
     return isPiano.value ? pitch : noteToPad(pitch);
   }
 
-  const targets = computed(() => lessonTargets(lesson.value, laneOf));
+  /**
+   * Which hand this run is graded on: one, during a song part's one-hand step
+   * (handoff 15), and both otherwise. Chosen with the lesson in the library
+   * store; a hand the lesson has no notes for falls back to both, so a stale
+   * choice can never leave a run with nothing to play.
+   */
+  const hand = computed<StepHand>(() => {
+    const h = lessons.hand;
+    return h !== "BOTH" && stepHandsFor(lesson.value).includes(h) ? h : "BOTH";
+  });
+
+  /**
+   * The hand each note is played with, index for index with `lesson.notes` —
+   * piano only. It is also the staff a note is written on: a clip that kept
+   * its hands apart is engraved the way its own score is, the left hand on the
+   * bass staff wherever it reaches, and a one-hand step plays exactly one
+   * staff's notes.
+   */
+  const noteHands = computed(() => (isPiano.value ? handsOf(lesson.value.notes) : undefined));
+
+  /**
+   * The notes of the other hand, index for index with `lesson.notes`, during
+   * a one-hand step — undefined otherwise. They stay in `targets` so the lane,
+   * the staff, the key and the hues are exactly the both-hands ones; they are
+   * only marked, and the scorer, the renderers and the playback each read the
+   * mark.
+   */
+  const accompany = computed(() => {
+    const hands = noteHands.value;
+    if (hand.value === "BOTH" || !hands) return undefined;
+    return hands.map((h) => h !== hand.value);
+  });
+
+  const targets = computed(() =>
+    lessonTargets(lesson.value, laneOf, accompany.value, noteHands.value),
+  );
+  /** The notes this run grades — every note, unless one hand is being learned. */
+  const gradedCount = computed(() => targets.value.filter((t) => !t.accompaniment).length);
 
   /** Piano: the distinct pitches this lesson asks for — the keys to mark. */
   const lessonPitches = computed(() =>
@@ -214,14 +267,15 @@ export function useTrainer(
   const PITCH_PAD = 3; // semitones of air either side of the lesson's own notes
   const LOWEST_KEY = 21; // A0
   const HIGHEST_KEY = 108; // C8
+  /** C3 to C6: what to frame when there is no note to frame. */
+  const EMPTY_RANGE = [48, 84] as const;
 
   const pianoRange = computed<[number, number]>(() => {
     const pitches = targets.value.map((t) => t.lane);
     let lo: number;
     let hi: number;
     if (pitches.length === 0) {
-      lo = settings.pianoLow;
-      hi = settings.pianoHigh;
+      [lo, hi] = EMPTY_RANGE;
     } else {
       lo = Math.min(...pitches) - PITCH_PAD;
       hi = Math.max(...pitches) + PITCH_PAD;
@@ -264,63 +318,27 @@ export function useTrainer(
    */
   const linkQuantum = computed(() => lesson.value.beatsPerBar);
 
+  /** One treble staff: what a lesson with no hands to speak of is written on. */
+  const ONE_STAFF: StaffPlan = { clefs: ["treble"], strayLine: 60 };
+
   /**
-   * What each onset is *worth* as notation, which is not what it is worth as a
-   * hold. `lessonTargets` zeroes any duration under the hold floor, so reading
-   * the figure off `duration` drew every quaver as a crotchet.
+   * The staves the sheet writes this lesson on (`staffPlan`). Off
+   * `lesson.notes`, so it is the lesson's own answer and a loop region cannot
+   * move a note from one staff to the other half way through a sitting.
    */
-  const noteValues = computed(() =>
-    engraveOnsets(patternTargets.value, patternBeats.value),
+  const staves = computed(() =>
+    isPiano.value ? staffPlan(lesson.value.notes, noteHands.value) : ONE_STAFF,
   );
-  /**
-   * The key the lesson is written in, derived from its own pitches — imported
-   * clips carry no key, and asking the player to name one before they can read
-   * the staff would be a worse trade than getting it right from the notes.
-   * Pads have no pitch, so there is nothing to derive and nothing that reads it.
-   */
 
   /**
-   * Where this lesson's hands divide on a grand staff. Off `lesson.notes`, so
-   * it is the lesson's own answer and a loop region cannot move a note from
-   * one staff to the other half way through a sitting.
+   * The key the lesson is in when nothing is overridden — what `AUTO` on the
+   * bar's `KEY` chip stands for: the one set in edit mode if there is one,
+   * otherwise read off its own pitches — an imported clip carries no key, and
+   * asking the player to name one before they can read the staff would be a
+   * worse trade than getting it right from the notes. Pads have no pitch, so
+   * there is nothing to derive.
    */
-  const staffSplit = computed(() => (isPiano.value ? handSplit(lesson.value.notes) : 0));
-
-  /**
-   * The silences, as rests, split by staff.
-   *
-   * Per staff because the hands rest independently — one set derived from the
-   * merged onsets would only find the silences both hands share. Off
-   * `patternTargets` so a loop region rests correctly too, and off `written`
-   * rather than `duration`, for the reason `engraveOnsets` gives.
-   */
-  const rests = computed(() => {
-    if (!isPiano.value) return { treble: [], bass: [] };
-    const split = staffSplit.value;
-    const bars = patternBeats.value;
-    const pick = (notes: typeof patternTargets.value) =>
-      restsFor(notes, lesson.value.beatsPerBar, bars);
-    // **Only split when there are two staves to split onto.** On one staff
-    // every note is "treble", so asking for the bass staff's rests hands
-    // `restsFor` an empty set and gets back a bar rest for every bar of the
-    // piece — silence for a staff that is carrying the whole lesson.
-    if (!needsBassStaff(lessonPitches.value, split)) {
-      return { treble: pick(patternTargets.value), bass: [] };
-    }
-    const onBass = (t: { lane: number }) => onBassStaff(staffStep(t.lane), split);
-    return {
-      treble: pick(patternTargets.value.filter((t) => !onBass(t))),
-      bass: pick(patternTargets.value.filter(onBass)),
-    };
-  });
-  /**
-   * The key the lesson is in when nothing is overridden: the one set in edit
-   * mode if there is one, otherwise read off the notes.
-   */
-  const derivedKey = computed(() => {
-    if (!isPiano.value) return 0;
-    return authoredKey(lesson.value) ?? keySignatureFor(targets.value.map((t) => t.lane));
-  });
+  const autoKey = computed(() => (isPiano.value ? lessonKey(lesson.value) : 0));
   /**
    * The key everything reads from: the staff's signature, the degree labels
    * and the chord ribbon. Hand-set when the player has said otherwise —
@@ -328,17 +346,44 @@ export function useTrainer(
    * a scale honestly derives a smaller one (handoff 11 §1.5).
    */
   const keyFifths = computed(() =>
-    isPiano.value && settings.keyOverride !== null ? settings.keyOverride : derivedKey.value,
+    isPiano.value && settings.keyOverride !== null ? settings.keyOverride : autoKey.value,
   );
   /**
-   * The harmony under the lesson, derived from its notes (handoff 11 §1.5).
+   * Piano: how each of the lesson's notes is written — E♭ or D♯ — read off
+   * the music around it (`spellNotes`), index for index with `targets`. The
+   * staff asks the same question of the same notes (`buildScore`), so every
+   * name on the screen is the one drawn on the staff.
+   */
+  const lessonSpelt = computed(() =>
+    isPiano.value ? spellNotes(targets.value, keyFifths.value, lesson.value.beatsPerBar) : [],
+  );
+  /**
+   * Piano: what the key for each pitch the lesson uses is called — on the
+   * keyboard, and under a lane in the summary. One name a key, so a black key
+   * takes the way the lesson writes that note most (`commonSpellings`).
+   *
+   * Empty for pads, whose lanes are not pitches and are not spelt. Without
+   * that it asked for the writing of notes nobody had written, and threw —
+   * inside the render that puts the summary up, which every screen shares:
+   * the end of every pads run lost that render and whatever else was in it.
+   */
+  const pitchNames = computed(() => {
+    const names = new Map<number, string>();
+    if (!isPiano.value) return names;
+    for (const [pitch, written] of commonSpellings(targets.value, lessonSpelt.value)) {
+      names.set(pitch, noteNameIn(pitch, keyFifths.value, written));
+    }
+    return names;
+  });
+  /**
+   * The harmony read off the lesson's notes, a chord for each bar on the lane
+   * (handoff 11 §1.5), before anything named by hand is laid over it — what
+   * `AUTO` in a bar's menu stands for.
    *
    * Only when degrees are on: the ribbon is the harmonic half of that reading
-   * and means nothing beside letter names. Empty for pads, and empty when the
-   * lesson yields no chords at all, which is the renderers' signal to draw no
-   * strip rather than a row of empty blocks.
+   * and means nothing beside letter names. Empty for pads.
    */
-  const chords = computed(() => {
+  const derivedChords = computed(() => {
     if (!isPiano.value || settings.noteLabel !== "degree") return [];
     // The lesson's own notes, not `targets`: the harmony is weighted by how
     // long a note is, and `lessonTargets` zeroes any length under the hold
@@ -355,60 +400,52 @@ export function useTrainer(
     // starts anywhere but a pattern boundary would put every block a bar or
     // two out — the ribbon's own blocks are indexed from the playing pattern's
     // beat 0, not the lesson's.
-    const r = region.value;
-    const found = chordsForLoop(
+    const { region: r, bars } = onLane.value;
+    return chordsForLoop(
       r
         ? regionTargets(notes, loopBeats.value, totalLoops.value, r, lesson.value.beatsPerBar)
             .targets
         : notes,
       lesson.value.beatsPerBar,
-      patternBars.value,
+      bars,
       keyFifths.value,
     );
-    // A bar named by hand replaces the derived one outright. Derivation from a
-    // melody has a floor it cannot get under — two chords can be the same
-    // pitch classes — and when it is wrong the player is the only one who
-    // knows. The extras go: `V(add6)` is a reading of the notes, and once the
-    // chord itself is disputed that reading is not evidence for anything.
+  });
+
+  /**
+   * The harmony the ribbon shows: the derived chords, with every bar named
+   * by hand replacing its own. Empty when the lesson yields no chords at all,
+   * which is the renderers' signal to draw no strip rather than a row of
+   * empty blocks.
+   *
+   * A bar named by hand replaces the derived one outright. Derivation from a
+   * melody has a floor it cannot get under — two chords can be the same
+   * pitch classes — and when it is wrong the player is the only one who
+   * knows. The extras go: `V(add6)` is a reading of the notes, and once the
+   * chord itself is disputed that reading is not evidence for anything.
+   */
+  const chords = computed(() => {
+    // `chordOverrides` is already keyed by the bar on the lane, like the
+    // derived chords.
     const overrides = chordOverrides.value;
-    const named = found.map((c, bar) => {
-      const degree = overrides[patternBarToLesson(bar)];
+    const named = derivedChords.value.map((c, bar) => {
+      const degree = overrides[bar];
       if (degree === undefined) return c;
       return diatonicTriad(degree, keyFifths.value);
     });
     return hasHarmony(named) ? named : [];
   });
 
-  /**
-   * A bar of the playing pattern, as a bar of the *lesson's* pattern.
-   *
-   * An override is a fact about the material, so it is stored against the
-   * lesson's own bar and has to survive being looked at through a region that
-   * starts anywhere. With loop mode off the two are the same bar.
-   */
-  function patternBarToLesson(bar: number): number {
-    const r = region.value;
-    if (!r) return bar;
-    const bars = Math.max(1, lesson.value.bars);
-    return (r.fromBar + bar) % bars;
-  }
-
   /** Bars this lesson has had named by hand, keyed by the lesson's own bar. */
   const lessonOverrides = computed(() => chords_.forLesson(lesson.value.id));
 
   /**
    * The same, re-keyed to the bars the ribbon is actually drawing, so a named
-   * bar wears its dot wherever the region happens to start.
+   * bar wears its dot — and its chord — wherever the region happens to start.
    */
   const chordOverrides = computed(() => {
-    const src = lessonOverrides.value;
-    if (!region.value) return src;
-    const out: Record<number, number> = {};
-    for (let bar = 0; bar < patternBars.value; bar++) {
-      const degree = src[patternBarToLesson(bar)];
-      if (degree !== undefined) out[bar] = degree;
-    }
-    return out;
+    const { region: r, bars } = onLane.value;
+    return barsOnLane(lessonOverrides.value, r, bars, lesson.value.bars);
   });
   const totalLoops = computed(() => lessonRepeats(lesson.value));
   /** The whole run in beats — what the overview strip spans. */
@@ -454,15 +491,48 @@ export function useTrainer(
   });
 
   /**
-   * What the transport actually plays: the lesson's pattern, or the region
-   * standing in for one. Everything that describes *the music under the
-   * playhead* reads these — the engraved figures, the chord ribbon, the
-   * scorer. Everything that describes *the whole run* keeps reading the
+   * What the next Start will play: the lesson's pattern, or the region
+   * standing in for one — which never ends, and that one value is the whole of
+   * "practice, not a run" (see `play`).
+   */
+  const selected = computed<Pattern>(() => {
+    const r = region.value;
+    const flat = regionPattern.value;
+    return r && flat
+      ? { targets: flat.targets, bars: r.bars, passes: Infinity, region: r, sources: flat.sources }
+      : {
+          targets: targets.value,
+          bars: lesson.value.bars,
+          passes: totalLoops.value,
+          region: null,
+          sources: null,
+        };
+  });
+
+  /**
+   * The pattern of the run that is going, or held — null while the lane is
+   * parked.
+   *
+   * Kept apart from `selected` because the two part company: the region on the
+   * strip can be dragged, or loop mode switched, while a run is still going
+   * round the old one or held on its last frame. Until a restart brings them
+   * back together, everything that describes the run — the score, the ribbon,
+   * what is played back, where a rating lands on the strip — has to be read
+   * off the pattern the scorer was actually given. Reading the selection
+   * instead played the *new* region's guide notes over the old one for as long
+   * as a drag lasted, and re-wrote a held frame's figures from a pattern that
+   * was not the one frozen on it.
+   */
+  const running = shallowRef<Pattern | null>(null);
+
+  /**
+   * The pattern on the lane: the run's own while one is going or held, and
+   * otherwise the one the next Start will play, which is what the parked lane
+   * previews. Everything that describes *the music under the playhead* reads
+   * this. Everything that describes *the whole run* keeps reading the
    * lesson's own, because the strip still draws all of it.
    */
-  const patternTargets = computed(() => regionPattern.value?.targets ?? targets.value);
-  const patternBars = computed(() => region.value?.bars ?? lesson.value.bars);
-  const patternBeats = computed(() => patternBars.value * lesson.value.beatsPerBar);
+  const onLane = computed(() => running.value ?? selected.value);
 
   let transport = new Transport({
     bpm: bpm.value,
@@ -471,7 +541,6 @@ export function useTrainer(
     totalLoops: totalLoops.value,
   });
   let scorer = new Scorer(targets.value);
-  const advanceTracker = new AdvanceTracker();
 
   let renderer: LaneRenderer | null = null;
   let overview: Overview | null = null;
@@ -497,7 +566,12 @@ export function useTrainer(
    */
   function loopSpan(absBeat: number) {
     const view = renderer?.visibleBeats();
-    return visibleLoopSpan(absBeat, transport.loopBeats, view?.behind ?? 0, view?.ahead ?? 0);
+    // A bar further ahead than the lane can see. A note is wider than its
+    // beat — the left half of its head, its accidental, its ledger lines —
+    // so a repeat spawned only as its first beat reaches the edge has that
+    // much of its first note appear at once instead of scrolling in.
+    const ahead = view ? view.ahead + transport.beatsPerBar : 0;
+    return visibleLoopSpan(absBeat, transport.loopBeats, view?.behind ?? 0, ahead);
   }
 
   /**
@@ -514,6 +588,37 @@ export function useTrainer(
   const { ready: notationReady } = useNotationFont();
   /** The view actually in force, once availability is taken into account. */
   const sheetOn = computed(() => sheetAvailable.value && settings.laneMode === "sheet");
+
+  /**
+   * The pattern on the lane, written out as a score — sheet only, and worked
+   * out once for as long as the pattern, the key and the staves stand. The
+   * renderer lays it over every pass and inks each head from the instance it
+   * stands for (`NoteInstance.index`), which is why this is the score of the
+   * pattern *on the lane* and of no other.
+   */
+  const score = computed(() => {
+    if (!sheetOn.value) return null;
+    const p = onLane.value;
+    return buildScore(p.targets, {
+      beatsPerBar: lesson.value.beatsPerBar,
+      loopBeats: p.bars * lesson.value.beatsPerBar,
+      keyFifths: keyFifths.value,
+      staves: staves.value,
+    });
+  });
+
+  /**
+   * The roll's half of the same thing: how each note of the pattern on the
+   * lane is written, which is what its label names it by. A loop region is
+   * spelled as the stretch it is, exactly as its score would be.
+   */
+  const spelt = computed(() => {
+    if (!isPiano.value || sheetOn.value) return null;
+    const p = onLane.value;
+    return p.targets === targets.value
+      ? lessonSpelt.value
+      : spellNotes(p.targets, keyFifths.value, lesson.value.beatsPerBar);
+  });
 
   /** Build the renderer matching the current lesson and view mode. */
   function buildRenderer(): void {
@@ -562,43 +667,64 @@ export function useTrainer(
   let held: { now: number; pos: TransportPosition } | null = null;
 
   /**
-   * The idle preview's instances, rebuilt only when the lesson, the run length
-   * or the lane's window actually changes. The list is stable and only the
-   * times are rewritten each frame, so sitting on the lesson screen does not
-   * allocate a fresh set of objects sixty times a second.
+   * The parked preview's instances, rebuilt only when the pattern or the
+   * lane's window actually changes. The list is stable and only the times are
+   * rewritten each frame, so sitting on the lesson screen does not allocate a
+   * fresh set of objects sixty times a second.
    */
-  let previewCache: { key: string; list: NoteInstance[] } | null = null;
+  let previewCache: {
+    targets: readonly TargetNote[];
+    loopBeats: number;
+    passes: number;
+    reach: number;
+    list: NoteInstance[];
+  } | null = null;
 
+  /**
+   * The lane parked one count-in before the run: the pattern the next Start
+   * will play, laid out from its first beat.
+   *
+   * `selected`, not the transport's pattern. The transport on hand is the last
+   * run's, and with loop mode switched since — or a region moved — it is no
+   * longer what Start will play: the lane used to preview the lesson's opening
+   * bars while the strip above it pointed at the region.
+   */
   function previewFrame(now: number): readonly NoteInstance[] {
     if (!renderer) return [];
-    const ahead = renderer.visibleBeats().ahead || transport.loopBeats;
+    const p = selected.value;
+    const lb = p.bars * transport.beatsPerBar;
+    const ahead = renderer.visibleBeats().ahead || lb;
     // The count-in occupies the first stretch of the visible window, so only
-    // the remainder of it can hold run content.
-    const runAhead = Math.max(0, ahead - transport.countInBeats);
-    const key = `${lesson.value.id}|${transport.loopBeats}|${transport.totalLoops}|${Math.ceil(runAhead)}`;
-    if (!previewCache || previewCache.key !== key) {
+    // the remainder of it can hold run content — and a bar past that, so that
+    // whatever straddles the lane's edge has all of its notes: the sheet draws
+    // a beam only when every note under it is there.
+    const reach = Math.ceil(Math.max(0, ahead - transport.countInBeats) + transport.beatsPerBar);
+    const c = previewCache;
+    if (
+      !c ||
+      c.targets !== p.targets ||
+      c.loopBeats !== lb ||
+      c.passes !== p.passes ||
+      c.reach !== reach
+    ) {
       previewCache = {
-        key,
-        list: previewInstances(
-          targets.value,
-          transport.loopBeats,
-          transport.totalLoops,
-          transport.secPerBeat,
-          0,
-          runAhead,
-        ),
+        targets: p.targets,
+        loopBeats: lb,
+        passes: p.passes,
+        reach,
+        list: previewInstances(p.targets, lb, p.passes, transport.secPerBeat, 0, reach),
       };
     }
     // Re-anchored to the clock each frame; also picks up a tempo change,
     // since `secPerBeat` is read here rather than baked into the list.
     const spb = transport.secPerBeat;
-    const lb = transport.loopBeats;
     const offset = -idleAbsBeat();
-    for (const i of previewCache.list) {
+    const list = previewCache!.list;
+    for (const i of list) {
       i.time = now + (offset + i.loopIndex * lb + i.beat) * spb;
       i.endTime = i.time + i.duration * spb;
     }
-    return previewCache.list;
+    return list;
   }
 
   /** The frame handed to whichever renderer is active this tick. */
@@ -618,9 +744,9 @@ export function useTrainer(
       countIn: pos?.countIn ?? false,
       countInBeat: pos?.countInBeat ?? 0,
       countInBeats: transport.countInBeats,
-      // Stopped, the lane previews the run parked at its first beat, so
-      // opening a lesson shows what you are about to play rather than an
-      // empty field. The scorer is not involved until the transport runs.
+      // Parked, the lane previews the run at its first beat, so opening a
+      // lesson shows what you are about to play rather than an empty field.
+      // The scorer is not involved until the transport runs.
       instances: pos ? scorer.instances : previewFrame(now),
       reducedMotion,
       palette: palette.value,
@@ -635,18 +761,20 @@ export function useTrainer(
       // cannot forget to do it: it is one question, asked once.
       wrongMarks: pos ? wrongMarks : NO_MARKS,
       keyFifths: keyFifths.value,
+      spelt: spelt.value,
       labelMode: isPiano.value ? settings.noteLabel : "note",
       chords: chords.value,
       instrument: lesson.value.instrument,
       hueOrder: isPiano.value ? lessonPitches.value : lanes.value,
-      staffSplit: staffSplit.value,
+      staves: staves.value,
+      // Both of the pattern on the lane — the run's own while there is one,
+      // which is the list `scorer.instances` was spawned from.
+      score: score.value,
+      passes: onLane.value.passes,
       padLanes: lanes.value,
       padLayout: settings.padLayout,
       lowNote: pianoRange.value[0],
       highNote: pianoRange.value[1],
-      noteValues: noteValues.value,
-      rests: rests.value,
-      loopBeats: patternBeats.value,
     });
   }
 
@@ -658,8 +786,6 @@ export function useTrainer(
       targets: targets.value,
       instrument: lesson.value.instrument,
       padLanes: lanes.value,
-      lowNote: pianoRange.value[0],
-      highNote: pianoRange.value[1],
       // The lesson's own run, never the transport's. Looping, the transport is
       // playing the region as its pattern and would describe a run eight bars
       // long that repeats for ever — and the strip's whole job here is to show
@@ -690,7 +816,9 @@ export function useTrainer(
    * it has to be put back where it belongs before the strip can mark it.
    */
   function runBeatFor(absBeat: number): number {
-    const r = region.value;
+    // The region the lane is going round, which while a run is going or held
+    // is the run's own and not whatever the strip has been dragged to since.
+    const r = onLane.value.region;
     return r ? runBeatOf(absBeat, r, lesson.value.beatsPerBar) : absBeat;
   }
 
@@ -704,17 +832,18 @@ export function useTrainer(
     runResult.value = null;
     runRatings.clear();
     wrongMarks.length = 0;
-    scorer = new Scorer(patternTargets.value);
-    advanceTracker.reset();
+    const p = selected.value;
+    running.value = p;
+    scorer = new Scorer(p.targets);
     transport = new Transport({
       bpm: bpm.value,
-      bars: patternBars.value,
+      bars: p.bars,
       beatsPerBar: lesson.value.beatsPerBar,
       // A region never ends, so the run never finishes: no summary, nothing
       // recorded, no lesson cleared by drilling its easy eight bars. That one
       // value is the whole of "practice, not a run" — `finishRun` is reached
       // from `pos.finished` and nowhere else.
-      totalLoops: region.value ? Infinity : totalLoops.value,
+      totalLoops: p.passes,
     });
     const startedAt = audio.now;
     transport.start(startedAt, START_DELAY, startGrid(startedAt));
@@ -749,6 +878,7 @@ export function useTrainer(
     const at = audio.now;
     const pos = playing.value && transport.isPlaying ? transport.position(at) : null;
     held = pos && !pos.countIn ? { now: at, pos } : null;
+    if (!held) running.value = null;
     transport.stop();
     playing.value = false;
     // The dots are **not** cleared here. They belong to the run, and the run
@@ -759,7 +889,7 @@ export function useTrainer(
     //
     // The click and the guide are queued ahead of the playhead; without this
     // they keep sounding for a beat or two after the transport has stopped.
-    audio.cancelScheduled("metronome", "guide");
+    cancelPlayback();
   }
 
   /**
@@ -790,7 +920,7 @@ export function useTrainer(
       return pos.countIn ? runBeatFor(0) : runBeatFor(pos.absBeat);
     }
     if (held) return runBeatFor(held.pos.absBeat);
-    return region.value ? runBeatFor(0) : 0;
+    return onLane.value.region ? runBeatFor(0) : 0;
   }
 
   /**
@@ -846,6 +976,7 @@ export function useTrainer(
    */
   function park(): void {
     held = null;
+    running.value = null;
   }
 
   /**
@@ -855,6 +986,7 @@ export function useTrainer(
    */
   function resetForLesson(): void {
     held = null;
+    running.value = null;
     // A region is placed in *this* run's bars, so it means nothing in another
     // lesson's. Loop mode goes with it rather than pointing somewhere new.
     loopOn.value = false;
@@ -864,7 +996,7 @@ export function useTrainer(
     wrongMarks.length = 0;
     transport.stop();
     playing.value = false;
-    audio.cancelScheduled("metronome", "guide");
+    cancelPlayback();
     transport = new Transport({
       bpm: lesson.value.bpm,
       bars: lesson.value.bars,
@@ -872,7 +1004,6 @@ export function useTrainer(
       totalLoops: totalLoops.value,
     });
     scorer = new Scorer(targets.value);
-    advanceTracker.reset();
     lastLoop = -1;
     bpm.value = lesson.value.bpm;
     accuracy.value = 100;
@@ -881,13 +1012,32 @@ export function useTrainer(
     pops.value = [];
   }
 
+  /**
+   * Give the transport a new tempo; true when the notes' times moved with it.
+   *
+   * Three states, three answers. **Running**, the playhead stays where it is
+   * and every note still to come has to be retimed. **Parked**, the transport
+   * is simply told: the parked lane is drawn from its tempo, and the lead-in
+   * before the count-in is a fixed time, which is a different number of beats
+   * at each tempo — left on the old one, the lane sat a few pixels off where
+   * Start would put it and twitched there on the press. **Held**, it is
+   * left alone: the frozen frame's notes carry the times they were playing
+   * at, and a new tempo under them would stretch the picture. The next Start
+   * builds its transport from `bpm` either way.
+   */
+  function retune(v: number, now: number): boolean {
+    if (playing.value) {
+      transport.setBpm(v, now);
+      return true;
+    }
+    if (!held) transport.setBpm(v);
+    return false;
+  }
+
   /** Manual tempo change (the slider). Keeps the playhead continuous. */
   function setBpm(v: number): void {
     bpm.value = v;
-    if (playing.value) {
-      transport.setBpm(v, audio.now);
-      scorer.retime(timeOf);
-    }
+    if (retune(v, audio.now)) scorer.retime(timeOf);
   }
 
   // ------------------------------------------------------------ Ableton Link
@@ -932,10 +1082,9 @@ export function useTrainer(
 
     let moved = false;
 
-    if (s.tempo > 0 && Math.abs(s.tempo - transport.bpm) > 0.01) {
+    if (s.tempo > 0 && Math.abs(s.tempo - bpm.value) > 0.01) {
       bpm.value = s.tempo;
-      transport.setBpm(s.tempo, playing.value ? now : undefined);
-      moved = true;
+      moved = retune(s.tempo, now);
     }
 
     if (playing.value && transport.isPlaying) {
@@ -948,7 +1097,7 @@ export function useTrainer(
     }
 
     // Note times are derived from the anchor, so they move with it.
-    if (moved && playing.value) scorer.retime(timeOf);
+    if (moved) scorer.retime(timeOf);
   }
 
   /** The Link grid to start against, or undefined when there isn't a live one. */
@@ -970,10 +1119,14 @@ export function useTrainer(
    */
   function strike(lane: number, time?: number): Rating | "wrong" | null {
     if (!playing.value) return null;
-    const now = audio.now;
-    if (transport.position(now).countIn) return null;
-    const at = time ?? now;
+    const at = time ?? audio.now;
+    // Nothing is judged in the count-in — which ends where the first note can
+    // first be graded, not on the first beat (`inRun`).
+    if (!inRun(at, transport.timeOfAbsBeat(0))) return null;
     const res = scorer.hit(lane, at);
+    // Played along with the other hand of a one-hand step: no charge, and no
+    // dot either — it is not a mistake, only not the hand being learned.
+    if (res.kind === "along") return null;
     if (res.kind !== "hit") {
       // Both kinds get a dot, because both are a strike the player can see
       // they made. Only `wrong` is charged — an `ignored` one was near enough
@@ -988,7 +1141,7 @@ export function useTrainer(
       syncStats();
       return "wrong";
     }
-    noteTargetIndex(res.instance.id, res.rating);
+    recordRating(res.instance, res.rating);
     addPop(lane, res.rating);
     syncStats();
     return res.rating;
@@ -1029,9 +1182,17 @@ export function useTrainer(
     return renderer?.ribbonBarAt(x, y) ?? null;
   }
 
+  /**
+   * A bar on the lane as a bar of the lesson's own pattern — the bar a chord
+   * named by hand is kept against, wherever a region is showing it.
+   */
+  function lessonBarOnLane(bar: number): number {
+    return lessonBarOf(bar, onLane.value.region, lesson.value.bars);
+  }
+
   /** Name a bar's chord by hand, or pass null to hand it back to the notes. */
   function setChordOverride(bar: number, degree: number | null): void {
-    chords_.setOverride(lesson.value.id, patternBarToLesson(bar), degree);
+    chords_.setOverride(lesson.value.id, lessonBarOnLane(bar), degree);
   }
 
   /** Audio-clock time of a hardware hit, from its midir timestamp. */
@@ -1067,7 +1228,7 @@ export function useTrainer(
             audio.click(transport.timeOfAbsBeat(c.absBeat), c.accent);
           }
         }
-        if (guide.value) scheduleGuide(win.from, win.to);
+        if (guide.value || accompany.value) schedulePlayback(win.from, win.to);
       }
 
       // Spawn every repeat the lane can actually see, not a fixed two. The
@@ -1082,10 +1243,9 @@ export function useTrainer(
 
       if (!pos.countIn) {
         if (lastLoop >= 0 && pos.loopIndex > lastLoop) {
-          // Close the repeat's tally and let go of notes that have scrolled
-          // clear of the lane's trailing edge — never nearer than that, or
-          // they would vanish while still on screen.
-          scorer.endLoop();
+          // Let go of notes that have scrolled clear of the lane's trailing
+          // edge — never nearer than that, or they would vanish while still
+          // on screen.
           scorer.pruneBefore(span.first);
         }
         lastLoop = pos.loopIndex;
@@ -1106,7 +1266,7 @@ export function useTrainer(
       const missed = scorer.sweepMisses(now);
       if (missed.length > 0) {
         for (const m of missed) {
-          noteTargetIndex(m.id, "miss");
+          recordRating(m, "miss");
           addPop(m.lane, "miss");
         }
         syncStats();
@@ -1135,7 +1295,7 @@ export function useTrainer(
       // to the run, so it still covers exactly the slice of it the lane is
       // previewing — which now starts at beat 0 rather than behind it.
       drawFrame(now, null);
-      drawOverview(region.value ? runBeatFor(0) : idleAbsBeat());
+      drawOverview(onLane.value.region ? runBeatFor(0) : idleAbsBeat());
     }
 
     raf = requestAnimationFrame(frame);
@@ -1149,39 +1309,84 @@ export function useTrainer(
     else audio.playDrum(PADS[lane].type, at, 0.45, "guide");
   }
 
-  /** Play the target part quietly so the player can hear what to aim for. */
-  function scheduleGuide(fromBeat: number, toBeat: number): void {
+  /**
+   * The other hand of a one-hand step, played back so the music still sounds
+   * whole (the user's choice of handoff 15's open question, as Melodics does
+   * it).
+   *
+   * **In the guide's own voice** — same level, same length, same bus — so a
+   * one-hand step with nobody playing sounds exactly like the both-hands
+   * lesson does with the guide up. It had its own (louder, cut to each note's
+   * written length, on the notes bus) and the user heard the two hands as two
+   * different instruments. Only when the guide fader is down does it move to
+   * the notes bus, because the other hand is played back whether the guide
+   * is wanted or not.
+   */
+  function accompanimentVoice(lane: number, at: number): void {
+    audio.playNote(lane, at, 0.4, 0.9, settings.volGuide > 0 ? "guide" : "notes");
+  }
+
+  /**
+   * What the app plays under the run: the guide part, quietly, when its fader
+   * is up — so the player can hear what to aim for — and the other hand of a
+   * one-hand step, always.
+   *
+   * Off the pattern the transport is playing — the scorer's own list — so a
+   * loop region schedules its own notes and not the lesson's from beat 0, and
+   * a region being dragged on the strip is not heard until the restart that
+   * makes it the one playing.
+   */
+  function schedulePlayback(fromBeat: number, toBeat: number): void {
     const lb = transport.loopBeats;
     const firstLoop = Math.max(0, Math.floor(fromBeat / lb));
-    const lastLoopIdx = Math.floor(toBeat / lb) + 1;
+    // Never past the run's last pass: the window reaches a second ahead, and
+    // the end of a run would otherwise queue a second of a pass that never
+    // comes.
+    const lastLoopIdx = Math.min(Math.floor(toBeat / lb) + 1, transport.totalLoops - 1);
     for (let L = firstLoop; L <= lastLoopIdx; L++) {
-      for (const t of targets.value) {
+      for (const t of scorer.targets) {
         const ab = L * lb + t.beat;
         if (ab >= Math.max(fromBeat, 0) && ab < toBeat) {
-          guideVoice(t.lane, transport.timeOfAbsBeat(ab));
+          const at = transport.timeOfAbsBeat(ab);
+          if (t.accompaniment) accompanimentVoice(t.lane, at);
+          else if (guide.value) guideVoice(t.lane, at);
         }
       }
     }
   }
 
   /**
+   * Silence what the app has queued ahead of the playhead. The other hand is
+   * on the notes bus, so a one-hand step clears that too — otherwise up to a
+   * second of it would play on after the run has stopped.
+   */
+  function cancelPlayback(): void {
+    if (accompany.value) audio.cancelScheduled("metronome", "guide", "notes");
+    else audio.cancelScheduled("metronome", "guide");
+  }
+
+  /**
    * End of the run. A lesson is finite now, so this is where it is judged:
    * on the accuracy over the whole thing, not on a single repeat. Tempo stays
-   * the player's to set — there is no adaptive ramp.
+   * the player's to set — nothing here changes it.
    */
   function finishRun(): void {
     // Anything still unresolved at the end is a miss, and anything still held
-    // is judged with what we have rather than left ungraded.
+    // was held to the end of the run.
     const missed = scorer.sweepMisses(audio.now + 1);
-    for (const m of missed) noteTargetIndex(m.id, "miss");
-    scorer.closeAllHolds(audio.now);
+    for (const m of missed) recordRating(m, "miss");
+    scorer.closeAllHolds();
     syncStats();
 
     const acc = scorer.accuracy;
+    // One hand's runs are a history of their own: a right hand alone and both
+    // hands together are different exercises, and one chart mixing them would
+    // climb and fall with whichever was played last.
+    const historyKey = stepKey(lesson.value.id, hand.value);
     // Read the previous best *before* recording, or this run would be its own
     // predecessor and nothing could ever be a new best.
-    const previousBest = history.best(lesson.value.id);
-    history.record(lesson.value.id, acc);
+    const previousBest = history.best(historyKey);
+    history.record(historyKey, acc);
 
     // A step of a song counts towards it — at the lesson's own tempo only.
     // Progress is read on either side of the record so the summary can say
@@ -1190,13 +1395,15 @@ export function useTrainer(
     let step: StepReport | null = null;
     if (course) {
       const before = courses.progressOf(course.id);
-      courses.record(course.id, lesson.value.id, acc, transport.bpm, lesson.value.bpm);
+      courses.record(course.id, historyKey, acc, transport.bpm, lesson.value.bpm);
       step = stepReport(
         course,
         before,
         courses.progressOf(course.id),
         lesson.value.id,
         qualifies(transport.bpm, lesson.value.bpm),
+        hand.value,
+        lessons.stepHandsOf,
       );
     }
     runResult.value = {
@@ -1206,7 +1413,7 @@ export function useTrainer(
       tally: { ...scorer.tally },
       holds: { ...scorer.holdTally },
       wrong: scorer.wrongCount,
-      attempts: [...history.attempts(lesson.value.id)],
+      attempts: [...history.attempts(historyKey)],
       step,
       lanes: weakestLanes(scorer.laneStats()).map((l) => ({
         ...l,
@@ -1216,6 +1423,12 @@ export function useTrainer(
 
     transport.stop();
     playing.value = false;
+    // A finished run is not held: the summary covers the lane, and behind it
+    // the lesson is parked and ready.
+    running.value = null;
+    // A run that played to its end has nothing queued past it (see
+    // `schedulePlayback`), so the notes bus is left alone and the last chord
+    // rings out rather than being cut off under the summary.
     audio.cancelScheduled("metronome", "guide");
     runComplete.value = true;
 
@@ -1223,7 +1436,7 @@ export function useTrainer(
     // song's next step — the library's own order means nothing there.
     if (course) {
       showToast(`Run complete — ${Math.round(acc * 100)}%`);
-    } else if (advanceTracker.update(acc, transport.bpm, lesson.value.bpm)) {
+    } else if (clearsLesson(acc, transport.bpm, lesson.value.bpm)) {
       // Clearing the lesson advances the library; the lesson-change watcher
       // resets the transport and HUD for the new lesson (stopped, ready).
       const inSong = courses.members();
@@ -1240,24 +1453,24 @@ export function useTrainer(
 
   // -------------------------------------------------------------- feedback
 
-  /** Instance ids are `loopIndex:targetIndex`, which the overview keys on. */
   /**
-   * Record a rating against the note of the *run* it belongs to.
+   * Record a rating against the note of the *run* it belongs to — the strip
+   * draws the whole run and keys its dots `pass:index` into the lesson's own
+   * pattern.
    *
-   * An instance's id is `pass:index` into whatever pattern is playing. Looping,
-   * that index is into the region's own list, so it is put back through
-   * `sources` to reach the dot the strip is drawing. The pass is dropped on the
-   * way: the strip shows one dot per note of the run, and the latest time
-   * round is what it should be saying about it.
+   * An instance is numbered within whatever pattern is playing. Looping, that
+   * is the region's own list, so it is put back through the region's `sources`
+   * to reach the dot the strip is drawing. The pass is dropped on the way: the
+   * strip shows one dot per note of the run, and the latest time round is what
+   * it should be saying about it.
    */
-  function noteTargetIndex(id: string, rating: Rating): void {
-    const map = regionPattern.value;
-    if (!map) {
-      runRatings.set(id, rating);
+  function recordRating(inst: NoteInstance, rating: Rating): void {
+    const sources = running.value?.sources;
+    if (!sources) {
+      runRatings.set(inst.id, rating);
       return;
     }
-    const index = Number(id.slice(id.indexOf(":") + 1));
-    const src = map.sources[index];
+    const src = sources[inst.index];
     if (src) runRatings.set(`${src.loopIndex}:${src.index}`, rating);
   }
 
@@ -1292,10 +1505,10 @@ export function useTrainer(
   // trainer to a ready state for the new lesson — and so does editing one,
   // which replaces the lesson object: a new tempo has to reach the transport,
   // and the transport is only built here.
-  watch(
-    () => lesson.value,
-    () => resetForLesson(),
-  );
+  //
+  // Changing hand is the same: the other hand's notes stop being graded, or
+  // start, and the scorer is only built here.
+  watch([() => lesson.value, hand], () => resetForLesson());
 
   // Rebuild the renderer when the canvas mounts/swaps, the instrument changes
   // (pads ↔ piano use different canvases and renderers), or the view mode does.
@@ -1315,6 +1528,8 @@ export function useTrainer(
 
   return {
     lesson,
+    hand,
+    gradedCount,
     playing,
     runComplete,
     runResult,
@@ -1328,12 +1543,14 @@ export function useTrainer(
     isPiano,
     pianoRange,
     lessonPitches,
+    pitchNames,
     totalLoops,
     loopBeats,
     linkQuantum,
     sheetAvailable,
     sheetOn,
     keyFifths,
+    autoKey,
     runBeats,
     play,
     stop,
@@ -1351,9 +1568,10 @@ export function useTrainer(
     setLoopRegion,
     stripBarAtPoint,
     stripGrabAt,
-    chords,
+    derivedChords,
     chordOverrides,
     chordBarAtPoint,
+    lessonBarOnLane,
     setChordOverride,
     hardwareHitTime,
     rawHitTime,

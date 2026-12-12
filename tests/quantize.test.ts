@@ -136,10 +136,17 @@ describe("lessonTargets straightens an imported clip", () => {
   });
 
   it("collapses a near-simultaneous pair into one column", () => {
-    const beats = lessonTargets(lessonOf(AVE), (p) => p).map((t) => t.beat);
+    const targets = lessonTargets(lessonOf(AVE), (p) => p);
+    const beats = targets.map((t) => t.beat);
     // 7.958 and 8.0 were 0.031 apart and are one onset now.
-    expect(beats.filter((b) => b === 8)).toHaveLength(3);
     expect(beats.some((b) => b > 7.5 && b < 8)).toBe(false);
+    // Which puts the arpeggio's C on the very beat the chord's C is struck —
+    // the same key twice. They are one note, as long as the longer of the
+    // two: a second C there could never be struck and was always a miss.
+    expect(targets.filter((t) => t.beat === 8).map((t) => [t.lane, t.written])).toEqual([
+      [48, 8],
+      [55, 8],
+    ]);
   });
 
   /**

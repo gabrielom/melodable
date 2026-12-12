@@ -23,8 +23,8 @@ use tauri::{AppHandle, State};
 
 /// A snapshot of the Link session, pushed to the frontend as `link://state`.
 ///
-/// `phase` is measured against `quantum` (the trainer's loop length in beats),
-/// so phase 0 is a loop boundary both apps agree on.
+/// `phase` is measured against `quantum` — one bar of the lesson, in beats —
+/// so phase 0 is a bar line both apps agree on.
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct LinkState {
     /// False when the build has no Link support, or Link is switched off.
@@ -50,9 +50,9 @@ pub fn link_available() -> bool {
     cfg!(feature = "link")
 }
 
-/// Join or leave the Link session. `quantum` is the trainer's loop length in
-/// beats, so both sides agree on where a loop boundary is. Returns the state
-/// right after the change so the UI doesn't wait for the next poll.
+/// Join or leave the Link session. `quantum` is one bar of the lesson in
+/// beats, so both sides agree on where a bar line is. Returns the state right
+/// after the change so the UI doesn't wait for the next poll.
 #[tauri::command]
 pub fn link_enable(
     app: AppHandle,
@@ -104,7 +104,7 @@ mod imp {
         /// The mutex serialises that against the poll thread, and against the
         /// capture/commit pair in `set_tempo`, which is read-modify-write.
         link: Mutex<Option<AblLink>>,
-        /// Loop length in beats, as f64 bits — the trainer sets it per lesson.
+        /// One bar in beats, as f64 bits — the trainer sets it per lesson.
         quantum: AtomicU64,
         /// Whether the poll thread has been spawned yet.
         polling: AtomicBool,
@@ -128,7 +128,8 @@ mod imp {
                 Err(_) => return LinkState { available: true, ..LinkState::default() },
             };
             let Some(link) = guard.as_ref() else {
-                // Built but never joined: available, switched off, nothing to say.
+                // No instance: never joined, or dropped on leaving. Available,
+                // switched off, nothing to say.
                 return LinkState { available: true, ..LinkState::default() };
             };
             let mut session = SessionState::new();

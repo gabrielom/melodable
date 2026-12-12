@@ -15,9 +15,9 @@ import { useMidi } from "@/composables/useMidi";
 import { useLink } from "@/composables/useLink";
 import { useTrainer } from "@/composables/useTrainer";
 import { AudioEngine, type Bus } from "@/engine/audio";
-import { PADS, PAD_KEY_MAP, PIANO_KEY_MAP, noteToPad } from "@/engine/gm";
+import { PADS, PAD_KEY_MAP, PIANO_KEY_MAP, noteToPad, padLaneOf } from "@/engine/gm";
 import { parseMidiFile, midiToLesson, type ParsedMidi } from "@/engine/midi-file";
-import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
+import { TEMPO_MAX, TEMPO_MIN, shownTempo } from "@/engine/types";
 import type { MidiMessage, InstrumentType } from "@/engine/types";
 
 import DeviceMenu from "@/components/DeviceMenu.vue";
@@ -33,11 +33,12 @@ import { chordName, diatonicTriad, romanOf } from "@/engine/harmony";
 import RunSummary from "@/components/RunSummary.vue";
 import SongLightbox from "@/components/SongLightbox.vue";
 import KeyMenu from "@/components/KeyMenu.vue";
-import { openingStep, songState } from "@/engine/course";
+import { sentenceCase, songState, stepLabel } from "@/engine/course";
+import { HAND_TITLE, describeStep, stepHandsFor, type StepHand } from "@/engine/hands";
 import { lessonRepeats } from "@/engine/scoring";
-import type { LessonEdit } from "@/engine/lesson-edit";
-import { isDrumPadNote, portToOpen } from "@/engine/midi-port";
-import { GESTURE_WINDOW, edgeGesture, type HeldNote } from "@/engine/edge-gesture";
+import { lessonKey, type LessonEdit } from "@/engine/lesson-edit";
+import { reachesTrainer, portToOpen } from "@/engine/midi-port";
+import { EdgeWatcher } from "@/engine/edge-gesture";
 import { isTauri } from "@/composables/useMidi";
 import { otherKind, type LogRow } from "@/components/midi-log";
 import PianoKeyboard from "@/views/piano/PianoKeyboard.vue";
@@ -46,6 +47,9 @@ import BarTooltip from "@/components/BarTooltip.vue";
 const settings = useSettings();
 const lessons = useLessons();
 const audio = new AudioEngine();
+
+/** Pads or piano: the current lesson's, which is what the whole screen follows. */
+const instrument = computed(() => lessons.current.instrument);
 
 /**
  * Two screens: pick a lesson, or practise it. The trainer has no lesson
@@ -69,42 +73,62 @@ const songMenu = ref<string | null>(null);
 
 const songMenuState = computed(() => {
   const c = courses.courses.find((x) => x.id === songMenu.value);
-  return c ? songState(c, courses.progressOf(c.id)) : null;
+  return c ? songState(c, courses.progressOf(c.id), lessons.stepHandsOf) : null;
 });
 /** How many sections of each song are complete — edit mode names it on the card. */
 const songsComplete = computed<Record<string, number>>(() =>
   Object.fromEntries(
-    courses.courses.map((c) => [c.id, songState(c, courses.progressOf(c.id)).passedCount]),
+    courses.courses.map((c) => [
+      c.id,
+      songState(c, courses.progressOf(c.id), lessons.stepHandsOf).passedCount,
+    ]),
   ),
 );
 
-/** Each section's run length and tempo, for the picker's rows and meta line. */
+/**
+ * Each section's run length and tempo, for the picker's rows and meta line,
+ * and what each of its steps plays, for the step cards.
+ */
 const songMenuSections = computed(() => {
   const c = courses.courses.find((x) => x.id === songMenu.value);
   if (!c) return [];
-  return c.lessonIds.map((id) => {
+  return c.lessonIds.map((id, i) => {
     const l = lessons.lessons.find((x) => x.id === id);
-    return l ? { bars: l.bars * lessonRepeats(l), bpm: l.bpm } : { bars: 0, bpm: 0 };
+    if (!l) return { bars: 0, bpm: 0 };
+    const last = i === c.lessonIds.length - 1;
+    const completes = last ? "the song" : sentenceCase(stepLabel(i, c.lessonIds.length));
+    const hands: StepHand[] = last ? ["BOTH"] : stepHandsFor(l);
+    return {
+      bars: l.bars * lessonRepeats(l),
+      bpm: l.bpm,
+      describe: Object.fromEntries(
+        hands.map((h) => [h, describeStep(l.notes, h, completes, lessonKey(l))]),
+      ),
+    };
   });
 });
 
 function openSong(courseId: string) {
   const c = courses.courses.find((x) => x.id === courseId);
   if (!c) return;
-  lessons.selectId(c.lessonIds[openingStep(c, courses.progressOf(c.id))]);
+  // The suggested step, loaded behind the picker: the first part not yet
+  // complete at its first step not yet passed, or the full song once all is.
+  const st = songState(c, courses.progressOf(c.id), lessons.stepHandsOf);
+  const at = st.suggested ?? c.lessonIds.length - 1;
+  lessons.selectId(c.lessonIds[at], st.suggestedHand ?? "BOTH");
   view.value = "trainer";
   songMenu.value = courseId;
 }
 
 /**
- * A section of the song, played straight away — from the picker or from the
- * summary. The lesson-change watcher resets the trainer for it first, so the
- * run starts only after that has happened.
+ * A step of the song — a part, with one hand or both — played straight away,
+ * from the picker or from the summary. The lesson-change watcher resets the
+ * trainer for it first, so the run starts only after that has happened.
  */
-async function playStep(lessonId: string) {
+async function playStep(lessonId: string, hand: StepHand = "BOTH") {
   songMenu.value = null;
-  if (lessonId === lessons.current.id) return onPlay();
-  lessons.selectId(lessonId);
+  if (lessonId === lessons.current.id && hand === lessons.hand) return onPlay();
+  lessons.selectId(lessonId, hand);
   await nextTick();
   await onPlay();
 }
@@ -239,6 +263,8 @@ const laneCanvas = ref<HTMLCanvasElement | null>(null);
 const overviewCanvas = ref<HTMLCanvasElement | null>(null);
 const {
   lesson,
+  hand,
+  gradedCount,
   playing,
   runComplete,
   runResult,
@@ -252,11 +278,13 @@ const {
   isPiano,
   pianoRange,
   lessonPitches,
+  pitchNames,
   totalLoops,
   linkQuantum,
   sheetAvailable,
   sheetOn,
   keyFifths,
+  autoKey,
   play,
   stop,
   forgetMarksSince,
@@ -273,9 +301,10 @@ const {
   setLoopRegion,
   stripBarAtPoint,
   stripGrabAt,
-  chords,
+  derivedChords,
   chordOverrides,
   chordBarAtPoint,
+  lessonBarOnLane,
   setChordOverride,
   hardwareHitTime,
   rawHitTime,
@@ -479,11 +508,16 @@ const chordChoices = computed(() =>
   }),
 );
 
-/** What the ribbon currently says for the bar the menu is open on. */
+/**
+ * What `AUTO` names the bar the menu is open on: the reading of its notes,
+ * whatever is set by hand. It read the ribbon's own list, which has the bars
+ * named by hand laid over it — so once a bar was named `V`, the `AUTO` row
+ * said `V` too, and no longer what choosing it would give back.
+ */
 const chordMenuDerived = computed(() => {
   const bar = chordMenu.value?.bar;
   if (bar === undefined) return null;
-  const c = chords.value[bar];
+  const c = derivedChords.value[bar];
   return c ? `${romanOf(c)} · ${chordName(c, keyFifths.value)}` : null;
 });
 
@@ -503,7 +537,7 @@ function pickChord(degree: number | null) {
 const TEMPO_PX_PER_BPM = 3;
 
 function applyTempo(v: number) {
-  const clamped = Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, Math.round(v * 10) / 10));
+  const clamped = Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, shownTempo(v)));
   setBpm(clamped);
   // Linked, the readout drives the session too; Link's next snapshot confirms it.
   void proposeLinkTempo(clamped);
@@ -559,7 +593,9 @@ function onTempoDragStart(e: PointerEvent) {
     applyTempo(startBpm + (startY - ev.clientY) / TEMPO_PX_PER_BPM);
   };
   const up = (ev: PointerEvent) => {
-    el.releasePointerCapture(ev.pointerId);
+    // Guarded: a cancelled pointer is no longer active, and releasing one that
+    // is not throws — which would leave the three listeners below attached.
+    if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId);
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", up);
@@ -605,10 +641,13 @@ function pushLog(
   ].slice(0, MAX_LOG);
 }
 
-/** A line of words in the monitor: what became of the DAW port. */
-function pushNotice(text: string) {
+/**
+ * A line of words in the monitor, marked with the port it is about: what
+ * became of the DAW port, or why a grab at the corners was not taken.
+ */
+function pushNotice(text: string, source: LogRow["source"] = "daw") {
   log.value = [
-    { id: logId++, kind: "notice", note: 0, velocity: 0, channel: 0, delta: 0, source: "daw" as const, text },
+    { id: logId++, kind: "notice", note: 0, velocity: 0, channel: 0, delta: 0, source, text },
     ...log.value,
   ].slice(0, MAX_LOG);
 }
@@ -651,22 +690,30 @@ async function triggerPad(
   strike(index, hitTime);
 }
 
+/**
+ * A key going down, from any source. The key is lit before the audio is
+ * asked for: the first strike of a sitting has to wait for the audio to
+ * start, and a key let go while it waited was lit *after* its own release —
+ * and then stayed lit, with nothing left to put it out.
+ */
 async function noteOn(
   midi: number,
   velocity = 100,
   source: LogRow["source"] = "click",
   hitTime?: number,
 ) {
-  await ensureAudio();
-  if (settings.soundOutput === "internal") {
-    audio.playNote(midi, undefined, Math.max(0.25, velocity / 127));
-  }
   const next = new Map(activeNotes.value);
   next.set(midi, velocity);
   activeNotes.value = next;
   if (source !== "hardware") pushLog("noteon", midi, velocity, 0, source);
-  // For a piano lesson the lane is the pitch; a no-op otherwise.
-  strike(midi, hitTime);
+  await ensureAudio();
+  if (settings.soundOutput === "internal") {
+    audio.playNote(midi, undefined, Math.max(0.25, velocity / 127));
+  }
+  // The lane is the pitch in a piano lesson. In a pads lesson only a note no
+  // pad answers to gets here, and it is a strike like any other: a wrong one,
+  // on a lane of its own (`padLaneOf`), never the pad whose index it shares.
+  strike(instrument.value === "pads" ? padLaneOf(midi) : midi, hitTime);
 }
 
 /**
@@ -680,8 +727,7 @@ async function noteOn(
 function noteOff(midi: number, releaseTime?: number) {
   // The same pitch→lane mapping the strike used, so a hold closes on the lane
   // it was opened on rather than on the raw pitch.
-  const pad = noteToPad(midi);
-  release(pad !== null && settings.instrument === "pads" ? pad : midi, releaseTime);
+  release(instrument.value === "pads" ? padLaneOf(midi) : midi, releaseTime);
   if (!activeNotes.value.has(midi)) return;
   const next = new Map(activeNotes.value);
   next.delete(midi);
@@ -696,7 +742,7 @@ function onMidiMessage(m: MidiMessage) {
   // there while a DAW has it; only its drum pads go any further.
   const kind = m.kind === "other" ? otherKind(m.status) : m.kind;
   pushLog(kind, m.note, m.velocity, m.channel, m.port === "daw" ? "daw" : "hardware");
-  if (!isDrumPadNote(m)) return;
+  if (!reachesTrainer(m)) return;
 
   // Calibrating: a strike is a tap against the click, not a note. Measured on
   // the *raw* time — feeding it the offset under test would only ever report
@@ -710,7 +756,7 @@ function onMidiMessage(m: MidiMessage) {
     const hitTime = hardwareHitTime(m.timestampMicros);
     const pad = noteToPad(m.note);
     // Drum notes light the grid; everything else is treated as pitched.
-    if (pad !== null && settings.instrument === "pads") {
+    if (pad !== null && instrument.value === "pads") {
       void triggerPad(pad, m.velocity, "hardware", hitTime);
     } else {
       void noteOn(m.note, m.velocity, "hardware", hitTime);
@@ -721,7 +767,7 @@ function onMidiMessage(m: MidiMessage) {
     // measured at "whenever the handler ran" would inherit every delivery
     // hiccup between the controller and here.
     noteOff(m.note, hardwareHitTime(m.timestampMicros));
-    releaseEdgeNote(m);
+    edges.up(m.note, m.channel);
   }
 }
 
@@ -732,26 +778,24 @@ function onMidiMessage(m: MidiMessage) {
  * keys, or its four corner pads, and a run that is going stops — holding its
  * last frame — while one that is not starts from the top, count-in and all.
  * The Space bar's job, without taking your hands off the instrument.
- * `engine/edge-gesture.ts` is the rule for what counts.
- *
- * Each note is keyed by channel as well as number, so a pad and a key that
- * happen to share a note never stand in for each other. The gesture fires once
- * per grab: it rearms only when all four of its notes have been let go, so a
- * hand resting on the corners does not stop and start the run over and over.
+ * `engine/edge-gesture.ts` is the rule for what counts, and `EdgeWatcher`
+ * follows it through the sitting: what is held, what has been acted on, and
+ * how wide the keyboard has shown itself to be.
  */
-const heldHardware = new Map<number, HeldNote>();
-const gestureNotes = new Set<number>();
-const noteKey = (m: MidiMessage) => m.channel * 128 + m.note;
+const edges = new EdgeWatcher();
 
 function watchForEdgeGesture(m: MidiMessage, hitTime: number) {
-  heldHardware.set(noteKey(m), { note: m.note, channel: m.channel, at: hitTime });
-  // Struck again means it was let go, whether or not its note-off arrived —
-  // one lost note-off must not disarm the gesture for the rest of the sitting.
-  gestureNotes.delete(noteKey(m));
-  if (gestureNotes.size > 0) return;
-  const g = edgeGesture([...heldHardware.values()], settings.instrument === "pads");
+  const g = edges.down(m.note, m.channel, hitTime, instrument.value === "pads");
   if (!g) return;
-  for (const [key, h] of heldHardware) if (hitTime - h.at <= GESTURE_WINDOW) gestureNotes.add(key);
+  if (g.kind === "refused") {
+    // The notes arrived and looked like the corners, and nothing happened:
+    // say why, beside the rows that show which notes they were.
+    const why = g.span < g.keySpan
+      ? `this keyboard's edge keys are ${g.keySpan} apart`
+      : "which is no keyboard's width";
+    pushNotice(`corners not taken · ${g.span} semitones across, ${why}`, "hardware");
+    return;
+  }
   // Said in the monitor whether or not it acts, so "nothing happened" can be
   // told apart from "it was never recognised" — the monitor is where the
   // notes that did arrive are shown anyway.
@@ -766,11 +810,6 @@ function watchForEdgeGesture(m: MidiMessage, hitTime: number) {
   }
 }
 
-function releaseEdgeNote(m: MidiMessage) {
-  heldHardware.delete(noteKey(m));
-  gestureNotes.delete(noteKey(m));
-}
-
 const {
   ports,
   connectedIndex,
@@ -781,6 +820,10 @@ const {
   connect,
   disconnect,
 } = useMidi(onMidiMessage, pushNotice);
+
+// A device opened or dropped: nothing of the last one is still held, and the
+// new one's width starts from what its name says.
+watch(connectedName, (name) => edges.reset(name));
 
 /**
  * Pick a device from the menu: open it and remember it by name, so the next
@@ -910,7 +953,7 @@ function onKeyDown(e: KeyboardEvent) {
   const key = e.key.toLowerCase();
   if (heldKeys.has(key)) return;
 
-  if (settings.instrument === "pads") {
+  if (instrument.value === "pads") {
     const pad = PAD_KEY_MAP[key];
     if (pad !== undefined) {
       e.preventDefault();
@@ -933,7 +976,21 @@ function onKeyUp(e: KeyboardEvent) {
   // into a field never did.
   if (!heldKeys.delete(key)) return;
   const midiNote = PIANO_KEY_MAP[key];
-  if (settings.instrument === "piano" && midiNote !== undefined) noteOff(midiNote);
+  if (instrument.value === "piano" && midiNote !== undefined) noteOff(midiNote);
+}
+
+/**
+ * The window lost the keyboard with keys still down — cmd-tab away with a
+ * note held. Their key-ups go to whatever has the keyboard now and never
+ * arrive here, so each is let go as it would have been: left alone, the note
+ * stayed lit and the key's next press was taken for a repeat and swallowed.
+ */
+function onWindowBlur() {
+  for (const key of heldKeys) {
+    const midiNote = PIANO_KEY_MAP[key];
+    if (instrument.value === "piano" && midiNote !== undefined) noteOff(midiNote);
+  }
+  heldKeys.clear();
 }
 
 // ------------------------------------------------------------------- theme
@@ -1007,6 +1064,7 @@ watch(
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("pointerdown", onPadMenuPointer);
   void refreshPorts();
   void probeLink();
@@ -1015,6 +1073,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("keyup", onKeyUp);
+  window.removeEventListener("blur", onWindowBlur);
   document.removeEventListener("pointerdown", onPadMenuPointer);
   if (deviceScan) clearInterval(deviceScan);
 });
@@ -1060,7 +1119,7 @@ watch(view, () => {
 function togglePadMenu() {
   toggleMenu("pad");
   // Opening the layout menu implies you're working with the pads.
-  if (padMenuOpen.value && settings.instrument !== "pads") setMode("pads");
+  if (padMenuOpen.value && instrument.value !== "pads") setMode("pads");
 }
 
 function pickPadLayout(id: PadLayout) {
@@ -1084,26 +1143,21 @@ function onPadMenuPointer(e: PointerEvent) {
 }
 
 /**
- * The view follows the *lesson's* instrument. Switching mode jumps to the
- * first lesson of that instrument; the watch below then syncs the view.
+ * The view follows the *lesson's* instrument, so switching instrument is
+ * choosing a lesson: the first one of that instrument.
  */
 function setMode(m: InstrumentType) {
-  if (lessons.current.instrument === m) return;
+  if (instrument.value === m) return;
   const idx = lessons.lessons.findIndex((l) => l.instrument === m);
   if (idx >= 0) lessons.selectIndex(idx);
 }
 
-// Keep the active view in step with the current lesson's instrument, and clear
-// any lit pads/keys when it changes.
-watch(
-  () => lessons.current.instrument,
-  (inst) => {
-    if (settings.instrument !== inst) settings.setInstrument(inst);
-    activePads.value = new Map();
-    activeNotes.value = new Map();
-  },
-  { immediate: true },
-);
+// Nothing stays lit across a change of instrument: a pad's light means nothing
+// on a keyboard.
+watch(instrument, () => {
+  activePads.value = new Map();
+  activeNotes.value = new Map();
+});
 
 /**
  * The three faders, in the order they appear in the popover: what you play,
@@ -1143,7 +1197,7 @@ watch(
 <template>
   <div class="app">
     <!-- ===================== transport (window titlebar) =====================
-         34px, every control 20px tall. Also the macOS titlebar: the 72px left
+         34px, every control 20px tall. Also the macOS titlebar: the 84px left
          inset clears the traffic lights.
 
          `data-tauri-drag-region="deep"` makes the whole subtree draggable, and
@@ -1152,15 +1206,14 @@ watch(
          an interactive role — so every control here opts out on its own. The
          bare attribute would only catch direct hits on the header itself,
          which at this density is the gaps and the left inset and nothing else:
-         with all 21 controls showing, the spacers collapse to zero and there
+         with every control showing, the spacers collapse to zero and there
          is effectively nowhere left to grab.
 
          Dropdowns hang off the bar in the DOM, so they carry ="false" to stop
          a drag starting on their non-button chrome.
 
-         One row, all controls, down to ~1100px — below that things drop out in
-         the order the design specifies (see `.app` media queries at the bottom
-         of this file). -->
+         One row, every control, at any width the window can be: `minWidth`
+         in `tauri.conf.json` is the narrowest at which they all fit. -->
     <header
       class="bar"
       :class="[view, { 'menu-open': openMenu !== null }]"
@@ -1252,7 +1305,7 @@ watch(
           <KeyMenu
             v-if="openMenu === 'key'"
             :value="settings.keyOverride"
-            :auto="keyFifths"
+            :auto="autoKey"
             @pick="pickKey"
           />
         </span>
@@ -1263,6 +1316,7 @@ watch(
           <button
             class="seg-i"
             :class="{ on: settings.noteLabel === 'note' }"
+            :aria-pressed="settings.noteLabel === 'note'"
             data-tip="Name notes by letter"
             @click="settings.noteLabel = 'note'"
           >
@@ -1271,6 +1325,7 @@ watch(
           <button
             class="seg-i"
             :class="{ on: settings.noteLabel === 'degree' }"
+            :aria-pressed="settings.noteLabel === 'degree'"
             data-tip="Name notes by their degree in the key"
             @click="settings.noteLabel = 'degree'"
           >
@@ -1293,6 +1348,7 @@ watch(
         <button
           class="seg-i icon"
           :class="{ on: settings.laneOrientation === 'vertical' }"
+          :aria-pressed="settings.laneOrientation === 'vertical'"
           data-tip="Notes fall top to bottom"
           aria-label="Falling notes"
           @click="settings.laneOrientation = 'vertical'"
@@ -1302,6 +1358,7 @@ watch(
         <button
           class="seg-i icon"
           :class="{ on: settings.laneOrientation === 'horizontal' }"
+          :aria-pressed="settings.laneOrientation === 'horizontal'"
           data-tip="Notes scroll right to left"
           aria-label="Scrolling notes"
           @click="settings.laneOrientation = 'horizontal'"
@@ -1322,8 +1379,7 @@ watch(
           :key="m.id"
           class="seg-i swatch"
           :class="{ on: settings.colourMode === m.id }"
-          role="menuitemradio"
-          :aria-checked="settings.colourMode === m.id"
+          :aria-pressed="settings.colourMode === m.id"
           :aria-label="m.label"
           :data-tip="m.tip"
           @click="settings.colourMode = m.id"
@@ -1346,6 +1402,7 @@ watch(
         <button
           class="seg-i"
           :class="{ on: settings.laneMode === 'roll' }"
+          :aria-pressed="settings.laneMode === 'roll'"
           data-tip="Notes as a falling roll"
           @click="settings.laneMode = 'roll'"
         >
@@ -1354,6 +1411,7 @@ watch(
         <button
           class="seg-i"
           :class="{ on: settings.laneMode === 'sheet' }"
+          :aria-pressed="settings.laneMode === 'sheet'"
           data-tip="Notes as notation on a staff"
           @click="settings.laneMode = 'sheet'"
         >
@@ -1364,7 +1422,11 @@ watch(
       <span v-if="view === 'home'" class="wordmark">MELODABLE</span>
 
       <div class="spacer" />
-      <span v-if="view === 'trainer'" class="title">{{ lesson.name }}</span>
+      <!-- A one-hand step says which hand: the lane greys the other, and the
+           title is where the bar names what is being played. -->
+      <span v-if="view === 'trainer'" class="title">{{
+        hand === "BOTH" ? lesson.name : `${lesson.name} · ${HAND_TITLE[hand]}`
+      }}</span>
       <div class="spacer" />
 
       <span v-if="view === 'home'" class="count num">
@@ -1407,13 +1469,13 @@ watch(
             {{ playing || runComplete ? accuracy : "—" }}
           </b>
         </span>
-        <span class="score" :data-tip="runComplete ? 'Best combo in the last run' : 'Current combo'">
+        <span class="score" :data-tip="runComplete ? 'Combo the last run ended on' : 'Current combo'">
           <i class="k">CMB</i>
           <b class="num v-cmb" :class="{ idle: !playing && !runComplete }">
             {{ playing || runComplete ? combo : "—" }}
           </b>
         </span>
-        <span class="score best" data-tip="Best combo this session">
+        <span class="score best" :data-tip="runComplete ? 'Longest combo of the last run' : 'Longest combo of this run'">
           <i class="k">BEST</i>
           <b class="num v-best">{{ bestCombo }}</b>
         </span>
@@ -1428,8 +1490,9 @@ watch(
         <span ref="padMenuRoot" class="seg-wrap">
           <button
             class="seg-i"
-            :class="{ on: settings.instrument === 'pads' }"
-            @click="settings.instrument === 'pads' ? togglePadMenu() : setMode('pads')"
+            :class="{ on: instrument === 'pads' }"
+            :aria-pressed="instrument === 'pads'"
+            @click="instrument === 'pads' ? togglePadMenu() : setMode('pads')"
           >
             PADS <i class="caret">{{ padMenuOpen ? "▴" : "▾" }}</i>
           </button>
@@ -1441,7 +1504,8 @@ watch(
               :key="opt.id"
               class="menu-row"
               :class="{ on: settings.padLayout === opt.id }"
-              role="menuitem"
+              role="menuitemradio"
+              :aria-checked="settings.padLayout === opt.id"
               @click="pickPadLayout(opt.id)"
             >
               <i class="tick">{{ settings.padLayout === opt.id ? "●" : "" }}</i>
@@ -1455,7 +1519,8 @@ watch(
 
         <button
           class="seg-i"
-          :class="{ on: settings.instrument === 'piano' }"
+          :class="{ on: instrument === 'piano' }"
+          :aria-pressed="instrument === 'piano'"
           @click="setMode('piano')"
         >
           PIANO
@@ -1531,6 +1596,7 @@ watch(
         <button
           class="seg-i"
           :class="{ on: settings.soundOutput === 'internal' }"
+          :aria-pressed="settings.soundOutput === 'internal'"
           data-tip="Melodable's built-in synth plays your hits"
           @click="settings.soundOutput = 'internal'"
         >
@@ -1539,6 +1605,7 @@ watch(
         <button
           class="seg-i"
           :class="{ on: settings.soundOutput === 'external' }"
+          :aria-pressed="settings.soundOutput === 'external'"
           data-tip="Silent: your DAW (Ableton) makes the sound while Melodable tracks timing"
           @click="settings.soundOutput = 'external'"
         >
@@ -1601,17 +1668,6 @@ watch(
         </div>
       </span>
 
-      <!-- Home only: importing a clip adds a lesson to the library, which is
-           a thing you do while choosing one, not mid-run. `data-tip` is a
-           tooltip, not a name, so a glyph-only button still needs its own
-           `aria-label` now that `title` is gone.
-
-           Handoff 08 §2, path data verbatim. This was the `⇪` character, and
-           a character is at the mercy of whichever font in the stack happens
-           to carry it — which is exactly why it drifted from the drawing. The
-           arrow deliberately stops short of the tray (10.2 against 11.1): the
-           0.9 gap is what makes it read as motion rather than one glued
-           shape, so do not close it up. -->
       <!-- Home only: calibration is a decision about the rig, made before a
            run rather than during one. A metronome-and-stopwatch mark, the
            needle sitting off centre because an offset is what it measures. -->
@@ -1640,6 +1696,17 @@ watch(
         </svg>
       </button>
 
+      <!-- Home only: importing a clip adds a lesson to the library, which is
+           a thing you do while choosing one, not mid-run. `data-tip` is a
+           tooltip, not a name, so a glyph-only button still needs its own
+           `aria-label` now that `title` is gone.
+
+           Handoff 08 §2, path data verbatim. This was the `⇪` character, and
+           a character is at the mercy of whichever font in the stack happens
+           to carry it — which is exactly why it drifted from the drawing. The
+           arrow deliberately stops short of the tray (10.2 against 11.1): the
+           0.9 gap is what makes it read as motion rather than one glued
+           shape, so do not close it up. -->
       <button
         v-if="view === 'home'"
         class="ico"
@@ -1680,6 +1747,7 @@ watch(
         <button
           class="seg-i icon"
           :class="{ on: settings.theme === 'dark' }"
+          :aria-pressed="settings.theme === 'dark'"
           data-tip="Dark theme"
           aria-label="Dark theme"
           @click="settings.theme = 'dark'"
@@ -1689,6 +1757,7 @@ watch(
         <button
           class="seg-i icon"
           :class="{ on: settings.theme === 'light' }"
+          :aria-pressed="settings.theme === 'light'"
           data-tip="Light theme"
           aria-label="Light theme"
           @click="settings.theme = 'light'"
@@ -1758,6 +1827,7 @@ watch(
             :low-note="pianoRange[0]"
             :high-note="pianoRange[1]"
             :used="lessonPitches"
+            :names="pitchNames"
             :pops="pops"
             @note-on="(n, v) => noteOn(n, v, 'click')"
             @note-off="noteOff"
@@ -1774,7 +1844,7 @@ watch(
           role="menu"
           :style="{ left: `${chordMenu.x}px`, top: `${chordMenu.y}px` }"
         >
-          <div class="menu-head">BAR {{ chordMenu.bar + 1 }}</div>
+          <div class="menu-head">BAR {{ lessonBarOnLane(chordMenu.bar) + 1 }}</div>
           <button
             class="menu-row"
             :class="{ on: chordOverrides[chordMenu.bar] === undefined }"
@@ -1816,10 +1886,10 @@ watch(
       v-if="runComplete && runResult && view === 'trainer'"
       :lesson-name="lesson.name"
       :instrument="lesson.instrument"
-      :bpm="Math.round(bpm)"
+      :bpm="bpmLabel"
       :bars="lesson.bars"
       :repeats="totalLoops"
-      :note-count="lesson.notes.length"
+      :note-count="gradedCount"
       :accuracy="runResult.accuracy"
       :best-combo="runResult.bestCombo"
       :previous-best="runResult.previousBest"
@@ -1829,6 +1899,7 @@ watch(
       :attempts="runResult.attempts"
       :step="runResult.step"
       :lanes="runResult.lanes"
+      :pitch-names="pitchNames"
       :base-bpm="lesson.bpm"
       @again="onPlay"
       @step="playStep"
@@ -1900,9 +1971,9 @@ watch(
   user-select: none;
   /* One row, always — a second row would break the 34px titlebar. Note this
      must NOT clip: the pad-layout, device and volume dropdowns hang below the
-     bar, and `overflow: auto` here would cut them off at 34px. Below the
-     measured 921px floor the rightmost controls run past the window edge
-     rather than wrapping. */
+     bar, and `overflow: auto` here would cut them off at 34px. The window's
+     floor is what keeps the row whole; squeezed under it, the spacers give
+     way first and then the lesson title. */
   flex-wrap: nowrap;
 }
 .bar.trainer { gap: 7px; }
@@ -1937,7 +2008,7 @@ watch(
 .ico {
   /*
    * Regular, not the 500 the shared rule sets, matching the reference. These
-   * buttons hold Unicode symbols — ✕ ⇪ ◐ ☀ ▤ — that Geist Mono does not
+   * buttons hold Unicode symbols — ✕ ◐ ☀ ▤ — that Geist Mono does not
    * carry, so they come from a fallback face that has no medium weight and
    * synthesises one. Same thickened-outline problem as a missing SemiBold,
    * just at 9px.
@@ -2032,8 +2103,6 @@ watch(
 .keychip:focus-visible { outline: 1px solid var(--head); outline-offset: 1px; }
 /* The dropdown hangs off the chip, so the wrapper must not clip it. */
 .keychip-wrap { position: relative; display: inline-flex; }
-/* Fifteen signatures is a long list for a 34px bar, so it scrolls. */
-.key-menu { width: 132px; max-height: 268px; overflow-y: auto; }
 
 .tempo {
   gap: 5px;
@@ -2439,21 +2508,9 @@ watch(
   padding: var(--pad-win) var(--pad-win) var(--pad-win) 0;
 }
 
-/* ============================== responsive ==============================
-   Drop order is the design's: lesson title, then the device chip's label
-   (the LED dot stays), then BEST. Thresholds are measured, not guessed —
-   each is the width at which the remaining controls stop fitting.
-
-   Everything visible fits down to 1118px — 18px above the design's ~1100px
-   budget, because this bar carries two controls the design doesn't list (the
-   Ableton Link toggle and volume). Verified single-row with no overflow from
-   1400px down to 912px; below that the design's drop list is exhausted and
-   the rightmost controls run past the window edge rather than wrapping. */
-/* No responsive drop-outs any more. The window floor (`minWidth` in
-   tauri.conf.json) is set to the measured width at which every control fits
-   at its natural size, so nothing has to be hidden to keep the single row —
-   and the elastic title above absorbs any lesson name. The old rules hid the
-   title at 1118px, the device label at 1018px and BEST at 956px; all three
-   are below the floor now and could never fire. If the floor is ever lowered,
-   they need to come back. */
+/* No responsive drop-outs. The window floor (`minWidth` in tauri.conf.json)
+   is the measured width at which every control fits at its natural size, so
+   nothing has to be hidden to keep the single row, and the elastic title
+   absorbs any lesson name. If the floor is ever lowered, a drop order has to
+   come back with it. */
 </style>

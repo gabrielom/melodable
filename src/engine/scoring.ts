@@ -12,6 +12,7 @@
  */
 
 import { gridFor, momentsOf, snapLength, snapTo } from "./quantize";
+import type { Hand } from "./hands";
 import type { HoldResult, Lesson, Rating } from "./types";
 import { HOLD_MIN_BEATS, HOLD_WINDOWS, RATING_SCORE, TIMING_WINDOWS, WRONG_GRACE } from "./types";
 
@@ -36,17 +37,39 @@ export interface TargetNote {
    * travel together and neither has to be re-derived.
    */
   written: number;
+  /**
+   * The other hand, during a song part's one-hand step (handoff 15): played
+   * back by the app and drawn greyed, so the music still sounds and reads
+   * whole, and **never graded** — not hit, not missed, in no tally. Absent on
+   * every note of an ordinary run.
+   */
+  accompaniment?: boolean;
+  /**
+   * The hand that plays it — and so, on a grand staff, the staff it is
+   * written on. Piano only; see `handsOf` for where it comes from.
+   */
+  hand?: Hand;
 }
 
 /** One occurrence of a target note in a specific loop, in clock time. */
 export interface NoteInstance {
   id: string;
+  /**
+   * Which note of the pattern this is an occurrence of — its place in the
+   * list the scorer was built from. The sheet's score names its noteheads by
+   * the same number, which is how a head finds the instance that inks it.
+   */
+  index: number;
   lane: number;
   beat: number;
   loopIndex: number;
   time: number;
   resolved: boolean;
   rating: Rating | null;
+  /** The other hand: drawn and played, never graded. See `TargetNote`. */
+  accompaniment: boolean;
+  /** The hand that plays it, and so its staff. See `TargetNote`. */
+  hand?: Hand;
 
   // ---- sustain. All zero/null on an instant note, which is most of them.
 
@@ -75,7 +98,13 @@ export type HitResult =
    * it. Not charged — that target's own miss is the charge, and billing both
    * would take two zeros for one mistake.
    */
-  | { kind: "ignored" };
+  | { kind: "ignored" }
+  /**
+   * Struck along with the other hand during a one-hand step, near one of its
+   * notes. Playing it is not a mistake — the hand is simply not the one being
+   * learned — so it costs nothing and leaves no mark.
+   */
+  | { kind: "along" };
 
 /** True for a note long enough that letting go of it is part of playing it. */
 export function isHeldNote(n: { duration: number }): boolean {
@@ -121,7 +150,8 @@ const MAX_REPEATS = 64;
  */
 export function lessonRepeats(lesson: Lesson): number {
   if (lesson.repeats && lesson.repeats > 0) {
-    return Math.min(MAX_REPEATS, Math.floor(lesson.repeats));
+    // Never none: a stated half a repeat floors to a run of no passes at all.
+    return Math.min(MAX_REPEATS, Math.max(1, Math.floor(lesson.repeats)));
   }
   const loopSeconds = (lesson.bars * lesson.beatsPerBar * 60) / lesson.bpm;
   if (!Number.isFinite(loopSeconds) || loopSeconds <= 0) return 1;
@@ -166,24 +196,88 @@ export function classify(dtSeconds: number): Exclude<Rating, "miss"> | null {
  * even, which for a trainer is the right way round: the exercise is to play
  * in time, not to reproduce someone else's wobble.
  */
-export function lessonTargets(lesson: Lesson, laneOf: (pitch: number) => number | null): TargetNote[] {
+export function lessonTargets(
+  lesson: Lesson,
+  laneOf: (pitch: number) => number | null,
+  accompany?: readonly boolean[],
+  hands?: readonly Hand[],
+): TargetNote[] {
   const grid = gridFor(momentsOf(lesson.notes));
+  const loopBeats = lesson.bars * lesson.beatsPerBar;
   const out: TargetNote[] = [];
-  for (const n of lesson.notes) {
+  /** The note already standing on a lane at a beat, by `lane:beat`. */
+  const standing = new Map<string, TargetNote>();
+  lesson.notes.forEach((n, i) => {
     const lane = laneOf(n.pitch);
-    // A length under the floor is an ornament, not a hold — normalised away
-    // here so nothing downstream has to keep re-deciding.
-    if (lane !== null) {
-      const written = snapLength(n.time, n.duration ?? 0, grid);
-      out.push({
-        lane,
-        beat: snapTo(n.time, grid),
-        duration: written >= HOLD_MIN_BEATS ? written : 0,
-        written,
-      });
+    if (lane === null) return;
+    const beat = snapTo(n.time, grid);
+    const written = endWithPattern(beat, snapLength(n.time, n.duration ?? 0, grid), loopBeats);
+    // **One note per lane and beat.** A clip can carry the same note twice —
+    // two layers drawn on top of each other, or a flam that snaps onto one
+    // beat — and a key can only be struck once at a time: the first strike
+    // takes one of the pair and the other is swept as a miss, on every pass,
+    // however well it is played. The pair is one note, as long as the longer
+    // of the two.
+    const key = `${lane}:${beat}`;
+    const twin = standing.get(key);
+    if (twin) {
+      twin.written = Math.max(twin.written, written);
+      // A length under the floor is an ornament, not a hold — normalised away
+      // here so nothing downstream has to keep re-deciding.
+      twin.duration = twin.written >= HOLD_MIN_BEATS ? twin.written : 0;
+      return;
     }
-  }
+    const target: TargetNote = {
+      lane,
+      beat,
+      duration: written >= HOLD_MIN_BEATS ? written : 0,
+      written,
+      // `accompany` and `hands` are index for index with the notes.
+      ...(accompany?.[i] ? { accompaniment: true } : {}),
+      ...(hands?.[i] ? { hand: hands[i] } : {}),
+    };
+    standing.set(key, target);
+    out.push(target);
+  });
   return out.sort((a, b) => a.beat - b.beat);
+}
+
+/**
+ * A note's length, stopped at the end of the pattern it is written in.
+ *
+ * **A note ends with its pattern.** A clip's last chord is often held past
+ * the clip's own last bar — played with a fermata, or simply let ring — and
+ * the pattern is all the run plays: the next pass starts, or the run stops,
+ * exactly there. Left longer than that the note asked for a hold nobody could
+ * give. Releasing it as the run ended read as letting go early (four beats of
+ * a written nine is `dropped`, and that broke the combo on the last note of a
+ * clean run), and each surface drew a different note: the staff has always
+ * cut it at the barline, the roll drew it running on over the start of the
+ * next pass.
+ *
+ * Here, so that the scorer, the roll and the staff are all handed the same
+ * length; `regionTargets` does the same at the end of a loop region.
+ */
+export function endWithPattern(beat: number, length: number, loopBeats: number): number {
+  if (!(loopBeats > 0)) return length;
+  return Math.max(0, Math.min(length, loopBeats - beat));
+}
+
+/**
+ * Whether a strike at clock time `at` belongs to the run, whose first beat
+ * falls at `runStart`, rather than to the count-in before it.
+ *
+ * **Open one loose window early, and judged on the strike's own time.** The
+ * first note of most lessons is on the first beat, and a strike can be graded
+ * from one loose window ahead of its note — so the run has to be taking
+ * strikes from then, not from the beat itself. The gate was the transport
+ * still being in its count-in at the moment the handler ran: every first note
+ * struck a little early — which is about half of them — was thrown away, and
+ * the note it was aimed at was swept as a miss a tenth of a second later.
+ * Anything earlier than that is the count-in, where nothing is judged.
+ */
+export function inRun(at: number, runStart: number): boolean {
+  return at >= runStart - TIMING_WINDOWS.loose;
 }
 
 /** How one lane went over a run. `accuracy` is 0..1, score-weighted like the run's. */
@@ -202,8 +296,8 @@ export interface WeakLane extends LaneStat {
   drift: "early" | "late" | null;
 }
 
-/** How many weakest lanes the summary names. */
-export const WEAKEST_LANES = 3;
+/** How many weakest lanes the summary names (handoff 15 §03; was three). */
+export const WEAKEST_LANES = 5;
 
 /**
  * The lanes that need work most: the lowest first, at most `WEAKEST_LANES`.
@@ -230,7 +324,13 @@ export function weakestLanes(stats: readonly LaneStat[], limit = WEAKEST_LANES):
 }
 
 export class Scorer {
-  private targets: TargetNote[];
+  /**
+   * The pattern being graded. Public because it is also the pattern on the
+   * lane while a run is going or held: whatever describes that picture — the
+   * sheet's score, the playback — has to be read off the same list the
+   * instances were spawned from, not off whatever is selected by now.
+   */
+  readonly targets: readonly TargetNote[];
   private all: NoteInstance[] = [];
   private spawned = new Set<number>();
 
@@ -238,8 +338,6 @@ export class Scorer {
   // accuracy is score-weighted (a "good" is worth less than a "perfect").
   private hitPoints = 0;
   private total = 0;
-  private loopHitPoints = 0;
-  private loopTotal = 0;
 
   combo = 0;
   bestCombo = 0;
@@ -274,7 +372,7 @@ export class Scorer {
   /** Notes currently being held, at most one per lane. */
   private open = new Map<number, NoteInstance>();
 
-  constructor(targets: TargetNote[]) {
+  constructor(targets: readonly TargetNote[]) {
     this.targets = targets;
   }
 
@@ -337,12 +435,15 @@ export class Scorer {
       const t = this.targets[i];
       this.all.push({
         id: `${loopIndex}:${i}`,
+        index: i,
         lane: t.lane,
         beat: t.beat,
         loopIndex,
         time: timeOf(loopIndex, t.beat),
         resolved: false,
         rating: null,
+        accompaniment: t.accompaniment === true,
+        ...(t.hand ? { hand: t.hand } : {}),
         duration: t.duration,
         endTime: timeOf(loopIndex, t.beat + t.duration),
         heldFrom: null,
@@ -376,7 +477,7 @@ export class Scorer {
     let best: NoteInstance | null = null;
     let bestDt = Infinity;
     for (const inst of this.all) {
-      if (inst.lane !== lane || inst.resolved) continue;
+      if (inst.lane !== lane || inst.resolved || inst.accompaniment) continue;
       const dt = Math.abs(inst.time - time);
       if (dt < bestDt) {
         bestDt = dt;
@@ -384,18 +485,24 @@ export class Scorer {
       }
     }
     if (!best || bestDt > TIMING_WINDOWS.loose) {
+      // Playing along with the other hand during a one-hand step: not the
+      // hand being learned, and not a mistake either.
+      for (const inst of this.all) {
+        if (inst.accompaniment && inst.lane === lane && Math.abs(inst.time - time) <= WRONG_GRACE) {
+          return { kind: "along" };
+        }
+      }
       // Near a target of this lane — resolved or not — and so an attempt at
       // it, however bad. `resolved` is deliberately not consulted: by the time
       // a late strike lands, the note it was aimed at has usually already been
       // swept as a miss, and that is exactly the case this must not charge.
       for (const inst of this.all) {
-        if (inst.lane === lane && Math.abs(inst.time - time) <= WRONG_GRACE) {
+        if (!inst.accompaniment && inst.lane === lane && Math.abs(inst.time - time) <= WRONG_GRACE) {
           return { kind: "ignored" };
         }
       }
       this.wrong += 1;
       this.total += 1;
-      this.loopTotal += 1;
       this.combo = 0;
       return { kind: "wrong" };
     }
@@ -408,8 +515,6 @@ export class Scorer {
     this.countLane(best.lane, rating);
     this.hitPoints += pts;
     this.total += 1;
-    this.loopHitPoints += pts;
-    this.loopTotal += 1;
     this.combo += 1;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
 
@@ -483,11 +588,21 @@ export class Scorer {
     return inst;
   }
 
-  /** End of the run: whatever is still held is judged with what we have. */
-  closeAllHolds(now: number): void {
+  /**
+   * End of the run: a note still down was held for as long as there was a run
+   * to hold it in, and that is all of it.
+   *
+   * It used to be measured to the moment the run stopped, which marks a hand
+   * that never let go as having let go early. A written note cannot outlast
+   * its pattern (`lessonTargets`), so in the ordinary way every hold has
+   * closed itself by now; what is left is a hold whose end was fixed before a
+   * tempo change brought the finish forward (`retime` leaves a sounding note
+   * alone).
+   */
+  closeAllHolds(): void {
     for (const [lane, inst] of this.open) {
       this.open.delete(lane);
-      this.closeHoldAt(inst, Math.min(now, inst.endTime));
+      this.closeHoldAt(inst, inst.endTime);
     }
   }
 
@@ -499,30 +614,18 @@ export class Scorer {
   sweepMisses(now: number): NoteInstance[] {
     const missed: NoteInstance[] = [];
     for (const inst of this.all) {
+      if (inst.accompaniment) continue;
       if (!inst.resolved && inst.time < now - TIMING_WINDOWS.loose) {
         inst.resolved = true;
         inst.rating = "miss";
         this.counts.miss += 1;
         this.countLane(inst.lane, "miss");
         this.total += 1;
-        this.loopTotal += 1;
         missed.push(inst);
       }
     }
     if (missed.length > 0) this.combo = 0;
     return missed;
-  }
-
-  /**
-   * Close out the loop that just ended: returns its score-weighted accuracy
-   * 0..1 (1 when the loop had no gradable notes) and resets the per-loop
-   * tally for the next one.
-   */
-  endLoop(): number {
-    const acc = this.loopTotal === 0 ? 1 : this.loopHitPoints / this.loopTotal;
-    this.loopHitPoints = 0;
-    this.loopTotal = 0;
-    return acc;
   }
 
   /**
@@ -567,6 +670,61 @@ export interface LoopSpan {
 }
 
 /**
+ * The run parked at its first beat, for the lane to draw before the transport
+ * starts — so opening a lesson shows what you are about to play instead of an
+ * empty field.
+ *
+ * These are throwaway instances for a single frame: never graded, never held.
+ * The real ones come from `spawnLoop` once the transport is running, which is
+ * why this does not touch the scorer at all.
+ *
+ * `now` is the clock time the playhead sits at, so beat 0 lands exactly on it
+ * and everything after it falls to the right. That is the same position the
+ * lane reaches the instant the count-in ends.
+ *
+ * `totalLoops` may be `Infinity` — a loop region never ends — and the lane
+ * then shows as many passes as it has room for, which is what will scroll in.
+ */
+export function previewInstances(
+  targets: readonly TargetNote[],
+  loopBeats: number,
+  totalLoops: number,
+  secPerBeat: number,
+  now: number,
+  aheadBeats: number,
+): NoteInstance[] {
+  const lb = Math.max(1e-9, loopBeats);
+  const ahead = Math.max(0, aheadBeats);
+  const loops = Number.isNaN(totalLoops) ? 1 : Math.max(1, Math.floor(totalLoops));
+  const lastLoop = Math.min(loops - 1, Math.floor(ahead / lb));
+  const out: NoteInstance[] = [];
+  for (let l = 0; l <= lastLoop; l++) {
+    for (let i = 0; i < targets.length; i++) {
+      const beat = l * lb + targets[i].beat;
+      if (beat > ahead) continue;
+      out.push({
+        id: `${l}:${i}`,
+        index: i,
+        lane: targets[i].lane,
+        beat: targets[i].beat,
+        loopIndex: l,
+        time: now + beat * secPerBeat,
+        resolved: false,
+        rating: null,
+        accompaniment: targets[i].accompaniment === true,
+        ...(targets[i].hand ? { hand: targets[i].hand } : {}),
+        duration: targets[i].duration,
+        endTime: now + (beat + targets[i].duration) * secPerBeat,
+        heldFrom: null,
+        releasedAt: null,
+        hold: null,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Which repeats need instances for the lane to be able to draw them.
  *
  * The lane shows a fixed number of bars either side of the playhead, and the
@@ -581,55 +739,6 @@ export interface LoopSpan {
  * window is not meaningful yet, and a strike landing just before a repeat's
  * first note still needs that instance to exist to be graded against.
  */
-/**
- * The run parked at its first beat, for the lane to draw before the transport
- * starts — so opening a lesson shows what you are about to play instead of an
- * empty field.
- *
- * These are throwaway instances for a single frame: never graded, never held.
- * The real ones come from `spawnLoop` once the transport is running, which is
- * why this does not touch the scorer at all.
- *
- * `now` is the clock time the playhead sits at, so beat 0 lands exactly on it
- * and everything after it falls to the right. That is the same position the
- * lane reaches the instant the count-in ends.
- */
-export function previewInstances(
-  targets: readonly TargetNote[],
-  loopBeats: number,
-  totalLoops: number,
-  secPerBeat: number,
-  now: number,
-  aheadBeats: number,
-): NoteInstance[] {
-  const lb = Math.max(1e-9, loopBeats);
-  const ahead = Math.max(0, aheadBeats);
-  const loops = Number.isFinite(totalLoops) ? Math.max(1, Math.floor(totalLoops)) : 1;
-  const lastLoop = Math.min(loops - 1, Math.floor(ahead / lb));
-  const out: NoteInstance[] = [];
-  for (let l = 0; l <= lastLoop; l++) {
-    for (let i = 0; i < targets.length; i++) {
-      const beat = l * lb + targets[i].beat;
-      if (beat > ahead) continue;
-      out.push({
-        id: `${l}:${i}`,
-        lane: targets[i].lane,
-        beat: targets[i].beat,
-        loopIndex: l,
-        time: now + beat * secPerBeat,
-        resolved: false,
-        rating: null,
-        duration: targets[i].duration,
-        endTime: now + (beat + targets[i].duration) * secPerBeat,
-        heldFrom: null,
-        releasedAt: null,
-        hold: null,
-      });
-    }
-  }
-  return out;
-}
-
 export function visibleLoopSpan(
   absBeat: number,
   loopBeats: number,

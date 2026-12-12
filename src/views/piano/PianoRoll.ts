@@ -13,9 +13,11 @@
  * loop reading the transport clock. No Vue, no per-frame reactivity.
  */
 
-import { RADIUS } from "@/engine/theme";
 import {
   HOLD_CLEARANCE,
+  MONO,
+  fillRounded,
+  fitCanvas,
   holdFill,
   holdFloor,
   holdLength,
@@ -34,8 +36,8 @@ import {
   paintWrong,
 } from "@/views/lane-geometry";
 import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame";
-import { countWhiteKeys, isWhiteKey, keyGeometry, pitchLetter, pitchClass } from "@/engine/pitch";
-import { degreeLabel } from "@/engine/notation";
+import { countWhiteKeys, isWhiteKey, keyGeometry, pitchClass } from "@/engine/pitch";
+import { degreeLabel, nameOf, spell } from "@/engine/notation";
 
 /**
  * No gutter: the rotated keyboard sits beside the roll and names the pitches,
@@ -43,9 +45,6 @@ import { degreeLabel } from "@/engine/notation";
  */
 const GUTTER = 0;
 
-/** Canvas takes a font shorthand, not a CSS variable — mirrors the tokens. */
-const MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-const SANS = '"Geist", ui-sans-serif, system-ui, sans-serif';
 /** Semitone beds: black-key rows sit a shade darker than white-key rows. */
 const ROW_BLACK = { dark: "#0d0d0e", light: "#c4c4c4" } as const;
 /**
@@ -121,9 +120,17 @@ const INK = { dark: "#08131a", light: "#f2f2f2" } as const;
  * One function so the two orientations cannot drift apart, and so the shape of
  * the string is the same either way — a character and an optional mark, which
  * is exactly what `label` already knows how to set.
+ *
+ * **As the music writes it** (`LaneFrame.spelt`), which is the staff's own
+ * answer: the roll said `D#` for every E♭ of a piece in three flats, and `5#`
+ * for the A♭ of an F minor bar the sheet beside it had just drawn as a flat.
+ * A note the frame has no writing for is named on its own.
  */
-function noteLabelOf(f: LaneFrame, pitch: number): string {
-  return f.labelMode === "degree" ? degreeLabel(pitch, f.keyFifths) : pitchLetter(pitch);
+function noteLabelOf(f: LaneFrame, inst: LaneFrame["instances"][number]): string {
+  const written = f.spelt?.[inst.index];
+  return f.labelMode === "degree"
+    ? degreeLabel(inst.lane, f.keyFifths, written?.step)
+    : nameOf(written ?? spell(inst.lane, f.keyFifths));
 }
 
 export class PianoRoll implements LaneRenderer {
@@ -153,14 +160,7 @@ export class PianoRoll implements LaneRenderer {
   }
 
   resize(): void {
-    const { clientWidth, clientHeight } = this.canvas;
-    this.dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(clientWidth * this.dpr));
-    const h = Math.max(1, Math.round(clientHeight * this.dpr));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
+    this.dpr = fitCanvas(this.canvas);
   }
 
   draw(f: LaneFrame): void {
@@ -191,20 +191,17 @@ export class PianoRoll implements LaneRenderer {
     this.window = { behind: (H - hitY) / beatPx, ahead: hitY / beatPx };
     const pxPerSec = beatPx / f.secPerBeat;
 
+    // A hairline at each C. The columns are one bed: falling, the black keys'
+    // are not darkened the way the scrolling roll darkens their rows.
+    ctx.strokeStyle = f.palette.hair;
+    ctx.lineWidth = 1;
     for (let note = low; note <= high; note++) {
-      const g = keyGeometry(note, low, whiteWidth);
-      if (!isWhiteKey(note)) {
-        ctx.fillStyle = f.palette.lane;
-        ctx.fillRect(g.x, 0, g.width, H);
-      }
-      if (pitchClass(note) === 0) {
-        ctx.strokeStyle = f.palette.hair;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(g.x + 0.5, 0);
-        ctx.lineTo(g.x + 0.5, H);
-        ctx.stroke();
-      }
+      if (pitchClass(note) !== 0) continue;
+      const x = keyGeometry(note, low, whiteWidth).x + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
     }
 
     paintGrid(ctx, {
@@ -271,9 +268,9 @@ export class PianoRoll implements LaneRenderer {
         // having to trace down the column.
         const d = Math.min(NOTE_DIAMETER, g.width - 2);
         const x = g.x + (g.width - d) / 2;
-        this.note(f, x, y - d / 2, d, d, noteInk(f, inst, this.rankOf(f, inst.lane)), d / 2);
+        fillRounded(ctx, x, y - d / 2, d, d, d / 2, noteInk(f, inst, this.rankOf(f, inst.lane)));
         // Skipped when the circle is too small to hold the text.
-        if (d >= LABEL_MIN_W) this.label(f, noteLabelOf(f, inst.lane), x + d / 2, y);
+        if (d >= LABEL_MIN_W) this.label(f, noteLabelOf(f, inst), x + d / 2, y);
       }
     }
     this.endLabels();
@@ -290,7 +287,7 @@ export class PianoRoll implements LaneRenderer {
     ctx.fillStyle = f.palette.head;
     ctx.fillRect(0, hitY - 1, W, 2);
 
-    this.countIn(f, W, H);
+    paintCountIn(ctx, f, W, H);
   }
 
   // ----------------------------------------------------------- horizontal
@@ -387,8 +384,8 @@ export class PianoRoll implements LaneRenderer {
       // too, and it keeps the note legible with its letter inside.
       const cy = rowY(inst.lane) + rowH / 2;
       const d = NOTE_DIAMETER;
-      this.note(f, x - d / 2, cy - d / 2, d, d, noteInk(f, inst, this.rankOf(f, inst.lane)), d / 2);
-      this.label(f, noteLabelOf(f, inst.lane), x, cy);
+      fillRounded(ctx, x - d / 2, cy - d / 2, d, d, d / 2, noteInk(f, inst, this.rankOf(f, inst.lane)));
+      this.label(f, noteLabelOf(f, inst), x, cy);
     }
     this.endLabels();
 
@@ -406,6 +403,7 @@ export class PianoRoll implements LaneRenderer {
     if (ribbon > 0) {
       this.ribbon = paintRibbon(ctx, {
         chords: f.chords,
+        passes: f.passes,
         beatsPerBar: f.beatsPerBar,
         absBeat: f.absBeat,
         fromBeat: f.absBeat - halfBeats,
@@ -429,7 +427,7 @@ export class PianoRoll implements LaneRenderer {
     ctx.fillStyle = f.palette.head;
     ctx.fillRect(Math.round(hitX) - 1, 0, 2, fullH);
 
-    this.countIn(f, W, H);
+    paintCountIn(ctx, f, W, H);
   }
 
   // ---------------------------------------------------------------- parts
@@ -498,25 +496,6 @@ export class PianoRoll implements LaneRenderer {
     return room;
   }
 
-  private note(
-    f: LaneFrame,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    colour: string,
-    radius?: number,
-  ): void {
-    const ctx = this.ctx;
-    const r = radius ?? RADIUS[f.theme].note;
-    ctx.fillStyle = colour;
-    if (r <= 0) ctx.fillRect(x, y, w, h);
-    else {
-      this.roundRect(x, y, w, h, r);
-      ctx.fill();
-    }
-  }
-
   /**
    * Text state for a run of note labels. Assigning `ctx.font` re-parses the
    * font string and re-resolves the family, which is one of the more
@@ -581,39 +560,5 @@ export class PianoRoll implements LaneRenderer {
     const x = cx - total / 2;
     ctx.fillText(text[0], x, cy + 0.5);
     this.sharps.push({ x: x + m.letter + ACCIDENTAL_GAP, y: cy - ACCIDENTAL_RISE, mark: text[1] });
-  }
-
-
-  private countIn(f: LaneFrame, W: number, H: number): void {
-    if (!f.countIn) return;
-    paintCountIn(this.ctx, {
-      palette: f.palette,
-      beats: f.countInBeats,
-      beat: f.countInBeat,
-      reducedMotion: f.reducedMotion,
-      lessonName: f.lessonName,
-      w: W,
-      h: H,
-      mono: MONO,
-      sans: SANS,
-    });
-  }
-
-  private roundRect(x: number, y: number, w: number, h: number, radius: number): void {
-    const ctx = this.ctx;
-    // Clamp to what the box can actually hold. `arcTo` does not do this: ask
-    // for more than half the shorter side and the two corner arcs overlap,
-    // the path doubles back, and the note renders as a pointed lens with a
-    // spike off each end. Callers ask for `h / 2` meaning "fully rounded
-    // ends", and on a 16x26 note that is wider than the box allows. Native
-    // `ctx.roundRect` and CSS `border-radius` both clamp the same way.
-    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
   }
 }

@@ -1,11 +1,14 @@
 /**
- * Restoring the lesson library from the store (M7).
+ * Restoring what the store holds (M7): the lesson library, the run history
+ * and the chords named by hand.
  *
- * Imported clips are persisted, which means they come back from a file that a
+ * All of it is persisted, which means it comes back from a file that a
  * previous build wrote and that nothing stops the player editing. Anything
- * that reaches `Scorer` or `Transport` has to be the shape they expect, so it
- * is checked here rather than trusted — a lesson with no notes or no bar
- * length would not fail at the store, it would fail three screens later.
+ * that reaches `Scorer`, `Transport` or a chart has to be the shape they
+ * expect, so it is checked here rather than trusted — a lesson with no notes
+ * or no bar length would not fail at the store, it would fail three screens
+ * later. (Songs and their progress are checked the same way, beside their
+ * rules: `usableCourses` and `usableProgress` in `course.ts`.)
  */
 
 import type { Lesson, NoteEvent } from "@/engine/types";
@@ -16,10 +19,17 @@ function isNote(n: unknown): n is NoteEvent {
   return (
     typeof e.time === "number" &&
     Number.isFinite(e.time) &&
+    // Before the pattern's first beat is the count-in, where nothing is played.
+    e.time >= 0 &&
     typeof e.pitch === "number" &&
     Number.isInteger(e.pitch) &&
     e.pitch >= 0 &&
-    e.pitch <= 127
+    e.pitch <= 127 &&
+    // A length is optional — and JSON writes one that was not a number as
+    // `null`, which every reader takes for none — but one that is there has
+    // to be a length: the staff spells it into figures.
+    (e.duration == null ||
+      (typeof e.duration === "number" && Number.isFinite(e.duration) && e.duration >= 0))
   );
 }
 
@@ -62,6 +72,54 @@ export function usableImports(saved: unknown, knownIds: Iterable<string>): Lesso
     if (!isUsableLesson(entry) || seen.has(entry.id)) continue;
     seen.add(entry.id);
     out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * Run history read back from the store: accuracies 0..1, oldest first, per
+ * step key, and no more of each than is kept (`keep`).
+ *
+ * The chart draws these and `best` takes their maximum, and both read
+ * whatever they are handed as a number: a `null` — what JSON writes for a
+ * `NaN` — counts as a run of 0%, and a string that is no number makes the
+ * lesson's best `NaN` and breaks the chart's line.
+ */
+export function usableHistory(saved: unknown, keep: number): Record<string, number[]> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  const out: Record<string, number[]> = {};
+  for (const [key, runs] of Object.entries(saved as Record<string, unknown>)) {
+    if (!Array.isArray(runs)) continue;
+    const clean = runs.filter(
+      (v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1,
+    );
+    if (clean.length > 0) out[key] = clean.slice(-keep);
+  }
+  return out;
+}
+
+/**
+ * Chords named by hand, read back from the store: lesson id → bar of the
+ * lesson's pattern → scale degree 1..7.
+ *
+ * A degree that is not one of the seven has no triad to name, and a bar that
+ * is not a bar is never looked up, so both are dropped — and a lesson left
+ * with nothing named is left out, as `setOverride` leaves it.
+ */
+export function usableChordOverrides(saved: unknown): Record<string, Record<number, number>> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  const out: Record<string, Record<number, number>> = {};
+  for (const [id, bars] of Object.entries(saved as Record<string, unknown>)) {
+    if (!bars || typeof bars !== "object" || Array.isArray(bars)) continue;
+    const clean: Record<number, number> = {};
+    for (const [bar, degree] of Object.entries(bars as Record<string, unknown>)) {
+      const at = Number(bar);
+      if (!Number.isInteger(at) || at < 0) continue;
+      if (typeof degree !== "number" || !Number.isInteger(degree)) continue;
+      if (degree < 1 || degree > 7) continue;
+      clean[at] = degree;
+    }
+    if (Object.keys(clean).length > 0) out[id] = clean;
   }
   return out;
 }
