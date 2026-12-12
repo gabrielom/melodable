@@ -1,8 +1,9 @@
 /**
- * Built-in pad lessons, in progression order (easy → hard). The trainer
- * advances through this list as the player clears each one; the library lets
- * them jump anywhere. M4 will append MIDI-imported lessons to the runtime
- * list without touching this file.
+ * The built-in lessons, in progression order (easy → hard): six for the pads
+ * and one for the piano. The trainer moves on through this list as each is
+ * cleared (`clearsLesson`), and the home screen lets the player jump
+ * anywhere. Imported clips are appended to the runtime list by the lessons
+ * store; this file is only what ships.
  */
 
 import type { Lesson } from "@/engine/types";

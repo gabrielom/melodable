@@ -7,6 +7,9 @@
  *
  * Link is behind a cargo feature, so `available` may be false in a build made
  * without CMake. Callers should hide the toggle rather than fail loudly.
+ *
+ * A command that fails is logged and nothing more: no screen has a place for
+ * it yet, so a join that was refused shows only as a toggle that stayed off.
  */
 
 import { ref, onUnmounted } from "vue";
@@ -17,7 +20,6 @@ export function useLink(onState?: (s: LinkState) => void) {
   const available = ref(false);
   const enabled = ref(false);
   const peers = ref(0);
-  const error = ref("");
 
   let unlisten: (() => void) | null = null;
 
@@ -43,22 +45,18 @@ export function useLink(onState?: (s: LinkState) => void) {
       const { invoke } = await api();
       available.value = await invoke<boolean>("link_available");
     } catch (e) {
-      error.value = String(e);
+      console.warn("link: could not ask whether this build has Link", e);
     }
   }
 
   /**
-   * Join or leave the session. `quantum` is the trainer's loop length in beats
-   * — both apps need to agree on where a loop boundary falls. `bpm` seeds the
+   * Join or leave the session. `quantum` is one bar of the lesson in beats
+   * (`linkQuantum`) — the unit both apps agree a bar line on. `bpm` seeds the
    * Link instance so that if we end up founding the session rather than joining
    * one, the tempo we contribute is the one on screen.
    */
   async function setEnabled(on: boolean, quantum: number, bpm: number): Promise<void> {
-    error.value = "";
-    if (!isTauri()) {
-      error.value = "Run inside Tauri (npm run tauri dev) to use Ableton Link.";
-      return;
-    }
+    if (!isTauri()) return;
     try {
       const { invoke, listen } = await api();
       if (on && !unlisten) {
@@ -66,7 +64,7 @@ export function useLink(onState?: (s: LinkState) => void) {
       }
       apply(await invoke<LinkState>("link_enable", { enabled: on, quantum, bpm }));
     } catch (e) {
-      error.value = String(e);
+      console.warn(`link: could not ${on ? "join" : "leave"} the session`, e);
       enabled.value = false;
     }
   }
@@ -78,7 +76,7 @@ export function useLink(onState?: (s: LinkState) => void) {
       const { invoke } = await api();
       await invoke("link_set_tempo", { bpm });
     } catch (e) {
-      error.value = String(e);
+      console.warn("link: could not set the session's tempo", e);
     }
   }
 
@@ -87,5 +85,5 @@ export function useLink(onState?: (s: LinkState) => void) {
     unlisten = null;
   });
 
-  return { available, enabled, peers, error, probe, setEnabled, proposeTempo };
+  return { available, enabled, peers, probe, setEnabled, proposeTempo };
 }

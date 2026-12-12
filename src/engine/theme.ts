@@ -200,16 +200,17 @@ function hueTable(theme: Theme): Readonly<Record<HueName, Hue>> {
   return Object.freeze(out);
 }
 
+/**
+ * The tokens a canvas draws with — `styles.css` holds the same values for the
+ * DOM, and has more besides (the window, the bar, the dialogs), which no
+ * canvas paints and which are therefore not repeated here.
+ */
 export interface Palette {
-  /** Window behind the panels. */
-  win: string;
   /** Lane bed and the overview strip. */
   lane: string;
   /** Lane label gutter. */
   gutter: string;
-  /** The already-played strip behind the playhead. */
-  elapsed: string;
-  /** Bar lines inside the overview strip. */
+  /** The beat hairlines on the staff. */
   grid: string;
   /** Playhead. */
   head: string;
@@ -272,10 +273,8 @@ const withOtherHand = (p: Omit<Palette, "otherHand">): Palette => ({
 });
 
 const DARK: Palette = withOtherHand({
-  win: "#0e0e0f",
   lane: "#141415",
   gutter: "#1b1b1d",
-  elapsed: "#0b0b0c",
   grid: "#202021",
   head: "#4ccfe0",
   hair: "#2a2a2c",
@@ -297,10 +296,8 @@ const DARK: Palette = withOtherHand({
 });
 
 const LIGHT: Palette = withOtherHand({
-  win: "#cccccc",
   lane: "#cccccc",
   gutter: "#cccccc",
-  elapsed: "#c4c4c4",
   grid: "#c2c2c2",
   head: "#2c2d2e",
   hair: "#b0b0b0",

@@ -1,7 +1,7 @@
 # Playing along with Ableton Live
 
 **Goal:** you play your controller, **Ableton makes the sound** (its instruments,
-your track), while **Melodable shows the falling notes and grades your timing**.
+your track), while **Melodable shows the notes and grades your timing**.
 The two apps never exchange audio — they just both listen to the same MIDI.
 
 This is the "external sound" workflow. To keep the two apps on the same grid as
@@ -12,16 +12,19 @@ bottom.
 
 ## 1. Switch Melodable to DAW sound
 
-In the toolbar, set **SOUND → `Ableton / DAW`**. Melodable's built‑in synth goes
-silent; it still flashes pads, drops falling notes, and scores every hit. Leave
-it on `Synth` if you want Melodable to make the sound itself.
+Open a lesson and set the trainer bar's **`SYNTH | DAW`** switch to **`DAW`**.
+Melodable stops sounding your own strikes; it still lights pads and keys, draws
+the notes, and scores every hit. Leave it on `SYNTH` if you want Melodable to
+make the sound itself. The choice is remembered.
 
-You can independently turn the **Click** (metronome + count‑in click) off in the
-transport controls if you'd rather take the beat from Ableton. The visual
-count‑in (4·3·2·1) still shows either way.
+`DAW` silences **your notes only**. The click, the guide part and the other
+hand of a one-hand step still come from Melodable, each on its own fader in the
+**mixer** (the speaker button). To take the beat from Ableton instead, pull
+`METRONOME` down to zero — a fader at zero is the switch. The visual count-in
+still shows either way.
 
-> The AudioContext still starts in DAW mode even though nothing is audible —
-> the transport clock lives on it. Click **Enable audio** once, as usual.
+There is nothing to enable first: the audio clock the transport runs on starts
+with the first `START` or the first strike.
 
 ## 2. Get your controller's MIDI into *both* apps (macOS)
 
@@ -32,11 +35,41 @@ input can be opened by several apps at once, so you have two good options.
 
 1. In **Ableton → Settings → Link/Tempo/MIDI**, enable **Track** (and
    **Remote** if you use it) for your controller under *MIDI Ports → Input*.
-2. In **Melodable**, hit **⟳** and pick the **same controller** from the MIDI‑IN
-   dropdown.
+2. In **Melodable**, open the **device menu** on the home bar — it rescans as
+   it opens — and pick the **same controller**. It is remembered by name and
+   reopened at the next launch; one plugged in later is found within a few
+   seconds.
 3. Play. Ableton's armed track makes the sound; Melodable tracks the timing.
 
-Nothing routes *through* Ableton here — both apps independently hear the pads.
+Nothing routes *through* Ableton here — both apps independently hear the
+controller.
+
+#### A Launchkey's pads, with Live open
+
+A Launchkey lists two ports: **MIDI** (keys, pads, wheels) and **DAW** (the
+control-surface conversation with Live). Pick the MIDI one; Melodable never
+chooses a DAW port by itself. But the moment Live takes the controller over,
+the pads' Drum mode stops reporting on the MIDI port and reports on the DAW
+port instead, on channel 10. So Melodable opens that port **beside** the one
+you picked and takes one thing from it: note on and off on channel 10. The
+rest of what travels there — encoders, session pads, transport buttons — is
+shown in the monitor and goes no further.
+
+If the pads are still silent with Live open, the **MIDI monitor** (`▤`, beside
+the trainer) says which of three things it is:
+
+- a row written when the device was picked: `DAW port open · …`,
+  `DAW port failed · …`, or `no DAW port beside …`;
+- rows marked with a **green ring** are traffic from the DAW port (amber dots
+  are the port you picked). Hit a pad: if nothing arrives on either, the notes
+  are not reaching Melodable at all;
+- if rows arrive but nothing is graded, read their channel and note number —
+  only channel 10 is taken from the DAW port, and the pad has to be a note the
+  grid knows (next section).
+
+This has not been confirmed on the hardware with Live running. Windows opens
+MIDI ports exclusively, so there the DAW port may simply fail to open while
+Live holds it.
 
 ### Option B — route through Ableton via the IAC bus
 
@@ -48,7 +81,7 @@ mapping) and have Melodable see the *result*.
 2. In Ableton, on the track receiving your controller, set **MIDI To →
    IAC Driver (Bus 1)** and set **Monitor** to **In** (so it echoes while you
    play). The track's instrument still sounds locally.
-3. In **Melodable**, pick **IAC Driver Bus 1** as the MIDI input.
+3. In **Melodable**, pick **IAC Driver Bus 1** from the device menu.
 
 Now: controller → Ableton (sound + optional remap) → IAC → Melodable (tracking).
 
@@ -58,54 +91,111 @@ Now: controller → Ableton (sound + optional remap) → IAC → Melodable (trac
 
 ## 3. Match the pad mapping
 
-Melodable lights/scores pads from General‑MIDI drum notes (36 = kick, 38 = snare,
-42 = closed hat, …) via `GM_TO_PAD` in `src/engine/gm.ts`. If your controller or
-Ableton Drum Rack sends different note numbers, watch the **MIDI monitor** (right
-panel) while you hit a pad, note the number, and extend `GM_TO_PAD`. Unmapped
-notes simply won't score.
+A pad on the grid answers to General‑MIDI drum notes (36 = kick, 38 = snare,
+42 = closed hat, …) through `GM_TO_PAD` in `src/engine/gm.ts`. If your
+controller or Drum Rack sends different numbers, watch the **MIDI monitor**
+while you hit a pad, note the number, and extend `GM_TO_PAD`.
+
+**A note no pad answers to is a wrong note** in a pads lesson: it costs
+accuracy like any other strike that hits nothing. So a mapping that is off does
+not look like silence — it looks like a score falling while you play well.
+
+Two limits worth knowing:
+
+- The map is one table for the whole app. Sixteen pads sending 36–51 reach
+  twelve of the grid's sixteen: 41 and 43 are both Tom Lo, 42 and 44 Closed
+  Hat, 45 and 47 Tom Mid, 48 and 50 Tom Hi.
+- An imported clip's notes are stored as the *pad* each was put on. Move a note
+  to another pad in the import sheet's `NOTE MAPPING` table and that lane is
+  then played by whatever note the pad answers to, not by the note the clip
+  had.
 
 ## 4. Grading & latency (what to expect)
 
-Melodable grades the instant you **strike** the pad — it timestamps the MIDI
-message (`midir` timestamp, mapped onto the audio clock) rather than when the
-sound comes back. So even if Ableton's output has some latency, your *score* is
+Melodable grades the instant you **strike** — it timestamps the MIDI message
+(`midir` timestamp, mapped onto the audio clock) rather than when the sound
+comes back. So even if Ableton's output has some latency, your *score* is
 still fair. You may perceive a small gap between a note visually landing and
-hearing Ableton — that's Ableton's output latency, and the M7 calibration screen
-is where a fixed input/audio offset will be dialled in later.
+hearing Ableton — that's Ableton's output latency.
+
+A fixed delay in the rig itself — controller, drivers, your interface — is what
+**timing calibration** measures (the stopwatch button on the home bar): four
+clicks to count you in, then sixteen taps against a click at 100 BPM. The
+result is offered as an offset and, once applied, taken off every hardware
+strike. The test has its own click, which sounds whatever the mixer's
+`METRONOME` is set to.
 
 ---
 
 ## Tempo & phase sync
 
-Melodable follows **Ableton Link** (M6). Link shares tempo and beat phase
-between apps on the same machine or local network — no cables, no MIDI routing,
-and it works alongside everything in sections 1–4.
+Melodable follows **Ableton Link**. Link shares tempo and beat phase between
+apps on the same machine or local network — no cables, no MIDI routing, and it
+works alongside everything in sections 1–4.
 
 ### Turning it on
 
 1. In Ableton: **Settings → Link / Tempo / MIDI → Link: Show / On**. Do this
    **first** — see the note below.
-2. In Melodable: click the **chain icon** in the transport bar, left of the MIDI
-   device menu. It turns teal and shows the peer count as a small badge.
-3. Start Ableton's transport, then hit ▶ Play in Melodable — pressing two bars
-   before the downbeat you want the lesson to begin on (see below). Ableton's
-   tempo and clock drive the trainer throughout.
+2. In Melodable: switch on the **Link button** on the home bar, left of the MIDI
+   device menu (two capsule halves joined by a line). It takes the bar's
+   on-state and shows the peer count as a small badge. It stays joined when you
+   open a lesson; there is no toggle in the trainer.
+3. Start Ableton's transport, then press `START` in Melodable — pressing two
+   bars before the downbeat you want the lesson to begin on (see below).
+   Ableton's tempo and clock drive the trainer throughout.
 
 > **Order matters for tempo.** When two Link sessions meet, the one that has been
 > running longer wins the merge and its tempo is adopted by everyone else.
 > Joining second means Melodable adopts your set's tempo; joining first means
 > your set adopts Melodable's.
 
-The tempo slider still works while linked — dragging it *proposes* the tempo to
-the whole session, so Melodable can drive Ableton as well as follow it. That's
-normal Link behaviour, the same as between two Live sets.
+While linked the trainer runs at the **session's** tempo, whatever the lesson's
+own is: opening a lesson does not change Ableton's tempo. The tempo readout
+still works — dragging it *proposes* the tempo to the whole session, so
+Melodable can drive Ableton as well as follow it. That's normal Link behaviour,
+the same as between two Live sets.
+
+**A run counts at the lesson's own tempo or faster.** Clearing a lesson, and
+completing a step of a song, both ask that of the run — so with Ableton slower
+than the lesson, a clean run is practice and the summary says `PASSES COUNT AT
+<bpm> BPM`. Set Ableton to the lesson's tempo, or lower the lesson's tempo in
+edit mode. The tempo is judged as the bar shows it, to a tenth: Link carries
+tempo as whole microseconds a beat, so Live at 78 BPM reaches Melodable as
+77.99998, and that is 78.
+
+### No peers?
+
+- Both apps have to be on the same machine or the same local network, with
+  Link switched on in each.
+- **A bundled Melodable on macOS 15 or later** is asked, the first time Link is
+  switched on, whether it may find devices on your local network. Denied, Link
+  finds nobody and says nothing. Allow it in **System Settings → Privacy &
+  Security → Local Network**. Run from a terminal (`npm run tauri dev`), macOS
+  allows it without asking.
+- A build made without the `link` feature has no Link button at all.
 
 ### How it works
 
 - `src-tauri/src/link.rs` owns the session and polls it at ~30 Hz, emitting
   `link://state` — the same Rust→Vue event pattern as MIDI. The `AblLink`
   instance is built when you *join* and dropped when you leave, never held open
-  from app launch — see below.
+  from app launch — see the next section.
+- Each snapshot carries Link's own clock reading. The frontend maps that onto
+  the `AudioContext` clock (`src/engine/host-clock.ts`, shared with the midir
+  path) so a slow event delivery can't skew the phase we align to.
+- `useTrainer` closes the gap: `Transport.setBpm` for tempo, `Transport.anchorTo`
+  for phase. Corrections under 3 ms are ignored, so a locked transport isn't
+  jittered 30 times a second.
+- Link's quantum is **one bar** — the unit Ableton itself uses — so our bar
+  lines are Ableton's bar lines.
+- `START` does not start the run where you pressed it. `Transport.start` takes
+  the grid Link last described and pins beat 0 to it, so the count-in begins on
+  a bar line and the follower has nothing left to correct. Without that the run
+  started at whatever phase the press landed on and was dragged onto the grid a
+  frame later, which ate the count-in it landed in and dropped the clicks it
+  skipped. The wait between the press and the count-in is silent, and about a
+  bar at the most.
 
 ### Why joining must not change Ableton's tempo
 
@@ -118,24 +208,9 @@ picks the session with the larger ghost time.
 Melodable used to build its `AblLink` at app launch. If the app had been open
 longer than the Link instance inside Live, Melodable's session was the older one,
 so it won — and pushed its own seed tempo of **120** onto your running set the
-moment you switched the chain icon on. Building the instance at the moment of
-joining makes Melodable the newcomer, and the newcomer is the one that adopts.
-Leaving drops it again, so the next join is a newcomer too.
-- Each snapshot carries Link's own clock reading. The frontend maps that onto
-  the `AudioContext` clock (`src/engine/host-clock.ts`, shared with the midir
-  path) so a slow event delivery can't skew the phase we align to.
-- `useTrainer` closes the gap: `Transport.setBpm` for tempo, `Transport.anchorTo`
-  for phase. Corrections under 3 ms are ignored, so a locked transport isn't
-  jittered 30 times a second.
-- Link's quantum is **one bar** — the unit Ableton itself uses — so our bar
-  lines are Ableton's bar lines.
-- ▶ Play does not start the run where you pressed it. `Transport.start` takes
-  the grid Link last described and pins beat 0 to it, so the count-in begins on
-  a boundary and the follower has nothing left to correct. Without that the run
-  started at whatever phase the press landed on and was dragged onto the grid a
-  frame later — up to half a loop, which ate the count-in it landed in and
-  dropped the clicks it skipped. The gap between the press and the count-in is
-  silent and never longer than one loop.
+moment you switched Link on. Building the instance at the moment of joining
+makes Melodable the newcomer, and the newcomer is the one that adopts. Leaving
+drops it again, so the next join is a newcomer too.
 
 ### Which bar of your loop it starts on — you choose
 
@@ -170,9 +245,12 @@ Link needs CMake (`brew install cmake`) because `rusty_link` compiles the C++
 Link library. It is behind a cargo feature, on by default:
 
 ```sh
-cargo build                        # with Link
-cargo build --no-default-features  # without — the chain icon simply hides
+npm run tauri dev                                # with Link
+npm run tauri dev -- -- --no-default-features    # without — the Link button simply hides
 ```
+
+Both `--` are needed: the first is npm's, the second tells the Tauri CLI that
+the flag is cargo's.
 
 ### The lighter alternative, if you ever want it
 

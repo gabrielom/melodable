@@ -8,6 +8,7 @@ import {
 } from "../src/engine/pitch";
 import {
   noteToPad,
+  padLaneOf,
   looksLikeDrums,
   padPosition,
   PADS,
@@ -77,6 +78,23 @@ describe("GM drum mapping", () => {
 
   it("returns null for unmapped notes", () => {
     expect(noteToPad(21)).toBeNull();
+  });
+
+  it("never plays a pad with a note that is only numbered like one", () => {
+    // A pads lesson's lanes are pad indexes, and so were the sixteen lowest
+    // notes of the range: note 12, an octave of C nobody mapped, was the kick.
+    expect(padLaneOf(36)).toBe(12);
+    const lanes = new Set<number>();
+    for (let note = 0; note < 128; note++) {
+      const lane = padLaneOf(note);
+      const pad = noteToPad(note);
+      if (pad !== null) expect(lane, `note ${note}`).toBe(pad);
+      else {
+        expect(lane, `note ${note}`).toBeLessThan(0);
+        expect(lanes.has(lane), `note ${note}`).toBe(false);
+        lanes.add(lane);
+      }
+    }
   });
 
   it("detects drum clips", () => {

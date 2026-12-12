@@ -2,50 +2,43 @@
 
 A Melodics-style timing trainer for **MPC-style pads** and **piano**, where lessons come from your own Ableton clips and you can play along to a live Ableton set — Ableton makes the sound, Melodable shows the notes and scores your timing.
 
-**Stack:** Tauri 2 (Rust) · Vue 3 + TypeScript · `midir` for native MIDI · Web Audio · `rusty_link` (M6)
+**Stack:** Tauri 2 (Rust) · Vue 3 + TypeScript · Pinia · `midir` for native MIDI · Web Audio · `rusty_link` for Ableton Link
 
-> 📄 **The full spec is [`build_plan.html`](./build_plan.html)** — open it in a browser. It contains the architecture, data models, the Melodics design study, and the M0–M7 roadmap. This README only covers getting the current code running.
+**Where things are written down**
+
+- [`CLAUDE.md`](./CLAUDE.md) is the live record: the invariants, every convention with the reason behind it, and where things stand. Read it before changing anything.
+- [`build_plan.html`](./build_plan.html) is the original plan (open it in a browser): the architecture, the Melodics design study and the M0–M7 roadmap. It is kept as written — it still calls the app "Rhythm Trainer" — and `CLAUDE.md` says where the app has since departed from it.
+- [`docs/ableton-playalong.md`](./docs/ableton-playalong.md) — playing along with Live: MIDI routing, Link, calibration.
+- [`docs/packaging.md`](./docs/packaging.md) — building installers and signing them.
 
 ---
 
 ## Status
 
-| Milestone | State |
-|---|---|
-| **M0 — Scaffold** | ✅ done |
-| **M1 — MIDI input** | ✅ done |
-| **M2 — Engine + pad view** | ✅ done |
-| **M3 — Lesson progression + library** | ✅ done |
-| **M4 — Ableton MIDI import** | ✅ done |
-| **M5 — Piano mode (falling notes)** | ✅ done |
-| **M6 — Ableton Link play-along** | ✅ done |
-| M7 — Practice history (persistence) | ⬜ next |
+The plan's whole roadmap, **M0–M7, is done**: scaffold, native MIDI input, the engine and pad view, lesson progression, Ableton MIDI import, piano, Ableton Link, and polish and packaging. A good deal has been built past it — the redesigned trainer, held notes, a sheet (notation) view, songs learned in steps and one hand at a time, loop practice, timing calibration. Nothing is queued; work from here is whatever is asked for next.
 
-The **trainer redesign** (two handoffs) has also landed: light + dark themes, a
-34px transport bar, five bars of music on screen, and every screen drawn.
+### What it does
 
-### What works right now
-
-- Native MIDI input through Rust — device enumeration, connect/disconnect, live streaming.
-- **Home screen → trainer:** pick a lesson, practise it, and the **✕** in the transport bar takes you back.
-- **One transport bar** doubling as the macOS titlebar: play/stop, tempo, guide, click, note direction, instrument, live score, device menu, sound source, import, volume, monitor toggle.
-- **Pads mode:** only the pads the lesson actually uses, each showing its place on the controller — **4×4** (MPC) or **2×8** (Launchkey and other two-row controllers), picked from the chevron on the *Pads* button.
-- **Piano mode:** falling notes aligned to an on-screen keyboard (at least three octaves, pinned to the bottom), poly synth, chord grading — the same transport and scorer as pads.
-- **Two note directions:** vertical (notes fall to a hit line) or horizontal (Melodics-style, scrolling right-to-left onto a playhead). Both keep an "already played" zone so a note stays visible after you strike it.
-- Play from hardware, mouse, or computer keyboard.
-- **Grading:** a four-ring count-in, then **Perfect / Great / Early / Late / Miss** against fixed timing windows. The loose band splits by *direction*, so rushing and dragging read differently — and the end-of-run summary tells you which way each lane drifts.
-- **A lesson is a finite run, not an endless loop.** Every built-in is 16 bars (39–55s); it plays through and ends, and the whole run is scored.
-- **End-of-run summary:** the score, a breakdown bar across all five ratings, and your weakest lanes with the direction they drift.
-- **Run overview:** the whole run at a glance above the lane, one dot per note, with a rectangle marking exactly the slice the lanes are showing.
-- **Two themes**, dark (Maschine-style chassis) and light (one flat Ableton grey), from the toggle in the bar. Follows the OS on first run.
-- **Lesson progression:** six built-in pad lessons (Four on the Floor → Tom Fill) plus a piano lesson; one clean run at/above the lesson's base tempo clears it and advances to the next. Tempo itself is yours to set — the readout you drag, not an algorithm.
-- **Ableton Link:** lock tempo and downbeat to a live Ableton set from the chain toggle in the bar.
-- **Persistent settings:** volume, sound source, metronome, monitor state, pad layout, note direction, and last lesson are saved via the Tauri store plugin (in-app only; browser dev stays in-memory).
-- **Ableton clip import:** drop in a `.mid` clip and it becomes a gradable lesson at its own tempo — native SMF parser (tempo/time-signature meta, running status), auto-detects drums→pads / melodic→piano (overridable), and a preview dialog.
-- **Two instruments, one engine:** pads and piano share the transport and scorer; they differ only in a canvas renderer and a pitch→lane map. Switching instrument jumps to that instrument's lesson.
-- Hardware hits are graded at their `midir` timestamp mapped onto the audio clock, not at event-delivery time.
-- **MIDI monitor** — live log of every message with note number, velocity, channel, and delta time; collapsible from the bar.
-- Unit tests for the engine and pitch layer (transport, scoring, advancement, MIDI clock, SMF import) — `npm test`.
+- **Home → trainer.** Home lists every lesson as a card; pick one and the trainer opens on it. **✕** in the bar goes back.
+- **One bar, which is also the macOS titlebar.** On home: edit mode (the pencil), `PADS ▾ | PIANO`, Ableton Link, the MIDI device menu, the mixer, timing calibration, import, the theme and the MIDI monitor. In the trainer: `START`/`STOP`, tempo, `LOOP`, the note direction, the live score (`ACC`, `CMB`, `BEST`), `SYNTH | DAW`, the mixer and the monitor — and for a piano lesson the `KEY` chip, `NOTE | DEGREE` and `ROLL | SHEET`.
+- **Pads:** only the pads the lesson uses, each showing its place on the controller — **4×4** (MPC) or **2×8** (Launchkey and other two-row controllers), chosen from the caret on `PADS`.
+- **Piano, as a roll:** notes over an on-screen keyboard that covers the lesson's range (two octaves at least). Both instruments scroll either way — falling to a hit line, or right to left onto a playhead — and keep an "already played" zone, so a note stays visible after you strike it.
+- **Piano, as a sheet:** the same run written as notation — one staff or a grand staff, key signature, note values, beams, ties, rests and accidentals — with the playhead as the grading line. `NOTE | DEGREE` relabels notes by their degree in the key and adds a chord ribbon; the colour toggle chooses how much colour the staff carries.
+- **Play from hardware, the mouse, or the computer keyboard** (pads: `1234 / qwer / asdf / zxcv`, laid out like the grid; piano: the home row from C4, black keys on the row above).
+- **Grading:** a one-bar count-in, then **Perfect / Great / Early / Late / Miss** against fixed windows (32, 60 and 100 ms). Early and late are told apart, so rushing and dragging read differently. A held note is judged on its release as well. A strike that hits nothing is a wrong note: it costs accuracy and leaves a dot where it was struck.
+- **A lesson is a finite run, not an endless loop.** Every built-in is 16 bars; it plays through, ends, and is scored as a whole. The summary shows the score, the tally, your run history for that lesson and your weakest lanes with the way each one leans. One run of 90% or better, at the lesson's own tempo or faster, clears a lesson and moves on to the next. Tempo is yours to set — the readout you drag, never an algorithm.
+- **`LOOP`** plants an eight-bar region at the playhead to drill; move and resize it on the overview strip. It never ends and is not scored as a run.
+- **Run overview:** the whole run above the lane, a dot per note, with a rectangle marking the slice on screen.
+- **Songs.** In edit mode, pick lessons in the order they are learned and combine them into a song: each is a part, the last one picked is the full song. A piano part is learned right hand, left hand, then both — the other hand is played back for you and drawn faint. 80% at the lesson's tempo marks a step complete; nothing is locked. Edit mode is also where a card's name, description, tempo and key are changed.
+- **Ableton clip import:** a `.mid` clip becomes a lesson at its own tempo. Drums go to pads and melodic clips to piano (you can overrule it), each drum note can be put on the pad you want, played timing is put back on a grid, and a clip that kept its hands on two tracks or channels keeps them — otherwise the hands are read off the music.
+- **Ableton Link:** lock tempo and bar lines to a live set, from the Link button on the home bar. With `SYNTH | DAW` on `DAW`, Melodable is silent and only grades — see [`docs/ableton-playalong.md`](./docs/ableton-playalong.md).
+- **The MIDI device is remembered** by name and reopened at launch; one plugged in later is picked up within a few seconds. A controller with a separate DAW port (a Launchkey) has that port read too, for its drum pads, which move there while a DAW has the controller.
+- **The controller is a transport button:** hold its two lowest and two highest keys, or its four corner pads, to start a run or stop one.
+- **Timing calibration** (home bar): sixteen taps against a click measure your rig's fixed delay, which is then taken off every hardware strike.
+- **Two themes**, dark and light, from the home bar. Follows the OS on first run.
+- **Saved between launches** (Tauri store plugin; the plain-browser build keeps nothing): settings, the last lesson, imported clips, edits to lessons, songs and their progress, run history, and chords named by hand.
+- **MIDI monitor** (`▤`): every message as it arrives — kind, note, velocity, channel, time since the last — beside the trainer.
+- Hardware strikes are graded at their `midir` timestamp mapped onto the audio clock, never at the moment the event happened to be delivered.
 
 ---
 
@@ -79,7 +72,7 @@ the Tauri CLI that what follows is for cargo, not for itself — with only one,
 Tauri tries to parse the flag and rejects it. Pass that flag **and nothing
 else**: adding `--features link` turns Link back on and you need CMake again.
 
-Everything else works; the chain toggle just hides itself.
+Everything else works; the Link button just hides itself.
 
 Without Homebrew, CMake also ships its own macOS installer: download the
 universal `.dmg` from <https://cmake.org/download/>, drag `CMake.app` to
@@ -90,88 +83,40 @@ your PATH.
 **Browser-only** — `npm run dev` renders the UI at http://localhost:1420 for quick styling. MIDI, Ableton Link and persistence all need the Tauri shell.
 
 ```bash
-npm test          # vitest
-npm run build     # type-check + build frontend
-npm run tauri build   # package installers (see icons note below)
+npm test              # vitest: the engine, the stores' rules, the chart geometry
+npm run build         # type-check + build the frontend
+npm run tauri build   # package installers (docs/packaging.md)
 ```
 
-**Icons:** the generated platform icon set is committed in `src-tauri/icons/`, so
-`tauri dev` and `tauri build` work out of the box. (Tauri reads these at *compile*
-time — without them the Rust build fails in `generate_context!`, not just at
-packaging.) To regenerate from a new source image:
+**Icons:** the icon set is committed in `src-tauri/icons/`, so `tauri dev` and
+`tauri build` work out of the box. (Tauri reads these at *compile* time —
+without them the Rust build fails in `generate_context!`, not just at
+packaging.) The master is `src-tauri/icons/icon.svg`, and
 
 ```bash
-npm run tauri icon app-icon.png
+npm run icons
 ```
+
+renders the PNGs and the macOS `icon.icns` from it. It draws them with
+Playwright's Chromium, which is not one of the project's dependencies; where it
+is missing the script says how to get it for the one run. **Don't use
+`tauri icon` for the set**: its macOS icon is full-bleed and renders larger
+than every other app's in the Dock. The script's header says how the Windows
+`icon.ico` is rebuilt.
 
 ---
 
-## Verifying M1
+## Checking it works
 
-1. `npm run tauri dev`
-2. Click the **▶ arm** button in the bar (browsers block audio until a gesture).
-3. Click a pad and press `z` — you should hear a kick both ways.
-4. Plug in your MPC / keyboard, open the **device menu** in the bar (it rescans on open) and pick your port.
-5. Play — pads light up, notes sound, and the monitor fills with messages.
-6. Switch to **Piano** and play your keyboard; keys light up in amber.
-
-**Acceptance (from the plan):** hitting a pad/key produces sound with no audible lag, and the device picker lists ports.
-
-> If your controller's pads light the wrong cells, read the note numbers in the MIDI monitor and extend `GM_TO_PAD` in `src/engine/gm.ts`. That map is also what M4's Ableton import uses.
-
-## Verifying M2
-
-1. `npm run tauri dev`, open a pad lesson.
-2. Hit **▶ Play** — you get a one-bar count-in (4·3·2·1 over the lanes), then notes travel toward the hit line in the kick/snare/closed-hat lanes.
-3. Strike pads (hardware, keys `z`/`x`/`a`, or mouse) as notes land. Notes ahead of the playhead carry their lane's colour; once struck they take their rating (green/cyan/amber/pink, red for a miss), keep travelling, and fade out at the edge.
-4. Leave a bar unplayed — those notes turn miss-red and accuracy drops.
-5. Toggle **Guide** to hear the target part quietly; drag the **tempo** readout mid-run — the playhead stays continuous.
-
-**Acceptance (from the plan):** falling notes hit the line in time; ratings and combo update; `npm test` passes.
-
-## Verifying M3
-
-1. `npm run tauri dev`. The **home screen** lists every lesson; pick one and the trainer opens on it (tempo, hint, and lanes update). The **✕** in the bar returns to the list.
-2. Hit **▶ START** and play well. The lesson runs 16 bars and then **ends** on a summary; one clean run at/above the lesson's base tempo **clears it and advances** to the next.
-3. Change the volume or the **Synth/DAW** switch, quit, relaunch — your choice (and the last lesson) is **restored**. (Persistence only applies in the Tauri app, not `npm run dev`.)
-
-**Acceptance:** clearing a lesson advances the progression; the home screen switches lessons; settings (including the theme) survive a relaunch.
-
-## Verifying M4
-
-1. In Ableton, drag a **MIDI drum clip** out to the desktop (or right-click → *Export MIDI Clip*).
-2. `npm run tauri dev`, click the **⇪ import** button in the bar and pick the `.mid`.
-3. The **import preview** shows the detected tempo, length, hit count, and which pads it uses, and flags whether it reads as a drum clip. Adjust the name/tempo if you like, then **Add to library**.
-4. The clip becomes the current lesson (marked *imported* on the home screen) — hit **▶ Play** and drill it at its own tempo, graded like any built-in.
-
-**Acceptance (from the plan):** a drum clip exported from Ableton becomes a playable, gradable lesson at its own tempo.
-
-## Verifying M5
-
-1. `npm run tauri dev`; click **Piano** in the bar — it loads the built-in *First Chords* lesson (falling notes over the keyboard).
-2. Hit **▶ Play**: notes fall to the hit line and land on their keys; play them (MIDI keyboard, or `a s d f g h j k` = C major) — keys flash by rating and the bar tracks accuracy/combo. The lesson ends on a **C-major chord** (three notes at once); play all three to grade them independently.
-3. Import a **melodic** `.mid` (a bass line or riff from Ableton): the import dialog auto-selects **Piano** and lists the keys used. Add it and play it.
-4. Toggle **Pads** ↔ **Piano**: the view, keyboard/grid, and lesson switch together. The two note-direction icons swap between falling and scrolling in either instrument.
-
-**Acceptance (from the plan):** a melodic clip imports as a piano lesson; falling notes align to the correct keys; chords grade correctly.
-
-> Imported lessons live for the session. If a controller or Drum Rack sends note numbers the grid doesn't know, the importer places them on spare pads rather than dropping them; extend `GM_TO_PAD` in `src/engine/gm.ts` to place them deliberately.
-
-## Verifying M6
-
-1. In Ableton: **Settings → Link / Tempo / MIDI → Link: On**.
-2. `npm run tauri dev`, then click the **chain icon** in the bar (left of the device menu). It turns teal and shows a peer count.
-3. Hit **▶ START** — the run rides Ableton's grid. **Change Ableton's tempo and the trainer follows.** Dragging Melodable's tempo readout pushes tempo the other way.
-
-**Acceptance (from the plan):** with Ableton running Link, the trainer locks to its tempo and downbeat.
-
-### Playing along with Ableton (sound from Ableton, tracking in Melodable)
-
-Set the bar's **Synth / DAW** switch to **DAW** and Melodable mutes its own
-synth while still grading every hit — your controller plays Ableton's
-instruments, Melodable shows the falling notes and scores your timing. The MIDI
-routing (macOS) and current limits are written up in
-[`docs/ableton-playalong.md`](./docs/ableton-playalong.md).
+1. `npm run tauri dev`. Home lists the lessons.
+2. Open **Four on the Floor** and press **START** (or Space). After a one-bar count-in the kicks travel to the playhead: press `z` on each. Every strike takes its rating's colour, `ACC` and `CMB` follow in the bar, and after 16 bars the run ends on a summary. Esc or Space stops it early.
+3. Leave a bar unplayed — those notes turn miss-red and accuracy drops. Press a key the lesson does not use, such as `1`: accuracy drops for a wrong note.
+4. Drag the **tempo** readout mid-run — the playhead stays continuous. Open the **mixer** and raise `GUIDE NOTES` to hear the part played for you; `METRONOME` at zero silences the click.
+5. Back on home (**✕**), open the **device menu** (it rescans as it opens) and pick your controller. Pads and keys now play and are graded; **▤** in the trainer shows what arrives. A pad answers to the notes `GM_TO_PAD` lists for it (`src/engine/gm.ts`) — if yours send others, read the numbers off the monitor and extend the map.
+6. Home → **PIANO**, open **First Chords**: notes land on their keys (`a s d f g h j k` is C major). **ROLL | SHEET** swaps the roll for the staff, and **NOTE | DEGREE** the labels.
+7. **Import** (the tray-and-arrow button on home): pick a `.mid` exported from Ableton (*Export MIDI Clip*, or drag the clip to the desktop). The sheet shows its tempo, length and where each note lands; **Add to library** makes it a lesson, marked `IMPORTED` on home.
+8. Quit and relaunch: the theme, the levels, the device, the last lesson, imported clips and run history are all back. (Only in the Tauri app, not `npm run dev`.)
+9. With Ableton running and **Link** on in its settings, switch on the **Link** button on home (left of the device menu): it shows a peer count, the trainer takes Ableton's tempo, and a run starts on Ableton's bar line.
 
 ---
 
@@ -179,38 +124,62 @@ routing (macOS) and current limits are written up in
 
 ```
 src/
-├─ engine/        # framework-agnostic core — never imports Vue
-│  ├─ types.ts    # Lesson, NoteEvent, MidiMessage, ratings + colours
-│  ├─ gm.ts       # pad layout (4x4 / 2x8), GM drum map, keyboard bindings
-│  ├─ pitch.ts    # note names + keyboard geometry (shared by every view)
-│  ├─ audio.ts    # Web Audio drum kit + piano voice + metronome
-│  ├─ theme.ts    # the palette as data (canvas can't read CSS variables)
-│  ├─ transport.ts # the playhead: clock math, count-in, run length, scheduler
-│  ├─ scoring.ts  # lane-based grading, combo, run tally + per-lane drift
-│  ├─ adaptive.ts # lesson-clear streak
-│  ├─ host-clock.ts # midir / Link timestamps -> AudioContext clock
-│  └─ midi-file.ts  # SMF parser + .mid → Lesson (Ableton import)
-├─ composables/   # useMidi, useLink (Rust bridges), useTrainer (session loop)
-├─ stores/        # Pinia: settings, lessons, persist (Tauri store)
-├─ components/    # HomeScreen, DeviceMenu, MidiMonitor, ImportDialog, RunSummary
-├─ data/lessons/  # built-in lesson JSON
+├─ engine/        # the core — pure TypeScript, never imports Vue, all unit-tested
+│  ├─ types.ts        # Lesson, NoteEvent, MidiMessage, ratings, timing windows, tempo range
+│  ├─ transport.ts    # the playhead: clock maths, count-in, run length, scheduler
+│  ├─ scoring.ts      # targets, grading, holds, wrong notes, the run's tally
+│  ├─ advance.ts      # which run clears a lesson
+│  ├─ loop-region.ts  # a LOOP region as a pattern of its own
+│  ├─ course.ts       # songs: steps, hands, passing, the suggestion
+│  ├─ lesson-edit.ts  # edit mode's rules, and the one answer to "what key is this in"
+│  ├─ library.ts      # checks on everything read back from the store
+│  ├─ midi-file.ts    # SMF parser, .mid → Lesson
+│  ├─ quantize.ts     # finding a played clip's grid
+│  ├─ hands.ts        # which hand plays which note
+│  ├─ score.ts        # the pattern written out as notation: voices, figures, beams, ties, rests
+│  ├─ spelling.ts     # which name a note outside the key takes
+│  ├─ notation.ts     # staff geometry, key signatures, glyph metrics measured off the font
+│  ├─ harmony.ts      # the chord ribbon's reading of each bar
+│  ├─ pitch.ts        # note names, keyboard geometry
+│  ├─ gm.ts           # pad layout (4×4 / 2×8), GM drum map, keyboard bindings
+│  ├─ edge-gesture.ts # the four-corner start/stop gesture
+│  ├─ midi-port.ts    # which port to open, and a controller's DAW port
+│  ├─ host-clock.ts   # midir / Link timestamps → the AudioContext clock
+│  ├─ calibration.ts  # the tap test's arithmetic
+│  ├─ audio.ts        # Web Audio: drum kit, piano voice, click, the three buses
+│  └─ theme.ts        # the palette as data, for the canvases
+├─ composables/   # useTrainer (the session loop), useMidi and useLink (Rust bridges),
+│                 # useCalibration, useNotationFont, useFocusTrap, useSheetFit
+├─ stores/        # Pinia: settings, lessons, history, courses, chords — over persist.ts (Tauri store)
+├─ components/    # HomeScreen, RunSummary, SongLightbox, SongProgress, ImportDialog,
+│                 # CalibrationDialog, DeviceMenu, KeyMenu, MidiMonitor, BarTooltip
+├─ data/lessons/  # built-in lessons, JSON
+├─ assets/fonts/  # Geist, Geist Mono, Noto Music (vendored)
 └─ views/
-   ├─ lane-frame.ts    # shared LaneRenderer contract (pads + piano)
-   ├─ lane-geometry.ts # five-bar zoom, tempo grid, veil, count-in — shared
-   ├─ Overview.ts      # the run-at-a-glance strip above the lane
-   ├─ pads/       # PadLanes.ts (canvas lanes, both directions)
-   └─ piano/      # PianoKeyboard.vue, PianoRoll.ts (canvas lanes, both directions)
+   ├─ lane-frame.ts    # what a renderer is handed each frame
+   ├─ lane-geometry.ts # what every renderer does the same way: zoom, grid, ink, count-in, ribbon
+   ├─ Overview.ts      # the run-at-a-glance strip
+   ├─ pads/            # PadLanes.ts
+   ├─ piano/           # PianoRoll.ts, PianoKeyboard.vue
+   └─ sheet/           # SheetStaff.ts — draws the score, decides nothing about it
 
 src-tauri/src/
 ├─ main.rs        # Tauri builder, state, command registration
 ├─ midi.rs        # midir input → `midi://message` events
 └─ link.rs        # Ableton Link → `link://state` events (feature-gated)
+
+tests/            # vitest, one file per engine module and a few for the rules above it
+scripts/          # render-icons.mjs
+reference-prototype.jsx   # the React prototype the plan calls PadTrainer.jsx — a behaviour
+                          # reference from before M2, not built and not imported
 ```
 
 ### Two rules worth keeping
 
 1. **Never use `navigator.requestMIDIAccess()`.** Tauri renders in the OS webview (WebKit on macOS/Linux), which has no Web MIDI. All MIDI comes from Rust.
-2. **Keep `src/engine/` pure TypeScript** with test coverage. It's the heart of the app — transport, scoring, pitch mapping, and MIDI-file import all live there and must be testable without a DOM.
+2. **Keep `src/engine/` pure TypeScript** with test coverage. It's the heart of the app — transport, scoring, the written score, and MIDI-file import all live there and must be testable without a DOM.
+
+`CLAUDE.md` has the other five invariants and the reasons for all seven.
 
 ---
 
@@ -220,7 +189,13 @@ src-tauri/src/
 
 **Port opens then goes silent** — The `midir` connection must stay alive in Tauri state. It's parked in `MidiState` in `midi.rs`; don't let it drop.
 
-**Audio but no visuals (or vice versa)** — Check the monitor's source dots: amber = hardware, blue = computer keyboard, grey = mouse.
+**A device unplugged while open is not noticed** — `midir` reports nothing, so the menu goes on showing it. Plug it back in and pick it from the device menu again.
+
+**Pads silent while Ableton is open** — a Launchkey moves its pads to its DAW port when Live takes the controller. Melodable reads that port too, and a row in the MIDI monitor says what became of it when the device was picked: `DAW port open`, `DAW port failed`, or `no DAW port beside …`. See [`docs/ableton-playalong.md`](./docs/ableton-playalong.md).
+
+**The four-corner gesture does nothing** — open the monitor and grab the corners: a recognised grab logs a `corners` row, and one that looked like the corners and was refused says why.
+
+**Sound but no grade, or the other way round** — check the monitor's source dots: amber is the controller, a green ring its DAW port, blue the computer keyboard, grey the mouse.
 
 **`tauri dev` fails in `rusty_link`** — that's CMake missing. Install it, or build without Ableton Link: `npm run tauri dev -- -- --no-default-features` (two `--`, see *Run it*).
 

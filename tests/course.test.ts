@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   PASS_MARK,
+  PASS_PERCENT,
   type Course,
   type HandsOf,
   handToPlay,
-  openingStep,
   passes,
   pointsToGo,
   qualifies,
+  sentenceCase,
   songState,
   stepLabel,
   stepReport,
@@ -17,6 +18,7 @@ import {
   usableProgress,
   withRun,
 } from "../src/engine/course";
+import { TEMPO_MAX, TEMPO_MIN, shownTempo } from "../src/engine/types";
 
 const SONG: Course = { id: "c1", name: "El Día de Mi Suerte", lessonIds: ["a", "b", "c", "d", "full"] };
 const states = (p: Record<string, number>) => stepsOf(SONG, p).map((s) => s.state);
@@ -35,11 +37,18 @@ describe("stepLabel", () => {
   it("works for any number of steps", () => {
     expect([0, 1].map((i) => stepLabel(i, 2))).toEqual(["PART A", "FULL SONG"]);
   });
+
+  it("is written in a sentence with the part's letter kept a capital", () => {
+    expect(sentenceCase("PART A")).toBe("Part A");
+    expect(sentenceCase("PART D")).toBe("Part D");
+    expect(sentenceCase("FULL SONG")).toBe("Full song");
+  });
 });
 
 describe("passes", () => {
   it("is 80%", () => {
     expect(PASS_MARK).toBe(0.8);
+    expect(PASS_PERCENT).toBe(80);
     expect(passes(0.8)).toBe(true);
     expect(passes(0.79)).toBe(false);
   });
@@ -95,12 +104,6 @@ describe("what is suggested", () => {
     expect(s.complete).toBe(true);
     expect(s.passedCount).toBe(5);
   });
-
-  it("opens the song on the suggestion, or the full song when all is done", () => {
-    expect(openingStep(SONG, {})).toBe(0);
-    expect(openingStep(SONG, { a: 0.9, b: 0.9 })).toBe(2);
-    expect(openingStep(SONG, { a: 0.9, b: 0.9, c: 0.9, d: 0.9, full: 0.9 })).toBe(4);
-  });
 });
 
 describe("what a run counts for", () => {
@@ -108,6 +111,26 @@ describe("what a run counts for", () => {
     expect(qualifies(200, 200)).toBe(true);
     expect(qualifies(210, 200)).toBe(true);
     expect(qualifies(199.9, 200)).toBe(false);
+  });
+
+  it("judges a run at the tempo the bar showed for it", () => {
+    // Ableton Link carries tempo as whole microseconds a beat, so Live at 78
+    // BPM reaches a peer as 77.99998: the bar reads 78.0, and a run at the
+    // lesson's own tempo was turned away as too slow.
+    const fromLive = (bpm: number) => 60e6 / Math.round(60e6 / bpm);
+    expect(fromLive(78)).toBeLessThan(78);
+    expect(qualifies(fromLive(78), 78)).toBe(true);
+    for (let bpm = TEMPO_MIN; bpm <= TEMPO_MAX; bpm++) {
+      expect(qualifies(fromLive(bpm), bpm), `${bpm} BPM`).toBe(true);
+    }
+    // A tenth is as fine as the bar reads, and as fine as this judges.
+    expect(shownTempo(77.96)).toBe(78);
+    expect(qualifies(77.96, 78)).toBe(true);
+    expect(shownTempo(77.94)).toBe(77.9);
+    expect(qualifies(77.94, 78)).toBe(false);
+    // A lesson is passable at its own tempo, whatever was stored for it.
+    expect(qualifies(77.94, 77.94)).toBe(true);
+    expect(qualifies(77.96, 77.96)).toBe(true);
   });
 
   it("ignores a slower run, however good", () => {

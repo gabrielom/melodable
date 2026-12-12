@@ -19,9 +19,12 @@
  */
 
 import type { StepHand } from "./hands";
+import { shownTempo } from "./types";
 
 /** Share of a run that has to land for a step to count as passed. */
 export const PASS_MARK = 0.8;
+/** The mark as the whole percent every screen names it by. */
+export const PASS_PERCENT = Math.round(PASS_MARK * 100);
 
 /**
  * Whether an accuracy reaches the mark **as the player sees it**. The summary
@@ -30,12 +33,12 @@ export const PASS_MARK = 0.8;
  * itself. The comparison is made on the number that is shown.
  */
 export function passes(accuracy: number): boolean {
-  return Math.round(accuracy * 100) >= Math.round(PASS_MARK * 100);
+  return Math.round(accuracy * 100) >= PASS_PERCENT;
 }
 
 /** Whole percentage points still to find, as the summary would count them. */
 export function pointsToGo(accuracy: number): number {
-  return Math.max(0, Math.round(PASS_MARK * 100) - Math.round(accuracy * 100));
+  return Math.max(0, PASS_PERCENT - Math.round(accuracy * 100));
 }
 
 export interface Course {
@@ -108,6 +111,17 @@ export function stepLabel(index: number, count: number): string {
 }
 
 /**
+ * A step's label as it is written in a sentence: "PART B" → "Part B", "FULL
+ * SONG" → "Full song". A part's letter is a name, so it keeps its capital.
+ */
+export function sentenceCase(label: string): string {
+  return label
+    .split(" ")
+    .map((w, i) => (w.length === 1 ? w : i === 0 ? w[0] + w.slice(1).toLowerCase() : w.toLowerCase()))
+    .join(" ");
+}
+
+/**
  * Every step with its state: complete once its best qualifying run reached the
  * mark, still to do until then.
  *
@@ -154,14 +168,6 @@ export function handToPlay(step: Step): StepHand {
   return step.hands.find((h) => h.state !== "passed")?.hand ?? "BOTH";
 }
 
-/**
- * The part the song opens on: the suggested one, or the full song once
- * everything is complete — which is the thing worth playing again.
- */
-export function openingStep(course: Course, progress: CourseProgress): number {
-  return suggestedStep(stepsOf(course, progress)) ?? course.lessonIds.length - 1;
-}
-
 /** Where a song stands, as the section picker and the run summary show it. */
 export interface SongState {
   courseName: string;
@@ -196,11 +202,16 @@ export function songState(course: Course, progress: CourseProgress, handsOf?: Ha
 /**
  * Whether a run is eligible to pass a step: played at the lesson's own tempo
  * or faster. Slowing a hard part down until it lands is practice, and good
- * practice — but it is not the part. Same rule `AdvanceTracker` applies to
- * clearing a lesson.
+ * practice — but it is not the part. `clearsLesson` asks the same of a run
+ * that clears a lesson.
+ *
+ * **Judged on the tempo shown** (`shownTempo`), like the mark itself: a run
+ * the bar called 78.0 was played at 78, whatever the sixth decimal says. Both
+ * sides are read that way, so a lesson is always passable at its own tempo —
+ * every tempo the app sets is a whole number, but a stored one need not be.
  */
 export function qualifies(runBpm: number, lessonBpm: number): boolean {
-  return runBpm >= lessonBpm;
+  return shownTempo(runBpm) >= shownTempo(lessonBpm);
 }
 
 /**

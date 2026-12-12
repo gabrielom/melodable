@@ -134,6 +134,20 @@ export function noteToPad(note: number): number | null {
 }
 
 /**
+ * The lane a hardware note plays in a pads lesson: its pad's index, or, for a
+ * note no pad answers to, a lane no pad has.
+ *
+ * A pads lesson's lanes are pad indexes, 0 to 15, and note numbers start at 0
+ * as well. Handed to the scorer under its own number, each of the sixteen
+ * lowest notes of the range struck a pad: note 12 was the kick. An unmapped
+ * note is still a strike, and a wrong one — it must only never be a pad's.
+ * Negative, so it is no pad's lane and no two notes share one.
+ */
+export function padLaneOf(note: number): number {
+  return noteToPad(note) ?? -1 - note;
+}
+
+/**
  * Inverse of `GM_TO_PAD`: the GM note that routes *back* to each pad — its own
  * `outNote`, which `tests/pitch.test.ts` holds to the map. Used by the MIDI
  * importer to place unmapped percussion on spare pads without dropping notes.

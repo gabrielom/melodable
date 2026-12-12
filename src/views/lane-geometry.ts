@@ -1,11 +1,11 @@
 /**
- * Shared geometry and field furniture for the note lanes — the rules both
- * renderers obey, in one place, so pads and piano can't drift apart.
+ * Shared geometry and field furniture for the note lanes — the rules every
+ * renderer obeys, in one place, so pads, piano and sheet can't drift apart.
  *
- * The maths is pure; the two painters take a context and are the only part
- * that touches canvas. The trainer's viewport rectangle is derived from the
- * same numbers that position the notes, so the overview strip can never
- * disagree with what is actually on screen.
+ * The maths is pure; the painters take a context and are the only part that
+ * touches canvas. The trainer's viewport rectangle is derived from the same
+ * numbers that position the notes, so the overview strip can never disagree
+ * with what is actually on screen.
  */
 
 import { contrastRatio, hueOf, type HueName, type Palette, type Theme } from "@/engine/theme";
@@ -14,7 +14,66 @@ import type { NoteInstance } from "@/engine/scoring";
 import type { LaneFrame } from "@/views/lane-frame";
 
 /**
- * The colour a note wears, and the one rule both renderers obey.
+ * The two type stacks, as canvas takes them: a font shorthand cannot read
+ * `--mono` or `--sans`.
+ */
+export const MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+export const SANS = '"Geist", ui-sans-serif, system-ui, sans-serif';
+
+/**
+ * Size a canvas's backing store to its box at the device's pixel ratio, and
+ * say what that ratio is. Written only when it changes: assigning a canvas
+ * its width clears it, even to the width it already has, and this is asked
+ * on every frame.
+ */
+export function fitCanvas(canvas: HTMLCanvasElement): number {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return dpr;
+}
+
+/**
+ * A filled box with rounded corners: a note in a lane.
+ *
+ * The radius is clamped to what the box can hold, as `ctx.roundRect` and CSS
+ * `border-radius` do and `arcTo` does not: ask for more than half the shorter
+ * side and the corner arcs overlap, the path doubles back, and the box renders
+ * as a pointed lens with a spike off each end. Callers ask for `h / 2`
+ * meaning "fully rounded ends", and on a 16×26 note that is wider than the
+ * box allows.
+ */
+export function fillRounded(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  colour: string,
+): void {
+  ctx.fillStyle = colour;
+  if (radius <= 0) {
+    ctx.fillRect(x, y, w, h);
+    return;
+  }
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * The colour a note wears, and the one rule every renderer obeys.
  *
  * A note is either a **target** — it takes its lane's hue, dimmed, and says
  * *what* to hit — or a **result**, in which case it takes its timing colour
@@ -124,7 +183,6 @@ export function paintWrong(
 export const RIBBON_H = 38;
 /** The numeral is set in a serif; the absolute name under it in the app's mono. */
 const RIBBON_SERIF = 'Georgia, "Times New Roman", serif';
-const RIBBON_MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 
 /**
  * Which hue names each function.
@@ -245,7 +303,7 @@ export function paintRibbon(ctx: CanvasRenderingContext2D, f: RibbonFrame): Ribb
     ctx.textBaseline = "alphabetic";
     ctx.font = `15px ${RIBBON_SERIF}`;
     ctx.fillText(romanOf(chord), cx, f.y + 21);
-    ctx.font = `7.5px ${RIBBON_MONO}`;
+    ctx.font = `7.5px ${MONO}`;
     ctx.fillText(chordName(chord, f.keyFifths), cx, f.y + 31);
 
     // The bar you are in gets a full inner border; the bars behind you get a
@@ -278,7 +336,7 @@ export function paintRibbon(ctx: CanvasRenderingContext2D, f: RibbonFrame): Ribb
     ctx.fillStyle = f.palette.lane;
     ctx.fillRect(f.x, f.y, f.gutter, RIBBON_H);
     ctx.fillStyle = f.palette.txt3;
-    ctx.font = `8px ${RIBBON_MONO}`;
+    ctx.font = `8px ${MONO}`;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.fillText("CHORD", f.x + f.gutter - 10, f.y + RIBBON_H / 2);
@@ -672,22 +730,18 @@ export function paintVeil(
  */
 export function paintCountIn(
   ctx: CanvasRenderingContext2D,
-  opts: {
-    palette: { txt: string; txt3: string; rating: { early: string } };
-    beats: number;
-    beat: number;
-    reducedMotion: boolean;
-    lessonName: string;
-    w: number;
-    h: number;
-    mono: string;
-    sans: string;
-  },
+  f: Pick<
+    LaneFrame,
+    "countIn" | "countInBeats" | "countInBeat" | "reducedMotion" | "lessonName" | "palette"
+  >,
+  W: number,
+  H: number,
 ): void {
-  const { palette: p, w: W, h: H } = opts;
-  const beats = Math.max(1, Math.round(opts.beats));
-  const done = Math.floor(opts.beat);
-  const frac = opts.beat - done;
+  if (!f.countIn) return;
+  const p = f.palette;
+  const beats = Math.max(1, Math.round(f.countInBeats));
+  const done = Math.floor(f.countInBeat);
+  const frac = f.countInBeat - done;
 
   const R = 13;
   const step = R * 2 + 22;
@@ -697,7 +751,7 @@ export function paintCountIn(
   for (let i = 0; i < beats; i++) {
     const current = i === done;
     // The current beat swells across its beat, unless motion is unwelcome.
-    const r = R * (current && !opts.reducedMotion ? 1 + (1 - frac) * 0.18 : 1);
+    const r = R * (current && !f.reducedMotion ? 1 + (1 - frac) * 0.18 : 1);
     ctx.beginPath();
     ctx.arc(cx + i * step, cy, r, 0, Math.PI * 2);
     if (i <= done) {
@@ -715,10 +769,10 @@ export function paintCountIn(
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = p.txt;
-  ctx.font = `500 12px ${opts.sans}`;
-  ctx.fillText(opts.lessonName, W / 2, cy + R + 26);
+  ctx.font = `500 12px ${SANS}`;
+  ctx.fillText(f.lessonName, W / 2, cy + R + 26);
   ctx.fillStyle = p.txt3;
-  ctx.font = `500 8.5px ${opts.mono}`;
+  ctx.font = `500 8.5px ${MONO}`;
   ctx.fillText("ESC TO STOP", W / 2, cy + R + 46);
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";

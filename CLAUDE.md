@@ -4,9 +4,9 @@
 
 **`build_plan.html`** in this repo is the authoritative spec — open and read it before writing code. It contains the architecture, data models, code sketches, the Melodics design study, and the M0–M7 milestone roadmap with acceptance criteria.
 
-`PadTrainer.jsx` (if present) is a **behavior reference only** — a working React prototype of the transport, scoring, and pad view. Port its *logic* into TypeScript in `src/engine/`; do not copy its React specifics or add React to this project.
+`reference-prototype.jsx` (the plan calls it `PadTrainer.jsx`) is a **behavior reference only** — a working React prototype of the transport, scoring, and pad view. Port its *logic* into TypeScript in `src/engine/`; do not copy its React specifics or add React to this project.
 
-Note where the app has **deliberately diverged from the plan**: the plan's adaptive/Auto-BPM tempo ramp was removed — tempo is set by hand on the bar's slider. `adaptive.ts` now only tracks the lesson-clear streak. Don't reintroduce automatic tempo changes.
+Note where the app has **deliberately diverged from the plan**: the plan's adaptive/Auto-BPM tempo ramp was removed — tempo is set by hand on the bar's slider. All that is left of it is one rule, `clearsLesson` in `engine/advance.ts`: which run clears a lesson. Don't reintroduce automatic tempo changes.
 
 ## How to work
 
@@ -28,7 +28,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
 ## Conventions
 
 - Vue 3 Composition API with `<script setup lang="ts">`; Pinia for state; `@/` aliases `src/`.
-- Design tokens live in **two places that must stay in step**: `src/styles.css` (CSS custom properties, for the DOM) and `src/engine/theme.ts` (the same values as data, because canvas can't read custom properties). Change one, change the other. Don't introduce a new palette. These now supersede the palette in `build_plan.html`, which predates the trainer redesign.
+- Design tokens live in **two places that must stay in step**: `src/styles.css` (CSS custom properties, for the DOM) and `src/engine/theme.ts` (the same values as data, because canvas can't read custom properties). Change one, change the other. Don't introduce a new palette. These now supersede the palette in `build_plan.html`, which predates the trainer redesign. `theme.ts` carries **only what a canvas draws** — the window, the bar and the dialogs are the DOM's alone — while `styles.css` keeps the whole sheet, including the few a canvas alone reads (`--lane`, `--grid`, `--mini-off`, `--view-fill`, `--view-edge`, `--rate-late`), because a design handoff names a token by its CSS name.
+- **What every renderer does the same way is written once**, in `views/lane-geometry.ts`: sizing the canvas (`fitCanvas`), a note's rounded box (`fillRounded`), the count-in (`paintCountIn`), the two type stacks (`MONO`, `SANS`), `noteInk`, the grid, the holds, the ribbon. Each had been copied into each renderer and the copies had begun to differ — the sheet's sizing compared the canvas's integer width with a fractional one, so on a display scaled by 1.25 or 1.5 it reallocated its canvas on every frame at most window sizes (a Mac's 1 and 2 never showed it). A change to one of these is checked by drawing fixed frames through all four canvases and comparing them with what they drew before, pixel for pixel; no unit test sees a canvas.
 - Two themes, `dark` and `light`, swapped by `data-theme` on `<html>` from `settings.theme`. Light is one flat grey, so on-states **invert** to a dark chip and every field needs the `--outline` hairline — a lighter fill reads as nothing.
 - **Two colour languages, and a note wears exactly one.** The **instrument hues** name a lane or a pitch — *what* to hit. The **rating** colours name a result — *how well*. They share no value, so a dimmed target can never be misread as a judgement. `noteInk` (`src/views/lane-geometry.ts`) is the single place that decides, and every renderer goes through it. The switch is `resolved`, not which side of the playhead a note is on: a note sitting on the playhead has no result yet. During the count-in nothing is judged, so everything shows its tint.
 - Rating colors live in the palette: `PALETTE[theme].rating[r]` (`src/engine/theme.ts`). Renderers read that, never a hardcoded rating colour.
@@ -101,6 +102,14 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   worth knowing: in a lane whose notes are closer together than twice the
   grace, no strike can ever be wrong, which is right — "completely out of time"
   has to mean completely.
+  **In a pads lesson a hardware note no pad answers to is such a strike, on a
+  lane of its own** (`padLaneOf`, `engine/gm.ts`). A pads lesson's lanes are
+  pad indexes, 0 to 15, and note numbers start at 0 as well: handed to the
+  scorer under its own number, each of the sixteen lowest notes of the range
+  *was* a pad — note 12 struck on the beat was graded as the kick (reproduced,
+  3 in 3). An unmapped note is negative now, so it is nobody's lane and still
+  wrong, and its note-off closes the same lane. `noteOn` used to call this
+  case "a no-op"; it never was.
 - **The run takes strikes from one loose window before its first beat**
   (`inRun`, `engine/scoring.ts`), judged on the strike's own time. Nothing is
   judged in the count-in — but the count-in, for a strike, ends where the
@@ -148,26 +157,41 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   `MAX_ATTEMPTS` runs, so a passing run would eventually fall out of it and
   the step would quietly re-lock. `courseProgress` keeps the best
   *qualifying* run per step, and it only goes up.
-  **Qualifying means the lesson's own tempo or faster** (`qualifies`, the same
-  rule `AdvanceTracker` uses) — the user's decision. A slower run is recorded
+  **Qualifying means the lesson's own tempo or faster** (`qualifies`, which
+  `clearsLesson` asks of a run too) — the user's decision. A slower run is recorded
   in history like any other and says `PASSES COUNT AT <bpm> BPM` rather than
   a bare "try again", because the fix is different.
   **The mark is judged on the number shown** (`passes`): the summary rounds, so
   79.6% reads `80`, and refusing it beside a mark of 80 would have the screen
   arguing with itself.
+  **So is the tempo** (`shownTempo`, a tenth of a BPM, which is what the bar
+  reads and what `qualifies` compares). Ableton Link carries tempo as whole
+  microseconds a beat, so Live at 78 BPM reaches a peer as 77.99998: the bar
+  said `78.0`, the run was compared at 77.99998, and a clean run at the
+  lesson's own tempo neither cleared the lesson nor passed the step — at any
+  tempo that does not divide sixty million, which is most of them (reproduced
+  with a faked session: `Run complete — 97%` before, `Lesson cleared at 97%`
+  after). The follower's 0.01 BPM deadband hid it whenever the trainer was
+  already at the lesson's tempo, so it showed only when Live's tempo was set
+  *after* the lesson was opened. The summary's tempo is the bar's too, where
+  it used to round to a whole number and could name a tempo the run was then
+  told it had not reached.
   **Nothing is locked; 80% only marks a section complete** — the user's
   rule. The first version opened steps one at a time behind the one before;
   they asked to move between sections freely, so `StepState` is `passed |
   todo` and there is no locked state anywhere. The song's order decides one
   thing only: the **suggestion** (`suggestedStep`), the first section not yet
   complete — ringed in amber, and what the main buttons offer. Don't bring
-  gating back without asking.
+  gating back without asking. The mark is `PASS_MARK`, and every `80` the
+  screens show is `PASS_PERCENT` read off it — the captions, and the tick on
+  the picker's best bar — where each had been typed in by hand.
   **Opening a song puts its section picker up first** (`SongLightbox`, the
   user's rule): the trainer loads the suggested section behind it, any row
   plays its section, `PLAY <suggestion>` plays that one, `✕ LESSONS` goes
-  home. It comes down when a run starts any way at all — a row, Space, START
-  behind it — because `watch(playing)` clears `songMenu`; and when the view
-  leaves the trainer. **Handoff 14 (11m) made it a list**: one 38px row per
+  home. It comes down when a run starts any way at all — a row, Space, the
+  four-corner gesture — because `watch(playing)` clears `songMenu`; and when
+  the view leaves the trainer. (The bar's START is under the scrim and cannot
+  be clicked while the picker is up.) **Handoff 14 (11m) made it a list**: one 38px row per
   part — chip, length, best bar with the amber 80% tick, score, status, play
   mark — and the full song under its own rule, because five tiles already
   filled the width and rows hold eight or ten without shrinking. The summary
@@ -416,7 +440,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   crate stays lowercase `melodable`. A *bundled* build takes its name from
   `productName` and was always right — if a built app still shows the old one,
   that is the LaunchServices cache, not the bundle.
-- **App icons**: `npm run icons` renders the PNGs full-bleed for Windows/Linux and builds `icon.icns` inset to Apple's grid (824 of 1024). macOS needs that inset or the icon renders visibly larger than every other app in the Dock; the other platforms don't. In `tauri dev` on macOS there is no `.app`, so the Dock icon comes from the icns embedded into the binary by `generate_context!` — `src-tauri/build.rs` carries a `rerun-if-changed=icons` because tauri-build doesn't emit one, and without it an icon change never recompiles and the old artwork stays baked in.
+- **App icons**: `npm run icons` renders the PNGs full-bleed for Windows/Linux and builds `icon.icns` inset to Apple's grid (824 of 1024). macOS needs that inset or the icon renders visibly larger than every other app in the Dock; the other platforms don't. In `tauri dev` on macOS there is no `.app`, so the Dock icon comes from the icns embedded into the binary by `generate_context!` — `src-tauri/build.rs` carries a `rerun-if-changed=icons` because tauri-build doesn't emit one, and without it an icon change never recompiles and the old artwork stays baked in. **`icon.ico` is not written by the script**: it is rebuilt from the same master with `tauri icon` into a scratch folder (the script's header has the command), taking that one file. **Never run `tauri icon` over `src-tauri/icons`** — its icns is full-bleed. The set it once left there (`Square*Logo.png`, `StoreLogo.png`, `icon.png`) and the root `app-icon.png` were the M0 pad-grid artwork, read by nothing (Tauri's own docs call the Store logos unused, and `icon.png` is only a fallback for a config that lists no PNG), and the README still told you to regenerate from them; they are gone.
 - **The run-history chart fills its axis at any count.** `stepFor` divides the
   number of attempts, not `MAX_ATTEMPTS`: six runs span the same width as
   twenty-eight, oldest at the left and this run hard right. It used to divide
@@ -886,6 +910,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   before. **The MIDI monitor and the import sheet still say `D#`**
   (`noteName`), deliberately: they show what a device or a file sent, before
   there is a key to read it in.
+  **A pads lesson has no such names, and `pitchNames` is empty for one.** It
+  was not: it asked `commonSpellings` for the writing of lanes nobody had
+  spelt, which throws on the second note of a lane — inside the render that
+  puts the summary up. So the end of *every* pads run lost a render: the
+  summary came up on the next one, but the toast, and the title after a
+  lesson cleared, could be left as they were. It shipped with the spelling
+  work and nothing caught it, because every check of that work was on a piano
+  lesson. **A change to anything the summary, the picker or home reads is
+  checked on a pads lesson played to its end as well.**
 - **The `KEY` chip is the design's read-out with a way into the list added.**
   Handoff 11 §1.5 draws a plain `.field`: `gap: 5px`, `0 7px` padding, `KEY` in
   `--txt3` beside the key in `--txt`, 68.4px wide — measured off the frame. Ours
@@ -1520,7 +1553,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   like — click silent if the flag was false whatever its level, guide silent
   always. That costs a returning player a guide level they never actually
   used, which is the price of not surprising them with sound.
-- **Home-bar-only controls**: the instrument switch, the Ableton Link toggle, the import button and the **MIDI device chip**. All four are decisions made *before* a run — what to play, what is plugged in, what is in the library — and the trainer bar is the one that is tight for width. Link stays joined once you start; there is simply no toggle mid-run, and the device is the same. The chip was the last one still drawn in both bars, which the Link toggle's own comment had already argued against. The connection is untouched by the move: it lives in Tauri state (invariant 5) and the port stays open across the screen change. Its LED goes with it, so **the trainer no longer reports whether a device is connected** — a run you can hear is the same fact, and the monitor is there for the detail. `openMenu` is cleared on any view change, because half the bar's menus belong to one screen and the flag also lifts the bar and suppresses every tooltip while it is set.
+- **Home-bar-only controls**: the instrument switch, the Ableton Link toggle, the import button and the **MIDI device chip**. All four are decisions made *before* a run — what to play, what is plugged in, what is in the library — and the trainer bar is the one that is tight for width. Link stays joined once you start; there is simply no toggle mid-run, and the device is the same. The chip was the last one still drawn in both bars, which the Link toggle's own comment had already argued against. The connection is untouched by the move: it lives in Tauri state (invariant 5) and the port stays open across the screen change. Its LED goes with it, so **the trainer no longer reports whether a device is connected** — a run you can hear is the same fact, and the monitor is there for the detail. `openMenu` is cleared on any view change, because half the bar's menus belong to one screen and the flag also lifts the bar and suppresses every tooltip while it is set. **The instrument on screen is the current lesson's** (`lessons.current.instrument`) and is kept nowhere else: the switch selects the first lesson of the other kind. A `settings.instrument` ref used to mirror it, kept in step by a watcher on the lesson — a second copy of one fact with nothing of its own to say, and it is gone.
 - **The MIDI device is remembered by name and reopened at launch.**
   `settings.midiDevice` holds the port picked from the menu — by name, since
   an index is only a position in today's list. `portToOpen`
@@ -1541,7 +1574,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   says Drum mode then reports on the DAW port, channel 10 — so the user's
   pads went silent in Melodable whenever Ableton was running, while the keys
   (which stay on the MIDI port) worked. Only **note on/off on channel 10**
-  from it reaches the trainer (`isDrumPadNote`): the rest of that port is the
+  from it reaches the trainer (`reachesTrainer`): the rest of that port is the
   control-surface conversation (encoders, session pads, buttons), which would
   arrive as wrong notes. **The monitor shows the port whole**, each row marked
   with a green ring rather than the amber dot, and a notice row says whether
@@ -1768,7 +1801,12 @@ thing measured is the gap between click and strike. **Taps are fed
 `rawHitTime`, not `hardwareHitTime`** — applying the offset under test would
 report only its residual. `settings.latencyMs` is then subtracted from every
 *hardware* strike; a mouse click or a computer key carries no offset, having no
-rig to cancel.
+rig to cancel. **The test's click has an output of its own** (`Output`,
+`CALIBRATION_LEVEL` in `engine/audio.ts`), which no fader reaches. It went out
+through the metronome's bus, and that fader at zero is the only switch the
+run's click has — so anyone taking the beat from their DAW ran the tap test
+in silence, rings counting and no click (measured at the speakers: nothing
+with the fader at zero, the same level as at 90 now).
 
 **Persistence.** Settings, last lesson and per-lesson history already persisted;
 M7 added `latencyMs` and, the real gap, **imported clips**. They used to live
@@ -1791,11 +1829,12 @@ hydrate: the words a setting can be, a key that is a key, fader levels inside
 0..1. `JSON.stringify` writes `NaN` as `null`, which is how a bad number
 survives a round trip looking like data.
 
-The plan's "streaks, a session log" were **not** built. `AdvanceTracker` resets
-every `play()` and clears at a streak of one, so persisting it would persist a
-number that is always zero; a session log nothing reads is dead weight. Say so
-rather than building either — and if a streak is wanted, it needs a reason to
-exist first.
+The plan's "streaks, a session log" were **not** built. One strong run at the
+lesson's own tempo clears it (`clearsLesson`, 90%), so there is no streak to
+keep: the class that counted one was reset on every `play()` and held a number
+that was always zero, and is now that plain rule. A session log nothing reads
+is dead weight. Say so rather than building either — and if a streak is
+wanted, it needs a reason to exist first.
 
 **Focus and motion.** `styles.css` now carries one global `:focus-visible` rule,
 because per-component rings meant the dialogs' buttons had none. `useFocusTrap`
@@ -1803,6 +1842,12 @@ keeps Tab inside a modal — `aria-modal` marks the page behind inert for a
 screen reader and does *nothing* to the Tab key. Both dialogs take focus on open
 and hand it back on close. Reduced motion is one global `* { animation: none
 !important; transition: none !important; }`; don't repeat it per component.
+**A segment says whether it is the one chosen**: every button of a segmented
+control carries `aria-pressed`, and a menu's either-or rows are
+`menuitemradio` with `aria-checked`. Only the `on` class said it before, which
+is a colour. **Not done**: the run summary and the song picker are
+`aria-modal` dialogs that neither take focus nor trap it — Space has to go on
+starting a run from both, and that wants deciding with care, not in passing.
 
 **Packaging.** `docs/packaging.md` is the reference. Signing credentials come
 from environment/secrets only, never a checked-in file, and the release workflow

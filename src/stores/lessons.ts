@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import type { Lesson } from "@/engine/types";
-import type { StepHand } from "@/engine/hands";
+import { stepHandsFor, type StepHand } from "@/engine/hands";
 import { BUILTIN_LESSONS } from "@/data/lessons";
 import { usableImports } from "@/engine/library";
 import { applyEdit, usableEdits, type LessonEdit } from "@/engine/lesson-edit";
@@ -19,7 +19,6 @@ export const useLessons = defineStore("lessons", () => {
   const hydrated = ref(false);
 
   const current = computed(() => lessons.value[currentIndex.value] ?? lessons.value[0]);
-  const hasNext = computed(() => currentIndex.value < lessons.value.length - 1);
 
   /**
    * Which hand the current lesson is being played with: one, when it is a song
@@ -59,6 +58,17 @@ export const useLessons = defineStore("lessons", () => {
       return current.value;
     }
     return null;
+  }
+
+  /**
+   * The steps a song part is learned in, by lesson id: right hand, left hand
+   * and both for a piano part with notes in both hands (handoff 15), both
+   * alone for everything else. Read off the lesson, so it follows an edit or
+   * an import.
+   */
+  function stepHandsOf(id: string): StepHand[] {
+    const l = lessons.value.find((x) => x.id === id);
+    return l ? stepHandsFor(l) : ["BOTH"];
   }
 
   /** The imported clips, in the order they were added — what gets persisted. */
@@ -140,10 +150,10 @@ export const useLessons = defineStore("lessons", () => {
     currentIndex,
     current,
     hand,
-    hasNext,
     selectIndex,
     selectId,
     advance,
+    stepHandsOf,
     addLesson,
     editLesson,
   };

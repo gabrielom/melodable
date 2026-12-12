@@ -3,8 +3,8 @@
  * handoff 14 as 11i).
  *
  * Kept out of the component because it is arithmetic with real edge cases —
- * the first-ever run, a second attempt, a full forty — and those are worth
- * pinning in a test rather than eyeballing on screen once.
+ * the first-ever run, a second attempt, a full twenty-eight — and those are
+ * worth pinning in a test rather than eyeballing on screen once.
  *
  * Everything here is in the chart's own coordinate space, not the screen's.
  * Since handoff 14 that space is exactly the sheet's content width, 620 units
@@ -119,8 +119,8 @@ export interface HistoryChart {
   first: HistoryPoint | null;
   current: HistoryPoint | null;
   /**
-   * The highest-scoring attempt, earliest on a tie — the one the BEST flag
-   * names when it is hovered. Null when there is nothing to compare.
+   * The highest-scoring attempt, earliest on a tie — the one the BEST badge
+   * stands on. Null when there is nothing to compare.
    */
   bestIndex: number | null;
   gridlines: Array<{ value: number; y: number }>;

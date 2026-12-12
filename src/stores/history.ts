@@ -4,7 +4,7 @@ import { usableHistory } from "@/engine/library";
 import { persistGet, persistSet } from "./persist";
 
 /**
- * Practice history: what you scored, per lesson, across sittings.
+ * Practice history: what you scored, per exercise, across sittings.
  *
  * The end-of-run summary asks "am I getting better", and that question needs
  * more than one run to answer — so this is the first thing in the app that has
@@ -13,8 +13,13 @@ import { persistGet, persistSet } from "./persist";
  *
  * Only the accuracies are kept, oldest first. Not timestamps, not tempos, not
  * per-lane figures: the chart draws a sequence of numbers and nothing else
- * reads this yet. The rest of M7's session log can come when something needs
- * it.
+ * reads this.
+ *
+ * **The key is the exercise, which is not always the lesson** (`stepKey`): a
+ * lesson's own id for a run with both hands, `id#R` or `id#L` for one hand of
+ * a song part. A right hand alone and both hands together are different
+ * exercises, and one chart mixing them would climb and fall with whichever
+ * was played last.
  */
 
 /**
@@ -34,9 +39,8 @@ export const MAX_ATTEMPTS = 28;
 type History = Record<string, number[]>;
 
 export const useHistory = defineStore("history", () => {
-  /** Accuracies 0..1, oldest first, per lesson id. */
+  /** Accuracies 0..1, oldest first, per step key. */
   const byLesson = ref<History>({});
-  const hydrated = ref(false);
 
   void persistGet<unknown>("history").then((stored) => {
     // Checked, not trusted (`usableHistory`). A run recorded before the store
@@ -48,26 +52,25 @@ export const useHistory = defineStore("history", () => {
       merged[id] = [...(saved[id] ?? []), ...live].slice(-MAX_ATTEMPTS);
     }
     byLesson.value = merged;
-    hydrated.value = true;
   });
 
-  /** Every attempt at a lesson, oldest first. Empty before the first run. */
-  function attempts(lessonId: string): readonly number[] {
-    return byLesson.value[lessonId] ?? [];
+  /** Every attempt at an exercise, oldest first. Empty before the first run. */
+  function attempts(key: string): readonly number[] {
+    return byLesson.value[key] ?? [];
   }
 
-  /** Best accuracy so far, or null if the lesson has never been run. */
-  function best(lessonId: string): number | null {
-    const runs = attempts(lessonId);
+  /** Best accuracy so far, or null if it has never been run. */
+  function best(key: string): number | null {
+    const runs = attempts(key);
     return runs.length ? Math.max(...runs) : null;
   }
 
   /** Add a finished run. Read it back through `attempts`. */
-  function record(lessonId: string, accuracy: number): void {
-    const next = [...attempts(lessonId), accuracy].slice(-MAX_ATTEMPTS);
-    byLesson.value = { ...byLesson.value, [lessonId]: next };
+  function record(key: string, accuracy: number): void {
+    const next = [...attempts(key), accuracy].slice(-MAX_ATTEMPTS);
+    byLesson.value = { ...byLesson.value, [key]: next };
     void persistSet("history", byLesson.value);
   }
 
-  return { byLesson, hydrated, attempts, best, record };
+  return { byLesson, attempts, best, record };
 });

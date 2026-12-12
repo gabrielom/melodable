@@ -58,9 +58,12 @@ import {
   type SignatureMark,
 } from "@/engine/notation";
 import {
+  MONO,
   RIBBON_H,
   type RibbonHits,
+  SANS,
   WRONG_DOT_R,
+  fitCanvas,
   gridBeatRange,
   paintRibbon,
   ribbonBarAt,
@@ -293,8 +296,6 @@ const DEGREE_GAP = 4;
  */
 const DEGREE_LEAST: DegreeSetting = { size: 9, gap: 2 };
 
-const SANS = '"Geist", ui-sans-serif, system-ui, sans-serif';
-const MONO = '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const MUSIC = '"Noto Music", serif';
 
 /** A notehead on the canvas, and the instance that inks it. */
@@ -423,13 +424,7 @@ export class SheetStaff implements LaneRenderer {
   }
 
   resize(): void {
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(this.el.clientWidth));
-    const h = Math.max(1, Math.round(this.el.clientHeight));
-    if (this.el.width !== w * dpr || this.el.height !== h * dpr) {
-      this.el.width = w * dpr;
-      this.el.height = h * dpr;
-    }
+    const dpr = fitCanvas(this.el);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -540,19 +535,7 @@ export class SheetStaff implements LaneRenderer {
         : sys.bottom - sys.top + PLAYHEAD_OVERHANG * 2,
     );
 
-    if (f.countIn) {
-      paintCountIn(ctx, {
-        palette: p,
-        beats: f.countInBeats,
-        beat: f.countInBeat,
-        reducedMotion: f.reducedMotion,
-        lessonName: f.lessonName,
-        w: W,
-        h: H,
-        mono: MONO,
-        sans: SANS,
-      });
-    }
+    paintCountIn(ctx, f, W, H);
   }
 
   /**

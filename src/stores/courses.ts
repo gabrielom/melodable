@@ -22,7 +22,6 @@ export const useCourses = defineStore("courses", () => {
   const lessons = useLessons();
   const courses = ref<Course[]>([]);
   const progress = ref<Record<string, CourseProgress>>({});
-  const hydrated = ref(false);
 
   // A song names lessons by id, and an imported lesson is not in the library
   // until the lessons store has read it back — so this waits for that, or it
@@ -42,7 +41,6 @@ export const useCourses = defineStore("courses", () => {
             ...courses.value,
           ];
           progress.value = { ...usableProgress(savedProgress), ...progress.value };
-          hydrated.value = true;
         },
       );
     },
@@ -134,7 +132,6 @@ export const useCourses = defineStore("courses", () => {
   return {
     courses,
     progress,
-    hydrated,
     courseOf,
     progressOf,
     members,

@@ -1,12 +1,14 @@
 /**
- * Shared contract between the trainer and its two falling-note renderers.
+ * Shared contract between the trainer and its renderers: the pad lanes, the
+ * piano roll and the staff.
  *
- * "One engine, two views" (invariant 4): the pads and piano views differ only
- * in a renderer and a pitch→lane mapping. Both renderers take the same frame
- * — a snapshot of the transport clock and the scorer's live instances — and
- * each reads the fields relevant to its layout (`padLanes` for pads,
- * `lowNote`/`highNote` for piano). The trainer builds one frame per rAF tick
- * and hands it to whichever renderer matches `lesson.instrument`.
+ * "One engine, two views" (invariant 4): the views differ only in a renderer
+ * and a pitch→position mapping. Every renderer takes the same frame — a
+ * snapshot of the transport clock and the scorer's live instances — and each
+ * reads the fields relevant to its layout (`padLanes` for pads,
+ * `lowNote`/`highNote` for the roll, `staves` and `score` for the staff).
+ * The trainer builds one frame per rAF tick and hands it to whichever
+ * renderer the lesson and the view mode ask for.
  */
 
 import type { NoteInstance } from "@/engine/scoring";
@@ -87,9 +89,10 @@ export interface LaneFrame {
   chords: readonly (Chord | null)[];
 
   /**
-   * Strikes that hit nothing, still fading. Drawn at the playhead on the row
-   * of what was actually played — so a lane the lesson never uses has nowhere
-   * to put one, and the falling views simply do not draw it. Sheet always
+   * Strikes that hit nothing, this run's. Each is a dot left in the timeline
+   * where it was struck, on the row of what was actually played, scrolling
+   * away with the music — so a lane the view cannot show has nowhere to put
+   * one, and the pad lanes and the roll simply do not draw it. Sheet always
    * can: notation has a place for every pitch.
    */
   wrongMarks: readonly WrongMark[];

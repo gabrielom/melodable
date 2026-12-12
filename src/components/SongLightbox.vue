@@ -27,7 +27,14 @@
  */
 import { computed, ref, watch } from "vue";
 import type { InstrumentType } from "@/engine/types";
-import { pointsToGo, type HandStep, type SongState, type Step } from "@/engine/course";
+import {
+  PASS_PERCENT,
+  pointsToGo,
+  sentenceCase,
+  type HandStep,
+  type SongState,
+  type Step,
+} from "@/engine/course";
 import { HAND_TITLE, stepName, type StepHand } from "@/engine/hands";
 import { useSheetFit } from "@/composables/useSheetFit";
 
@@ -152,12 +159,8 @@ const paneHead = computed(() => {
 /** "R", "L", "BOTH" — the chips in the parts pane. */
 const chipText = (hand: StepHand) => (hand === "BOTH" ? "BOTH" : hand);
 
-/** "PART B" → "Part B", "FULL SONG" → "Full song". */
-const sentence = (label: string) =>
-  label
-    .split(" ")
-    .map((w, i) => (w.length === 1 ? w : i === 0 ? w[0] + w.slice(1).toLowerCase() : w.toLowerCase()))
-    .join(" ");
+/** Where the amber tick stands on a best bar: at the mark. */
+const tickLeft = `${PASS_PERCENT}%`;
 </script>
 
 <template>
@@ -180,7 +183,7 @@ const sentence = (label: string) =>
           <span class="lbl">LENGTH</span>
           <span class="bestlbl">
             <span class="lbl">BEST AT FULL TEMPO</span>
-            <span class="key"><i /><span class="lbl">80% AT FULL TEMPO COMPLETES A PART</span></span>
+            <span class="key"><i /><span class="lbl">{{ PASS_PERCENT }}% AT FULL TEMPO COMPLETES A PART</span></span>
           </span>
           <span />
           <span class="lbl">STATUS</span>
@@ -193,7 +196,7 @@ const sentence = (label: string) =>
             <button
               class="cols row"
               :class="[r.step.state, { next: r.next }]"
-              :aria-label="`Play ${sentence(r.step.label)}`"
+              :aria-label="`Play ${sentenceCase(r.step.label)}`"
               @click="emit('step', r.step.lessonId, 'BOTH')"
             >
               <span class="chip">{{ r.step.state === "passed" ? "✓ " : "" }}{{ r.step.label }}</span>
@@ -217,7 +220,7 @@ const sentence = (label: string) =>
             <button
               class="cols row full"
               :class="[full.step.state, { next: full.next }]"
-              :aria-label="`Play ${sentence(full.step.label)}`"
+              :aria-label="`Play ${sentenceCase(full.step.label)}`"
               @click="emit('step', full.step.lessonId, 'BOTH')"
             >
               <span class="chip">{{ full.step.state === "passed" ? "✓ " : "" }}{{ full.step.label }}</span>
@@ -253,7 +256,7 @@ const sentence = (label: string) =>
                 class="pgrid prow"
                 :class="{ chosen: r.index === chosen }"
                 :aria-pressed="r.index === chosen"
-                :aria-label="`Show the steps of ${sentence(r.step.label)}`"
+                :aria-label="`Show the steps of ${sentenceCase(r.step.label)}`"
                 @click="chosen = r.index"
               >
                 <span class="chip" :class="[r.step.state, { next: r.next }]">
@@ -279,7 +282,7 @@ const sentence = (label: string) =>
                 class="pgrid prow"
                 :class="{ chosen: full.index === chosen }"
                 :aria-pressed="full.index === chosen"
-                :aria-label="`Show ${sentence(full.step.label)}`"
+                :aria-label="`Show ${sentenceCase(full.step.label)}`"
                 @click="chosen = full.index"
               >
                 <span class="chip" :class="[full.step.state, { next: full.next }]">
@@ -300,7 +303,7 @@ const sentence = (label: string) =>
         <div class="steps">
           <div class="shead">
             <span class="lbl">{{ paneHead }}</span>
-            <span class="key"><i /><span class="lbl">80% AT FULL TEMPO PASSES A STEP</span></span>
+            <span class="key"><i /><span class="lbl">{{ PASS_PERCENT }}% AT FULL TEMPO PASSES A STEP</span></span>
           </div>
           <div class="cards">
             <button
@@ -308,7 +311,7 @@ const sentence = (label: string) =>
               :key="c.hs.key"
               class="card"
               :class="[c.hs.state, { next: c.next }]"
-              :aria-label="`Play ${sentence(chosenRow.step.label)}, ${c.title.toLowerCase()}`"
+              :aria-label="`Play ${sentenceCase(chosenRow.step.label)}, ${c.title.toLowerCase()}`"
               @click="emit('step', chosenRow.step.lessonId, c.hs.hand)"
             >
               <span class="crow">
@@ -462,7 +465,7 @@ const sentence = (label: string) =>
 .row.passed .best .fill { background: var(--mark); }
 .best .tick {
   position: absolute;
-  left: calc(80% - 1px);
+  left: calc(v-bind(tickLeft) - 1px);
   top: -3px;
   width: 2px;
   height: 10px;

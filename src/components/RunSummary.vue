@@ -37,7 +37,7 @@ import {
   tipAt,
   yOf,
 } from "@/components/run-history";
-import { handToPlay, type StepReport } from "@/engine/course";
+import { handToPlay, sentenceCase, type StepReport } from "@/engine/course";
 import { HAND_NAME, HAND_TITLE, stepName, type StepHand } from "@/engine/hands";
 import SongProgress from "@/components/SongProgress.vue";
 import { useSheetFit } from "@/composables/useSheetFit";
@@ -199,16 +199,6 @@ const bestBadge = computed(() => {
 
 // ------------------------------------------------------------------- song
 
-/**
- * "PART B" → "Part B", "FULL SONG" → "Full song": the lesson line is in
- * sentence case, and a part's letter is a name, so it keeps its capital.
- */
-const sentence = (label: string) =>
-  label
-    .split(" ")
-    .map((w, i) => (w.length === 1 ? w : i === 0 ? w[0] + w.slice(1).toLowerCase() : w.toLowerCase()))
-    .join(" ");
-
 const song = computed(() => props.step ?? null);
 
 /**
@@ -224,7 +214,8 @@ const title = computed(() => {
 const heading = computed(() => {
   const s = song.value;
   if (!s) return props.lessonName;
-  const part = `${s.courseName} · ${sentence(s.label)}`;
+  // The lesson line is in sentence case: "Part B", "Full song".
+  const part = `${s.courseName} · ${sentenceCase(s.label)}`;
   return s.handed && s.hand !== "BOTH" ? `${part} · ${HAND_TITLE[s.hand]}` : part;
 });
 

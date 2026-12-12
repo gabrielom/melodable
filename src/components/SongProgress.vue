@@ -11,7 +11,7 @@
  * three states.
  */
 import { computed } from "vue";
-import { pointsToGo, type Step } from "@/engine/course";
+import { PASS_PERCENT, pointsToGo, sentenceCase, type Step } from "@/engine/course";
 
 const props = defineProps<{
   steps: readonly Step[];
@@ -25,13 +25,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ (e: "step", lessonId: string): void }>();
-
-/** "PART B" → "Part B", "FULL SONG" → "Full song". */
-const sentence = (label: string) =>
-  label
-    .split(" ")
-    .map((w, i) => (w.length === 1 ? w : i === 0 ? w[0] + w.slice(1).toLowerCase() : w.toLowerCase()))
-    .join(" ");
 
 /**
  * The track runs centre to centre; the fill from the first centre to the
@@ -60,7 +53,7 @@ function status(t: Step, i: number): Status {
   <div class="song">
     <div class="shead">
       <span class="ttl">SONG PROGRESS</span>
-      <span class="key"><i />80% AT FULL TEMPO COMPLETES A PART</span>
+      <span class="key"><i />{{ PASS_PERCENT }}% AT FULL TEMPO COMPLETES A PART</span>
       <b class="count num">{{ passedCount }} / {{ steps.length }}</b>
     </div>
     <div class="stepper" :style="{ gridTemplateColumns: `repeat(${steps.length}, 1fr)` }">
@@ -71,7 +64,7 @@ function status(t: Step, i: number): Status {
         :key="t.lessonId"
         class="node"
         :class="[t.state, { next: i === suggested }]"
-        :aria-label="`Play ${sentence(t.label)}`"
+        :aria-label="`Play ${sentenceCase(t.label)}`"
         @click="emit('step', t.lessonId)"
       >
         <span class="dot">{{ t.state === "passed" ? "✓" : "" }}</span>

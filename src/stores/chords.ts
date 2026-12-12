@@ -28,7 +28,6 @@ type Overrides = Record<string, Record<number, number>>;
 
 export const useChords = defineStore("chords", () => {
   const byLesson = ref<Overrides>({});
-  const hydrated = ref(false);
 
   void persistGet<unknown>("chordOverrides").then((stored) => {
     // Checked, not trusted (`usableChordOverrides`): a degree that is not one
@@ -41,16 +40,9 @@ export const useChords = defineStore("chords", () => {
       merged[id] = { ...(saved[id] ?? {}), ...live };
     }
     byLesson.value = merged;
-    hydrated.value = true;
   });
 
-  /** The degree set by hand for a bar, or null where the ribbon derives it. */
-  function overrideFor(lessonId: string, bar: number): number | null {
-    const d = byLesson.value[lessonId]?.[bar];
-    return typeof d === "number" && d >= 1 && d <= 7 ? d : null;
-  }
-
-  /** Every override a lesson carries, for the renderer to mark. */
+  /** Every bar of a lesson named by hand, by bar. Empty where all are derived. */
   function forLesson(lessonId: string): Readonly<Record<number, number>> {
     return byLesson.value[lessonId] ?? {};
   }
@@ -69,14 +61,5 @@ export const useChords = defineStore("chords", () => {
     void persistSet("chordOverrides", byLesson.value);
   }
 
-  /** Hand a whole lesson back to the derivation. */
-  function clearLesson(lessonId: string): void {
-    if (!byLesson.value[lessonId]) return;
-    const next = { ...byLesson.value };
-    delete next[lessonId];
-    byLesson.value = next;
-    void persistSet("chordOverrides", byLesson.value);
-  }
-
-  return { byLesson, hydrated, overrideFor, forLesson, setOverride, clearLesson };
+  return { byLesson, forLesson, setOverride };
 });

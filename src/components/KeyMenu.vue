@@ -55,8 +55,8 @@ const marks = (f: number) => (f === 0 ? "—" : `${Math.abs(f)} ${f > 0 ? "♯" 
    bar opens. */
 .menu {
   z-index: 40;
-  /* What the trainer's menu has always rendered at: the bar's shared `.menu`
-     width, which outranks its own narrower `.key-menu` rule on source order. */
+  /* The bar's own menu width. Fifteen signatures and `AUTO` is a long list to
+     hang off a 34px bar, so it scrolls. */
   width: 200px;
   max-height: 268px;
   overflow-y: auto;

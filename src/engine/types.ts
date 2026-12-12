@@ -1,7 +1,7 @@
 /**
  * Core data models. These are deliberately framework-agnostic: the engine
- * (transport, scoring, adaptive difficulty, lesson import) must not import Vue.
- * Pads and Piano differ only in a renderer and a pitch -> position mapping.
+ * (transport, scoring, the score for the staff, lesson import) must not import
+ * Vue. Pads and Piano differ only in a renderer and a pitch -> position mapping.
  */
 
 export type InstrumentType = "pads" | "piano";
@@ -56,7 +56,8 @@ export interface Lesson {
   id: string;
   name: string;
   instrument: InstrumentType;
-  bpm: number; // suggested starting tempo
+  /** The lesson's own tempo: where a run starts, and what a pass is judged at. */
+  bpm: number;
   bars: number; // pattern length in bars
   beatsPerBar: number; // e.g. 4
   /**
@@ -154,6 +155,21 @@ export const WRONG_GRACE = 0.25;
  */
 export const TEMPO_MIN = 40;
 export const TEMPO_MAX = 240;
+
+/**
+ * A tempo as the bar shows it: to a tenth of a BPM.
+ *
+ * It is also the tempo a run is **judged to have been played at**
+ * (`qualifies`), for the reason a pass is judged on the percentage shown: the
+ * screen must not argue with itself. Ableton Link sends tempo as a whole
+ * number of microseconds a beat, so Live at 78 BPM reaches every peer as
+ * 77.99998. The bar read 78.0, the run was compared at 77.99998, and a clean
+ * run at the lesson's own tempo did not clear it — at any tempo that does not
+ * divide sixty million, which is most of them.
+ */
+export function shownTempo(bpm: number): number {
+  return Math.round(bpm * 10) / 10;
+}
 
 /**
  * Score weight per rating. `early` and `late` carry what the old single loose

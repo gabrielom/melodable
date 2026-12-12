@@ -14,6 +14,7 @@
 
 import type { TargetNote } from "@/engine/scoring";
 import type { VisibleWindow } from "@/views/lane-frame";
+import { SEPARATOR_INK, fitCanvas } from "@/views/lane-geometry";
 import { hueOf, RADIUS, type Palette, type Theme } from "@/engine/theme";
 import type { InstrumentType, Rating } from "@/engine/types";
 
@@ -22,8 +23,6 @@ export interface OverviewFrame {
   instrument: InstrumentType;
   /** Lanes in display order (pads); ignored for piano. */
   padLanes: number[];
-  lowNote: number;
-  highNote: number;
   /** Length of one repeat, in beats. */
   loopBeats: number;
   /** How many times the pattern plays in the run. */
@@ -92,9 +91,6 @@ export function rowTop(row: number, rows: number, height: number): number {
 export const LOOP_GRIP = 7;
 /** The region's own rule, drawn over the dots. */
 const LOOP_EDGE_W = 1.5;
-
-/** Downbeat tick ink — the same values the lane's separators use. */
-const TICK_INK = { dark: "#ffffff1f", light: "#00000026" } as const;
 
 /**
  * The span of the run the viewport rectangle covers, as a `[from, to]` beat
@@ -165,14 +161,7 @@ export class Overview {
   }
 
   resize(): void {
-    const { clientWidth, clientHeight } = this.canvas;
-    this.dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(clientWidth * this.dpr));
-    const h = Math.max(1, Math.round(clientHeight * this.dpr));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
+    this.dpr = fitCanvas(this.canvas);
   }
 
   draw(f: OverviewFrame): void {
@@ -203,7 +192,8 @@ export class Overview {
     const bars = Math.ceil(run / bpb);
     // Thin out when a bar would be under ~3px, so the strip can't become hatching.
     const stride = Math.max(1, Math.ceil(bars / (W / 3)));
-    ctx.fillStyle = TICK_INK[f.theme];
+    // The lane's own separator ink: the strip is a miniature of it.
+    ctx.fillStyle = SEPARATOR_INK[f.theme];
     for (let b = stride; b < bars; b += stride) {
       ctx.fillRect(Math.round(xOf(b * bpb)), 0, 1, H);
     }
@@ -242,7 +232,7 @@ export class Overview {
       ctx.restore();
     }
 
-    this.dots(f, W, H, loop, repeats, xOf);
+    this.dots(f, H, loop, repeats, xOf);
 
     if (loopPx) {
       // Edged in the home screen's selected-card accent: the app already has
@@ -269,7 +259,6 @@ export class Overview {
    */
   private dots(
     f: OverviewFrame,
-    _W: number,
     H: number,
     loop: number,
     repeats: number,

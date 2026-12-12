@@ -24,12 +24,16 @@ Prerequisites beyond Rust and Node:
 - **Linux only**: `libwebkit2gtk-4.1-dev`, `libasound2-dev`, `pkg-config`,
   `patchelf`, `librsvg2-dev`.
 
-Building without Link at all — no CMake needed, and the chain icon hides
+Building without Link at all — no CMake needed, and the Link button hides
 itself:
 
 ```sh
-npm run tauri build -- --no-default-features
+npm run tauri build -- -- --no-default-features
 ```
+
+Both `--` are needed, as with `tauri dev`: the first gets the rest past npm,
+the second tells the Tauri CLI the flag is cargo's. With one, the CLI answers
+`unexpected argument '--no-default-features'`.
 
 ## Building for release
 

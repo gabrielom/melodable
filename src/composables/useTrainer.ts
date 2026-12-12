@@ -17,6 +17,7 @@ import { qualifies, stepKey, stepReport, type StepReport } from "@/engine/course
 import { handsOf, staffPlan, stepHandsFor, type StaffPlan, type StepHand } from "@/engine/hands";
 import { lessonKey } from "@/engine/lesson-edit";
 import type { HoldResult, LinkState, Rating } from "@/engine/types";
+import { shownTempo } from "@/engine/types";
 import {
   Transport,
   phaseDelta,
@@ -37,7 +38,7 @@ import {
   type TargetNote,
   type WeakLane,
 } from "@/engine/scoring";
-import { AdvanceTracker } from "@/engine/adaptive";
+import { clearsLesson } from "@/engine/advance";
 import { HostClock } from "@/engine/host-clock";
 import { noteToPad, PADS } from "@/engine/gm";
 import type { AudioEngine } from "@/engine/audio";
@@ -127,7 +128,7 @@ export function useTrainer(
   const playing = ref(false);
   const bpm = ref(lesson.value.bpm);
   /** Link tempos are fractional; the bar shows one decimal, as designed. */
-  const bpmLabel = computed(() => Math.round(bpm.value * 10) / 10);
+  const bpmLabel = computed(() => shownTempo(bpm.value));
   /**
    * Whether the guide part sounds — its fader being up, and nothing else.
    *
@@ -241,12 +242,6 @@ export function useTrainer(
   const targets = computed(() =>
     lessonTargets(lesson.value, laneOf, accompany.value, noteHands.value),
   );
-  /** The steps a song part has, for the summary's report — by lesson id. */
-  function handsOfLesson(id: string): StepHand[] {
-    const l = lessons.lessons.find((x) => x.id === id);
-    return l ? stepHandsFor(l) : ["BOTH"];
-  }
-
   /** The notes this run grades — every note, unless one hand is being learned. */
   const gradedCount = computed(() => targets.value.filter((t) => !t.accompaniment).length);
 
@@ -272,14 +267,15 @@ export function useTrainer(
   const PITCH_PAD = 3; // semitones of air either side of the lesson's own notes
   const LOWEST_KEY = 21; // A0
   const HIGHEST_KEY = 108; // C8
+  /** C3 to C6: what to frame when there is no note to frame. */
+  const EMPTY_RANGE = [48, 84] as const;
 
   const pianoRange = computed<[number, number]>(() => {
     const pitches = targets.value.map((t) => t.lane);
     let lo: number;
     let hi: number;
     if (pitches.length === 0) {
-      lo = settings.pianoLow;
-      hi = settings.pianoHigh;
+      [lo, hi] = EMPTY_RANGE;
     } else {
       lo = Math.min(...pitches) - PITCH_PAD;
       hi = Math.max(...pitches) + PITCH_PAD;
@@ -365,9 +361,15 @@ export function useTrainer(
    * Piano: what the key for each pitch the lesson uses is called — on the
    * keyboard, and under a lane in the summary. One name a key, so a black key
    * takes the way the lesson writes that note most (`commonSpellings`).
+   *
+   * Empty for pads, whose lanes are not pitches and are not spelt. Without
+   * that it asked for the writing of notes nobody had written, and threw —
+   * inside the render that puts the summary up, which every screen shares:
+   * the end of every pads run lost that render and whatever else was in it.
    */
   const pitchNames = computed(() => {
     const names = new Map<number, string>();
+    if (!isPiano.value) return names;
     for (const [pitch, written] of commonSpellings(targets.value, lessonSpelt.value)) {
       names.set(pitch, noteNameIn(pitch, keyFifths.value, written));
     }
@@ -539,7 +541,6 @@ export function useTrainer(
     totalLoops: totalLoops.value,
   });
   let scorer = new Scorer(targets.value);
-  const advanceTracker = new AdvanceTracker();
 
   let renderer: LaneRenderer | null = null;
   let overview: Overview | null = null;
@@ -785,8 +786,6 @@ export function useTrainer(
       targets: targets.value,
       instrument: lesson.value.instrument,
       padLanes: lanes.value,
-      lowNote: pianoRange.value[0],
-      highNote: pianoRange.value[1],
       // The lesson's own run, never the transport's. Looping, the transport is
       // playing the region as its pattern and would describe a run eight bars
       // long that repeats for ever — and the strip's whole job here is to show
@@ -836,7 +835,6 @@ export function useTrainer(
     const p = selected.value;
     running.value = p;
     scorer = new Scorer(p.targets);
-    advanceTracker.reset();
     transport = new Transport({
       bpm: bpm.value,
       bars: p.bars,
@@ -1006,7 +1004,6 @@ export function useTrainer(
       totalLoops: totalLoops.value,
     });
     scorer = new Scorer(targets.value);
-    advanceTracker.reset();
     lastLoop = -1;
     bpm.value = lesson.value.bpm;
     accuracy.value = 100;
@@ -1371,7 +1368,7 @@ export function useTrainer(
   /**
    * End of the run. A lesson is finite now, so this is where it is judged:
    * on the accuracy over the whole thing, not on a single repeat. Tempo stays
-   * the player's to set — there is no adaptive ramp.
+   * the player's to set — nothing here changes it.
    */
   function finishRun(): void {
     // Anything still unresolved at the end is a miss, and anything still held
@@ -1406,7 +1403,7 @@ export function useTrainer(
         lesson.value.id,
         qualifies(transport.bpm, lesson.value.bpm),
         hand.value,
-        handsOfLesson,
+        lessons.stepHandsOf,
       );
     }
     runResult.value = {
@@ -1439,7 +1436,7 @@ export function useTrainer(
     // song's next step — the library's own order means nothing there.
     if (course) {
       showToast(`Run complete — ${Math.round(acc * 100)}%`);
-    } else if (advanceTracker.update(acc, transport.bpm, lesson.value.bpm)) {
+    } else if (clearsLesson(acc, transport.bpm, lesson.value.bpm)) {
       // Clearing the lesson advances the library; the lesson-change watcher
       // resets the transport and HUD for the new lesson (stopped, ready).
       const inSong = courses.members();
