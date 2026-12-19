@@ -608,6 +608,49 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   says `BARS 29–44` — parts are separate clips and where one sits in the
   song is not known, so a position would be a guess; and a part with one
   hand gets no hand steps (an empty step would pass itself).
+- **A song file is a practice plan, imported like a clip** (`engine/song-file.ts`,
+  the user's spec of 19 Dec 2026, "progressive piano practice"). One MIDI, byte
+  for byte as base64 in a `.json`, and its sections: bars, a hand (`R`, `L` or
+  `BOTH`), `octaves: false`, a tempo, repeats, a hint. The Import button takes
+  it beside `.mid`, and it becomes **exactly what edit mode makes**: a lesson
+  per section among the imports and a `Course` over them, so history,
+  progress, the picker, the summary, `SPLIT` and edit mode all work on it
+  unchanged and nothing downstream learns where it came from. What a file adds
+  is the two things edit mode cannot say. **`Course.names`**: a step is called
+  "Cm left hand", not `PART A` — `Step.label` in a chip's capitals,
+  `Step.title` as written; a file naming its steps by their places reads as
+  unnamed (`SongState.named`), so a step is only ever called something new
+  when it is. **`Lesson.hand`**: an exercise for one hand is that one step
+  (`stepHandsFor`) with no both-hands step after it, wherever it stands —
+  passing it completes the part (`partJustPassed` is the part's *last* step
+  passing, which for every song combined by hand is still `BOTH`). The other
+  hand is played back greyed, as in any one-hand step: the spec's "left hand"
+  is the left hand against the song, not in silence.
+  **Every section is a reading of the one MIDI**, never a copy edited by hand
+  (the spec: "exercises as transformations of the source MIDI", "preserve the
+  original MIDI unmodified"). Bars are the file's own numbers, counted from
+  its first tick, lead-in included (`MidiAnalysis.leadBars`): what Ableton
+  shows for the file, not what the app shows after dropping its empty bars.
+  Which bar a note is in is read on the file's own grid, so a played downbeat
+  a hair early is in the bar it was aimed at. Hands are read over the whole
+  file and never over the stretch, and every section is set in one key — the
+  file's `key`, else the whole MIDI's: read off one bar, a C minor montuno's
+  G bar has no flats at all. `octaves: false` leaves out, in the hand or hands
+  played, any note struck with the same pitch class lower in the same hand;
+  the lower note stays, being the hand's shape without its fifth finger.
+  **No song file is in the repository, on any branch** — the user's decision
+  of 19 Dec 2026: the repo is public, and the song this was made for is
+  someone's transcription. Song files live in the project's files and on the
+  Mac; the tests write their bars out by hand.
+  **Not designed, and wants drawing**: in the single-list picker the chip
+  column widens to the longest name, and the header's `80%` key goes under its
+  label when that leaves it no room; the summary's stepper gives each node
+  room for its label on two lines and scrolls sideways past eight sections,
+  centred on the section just played; and `RUN AGAIN` does not repeat a
+  step's own name, which the header already says twice and which would not
+  fit beside a `NEXT` naming the following one. **Not built**: assigning a
+  hand to a note by hand, which the spec asks for when a MIDI does not say —
+  the hands are read (`inferHands`), and a song file cannot yet overrule one.
 - **Sheet is a third trainer mode, not a third instrument** (handoff 10 §1).
   `ROLL | SHEET` swaps the renderer under the same transport and scorer —
   invariant 4 still holds, and `SheetStaff` is a renderer plus a pitch→staff

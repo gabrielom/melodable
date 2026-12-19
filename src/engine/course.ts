@@ -51,6 +51,12 @@ export interface Course {
   hint?: string;
   /** Lesson ids in the order they are learned. The last is the whole song. */
   lessonIds: string[];
+  /**
+   * What each step is called, as written, index for index with `lessonIds` —
+   * when a song file named them ("Cm left hand"). Absent, a step is named by
+   * its place (`stepLabel`), which is all a song combined by hand can say.
+   */
+  names?: string[];
 }
 
 /**
@@ -87,11 +93,17 @@ export interface HandStep {
  */
 export interface Step {
   lessonId: string;
+  /** In the capitals a chip or a header uses: "PART C", "CM LEFT HAND". */
   label: string;
+  /** As a sentence writes it: "Part C", "Cm left hand" (`stepTitle`). */
+  title: string;
   state: StepState;
   /** Best qualifying both-hands run, or null if there has not been one. */
   best: number | null;
-  /** The part's steps in the order they are learned: R, L, BOTH — or BOTH alone. */
+  /**
+   * The part's steps in the order they are learned: R, L, BOTH — or one step
+   * alone, BOTH or the hand an exercise is for (`Lesson.hand`).
+   */
   hands: HandStep[];
 }
 
@@ -138,14 +150,26 @@ export function stepsOf(course: Course, progress: CourseProgress, handsOf?: Hand
     return { hand, key, best, state: best !== null && passes(best) ? "passed" : "todo" };
   };
   return course.lessonIds.map((lessonId, i) => {
+    const own: readonly StepHand[] = handsOf ? handsOf(lessonId) : ["BOTH"];
     // The full song is played with both hands and nothing else: it is the
-    // song, and the parts are where the hands are learned.
-    const order = i === last || !handsOf ? (["BOTH"] as const) : handsOf(lessonId);
-    const hands = (order.includes("BOTH") ? order : [...order, "BOTH" as const]).map((h) =>
-      handStep(lessonId, h),
+    // song, and the parts are where the hands are learned. A part played one
+    // way only — an exercise for one hand — is that one step, wherever it
+    // stands, and passing it is what completes the part.
+    const order = own.length === 1 ? own : i === last ? (["BOTH"] as const) : own;
+    const hands = (order.length === 1 || order.includes("BOTH") ? order : [...order, "BOTH" as const]).map(
+      (h) => handStep(lessonId, h),
     );
-    const both = hands[hands.length - 1];
-    return { lessonId, label: stepLabel(i, course.lessonIds.length), state: both.state, best: both.best, hands };
+    const mine = hands[hands.length - 1];
+    const name = course.names?.[i];
+    const label = name ? name.toUpperCase() : stepLabel(i, course.lessonIds.length);
+    return {
+      lessonId,
+      label,
+      title: name ?? sentenceCase(label),
+      state: mine.state,
+      best: mine.best,
+      hands,
+    };
   });
 }
 
@@ -160,12 +184,14 @@ export function suggestedStep(steps: readonly Step[]): number | null {
 
 /**
  * Which of a part's steps to play when the part is chosen without one: the
- * first not yet passed, right hand then left then both — or both, once the
- * part is complete, since that is the part itself.
+ * first not yet passed, right hand then left then both — or, once the part is
+ * complete, its last step, since that is the part itself: both hands, or the
+ * one hand an exercise is for.
  */
 export function handToPlay(step: Step): StepHand {
-  if (step.state === "passed") return "BOTH";
-  return step.hands.find((h) => h.state !== "passed")?.hand ?? "BOTH";
+  const own = step.hands[step.hands.length - 1]?.hand ?? "BOTH";
+  if (step.state === "passed") return own;
+  return step.hands.find((h) => h.state !== "passed")?.hand ?? own;
 }
 
 /** Where a song stands, as the section picker and the run summary show it. */
@@ -182,6 +208,13 @@ export interface SongState {
   stepCount: number;
   /** Every part is complete. */
   complete: boolean;
+  /**
+   * Some step is called something other than its place (`Course.names`): a
+   * song file's "Cm left hand", where a song combined by hand only ever says
+   * "PART A". A file that names its steps by their places reads as one that
+   * does not.
+   */
+  named: boolean;
 }
 
 export function songState(course: Course, progress: CourseProgress, handsOf?: HandsOf): SongState {
@@ -196,6 +229,7 @@ export function songState(course: Course, progress: CourseProgress, handsOf?: Ha
     suggestedHand: suggested === null ? null : handToPlay(steps[suggested]),
     stepCount: steps.reduce((n, s) => n + s.hands.length, 0),
     complete: passedCount === steps.length,
+    named: steps.some((s, i) => s.label !== stepLabel(i, steps.length)),
   };
 }
 
@@ -244,6 +278,8 @@ export interface StepReport extends SongState {
   /** The part just played, and which of its steps. */
   index: number;
   label: string;
+  /** The part as a sentence names it: "Part C", "Cm left hand". */
+  title: string;
   hand: StepHand;
   /** The part has one-hand steps — so the hand is worth naming. */
   handed: boolean;
@@ -291,11 +327,14 @@ export function stepReport(
     ...now,
     index,
     label: part.label,
+    title: part.title,
     hand,
     handed: part.hands.length > 1,
     qualified,
     justPassed: !wasPassed && passed,
-    partJustPassed: !wasPassed && passed && hand === "BOTH",
+    // The part's own step is its last: both hands, or the one hand of an
+    // exercise for one — passing that is what completes the part.
+    partJustPassed: !wasPassed && passed && at === part.hands.length - 1,
     passed,
     following,
   };
@@ -318,8 +357,17 @@ export function usableCourses(saved: unknown, lessonIds: readonly string[]): Cou
   const out: Course[] = [];
   for (const c of saved) {
     if (!c || typeof c !== "object") continue;
-    const { id, name, hint, lessonIds: ids } = c as Record<string, unknown>;
+    const { id, name, hint, lessonIds: ids, names: given } = c as Record<string, unknown>;
     if (typeof id !== "string" || typeof name !== "string" || !Array.isArray(ids)) continue;
+    // Step names travel with their steps, index for index. A list that does
+    // not line up with the steps names nothing, and the steps go back to
+    // being named by their place.
+    const named: string[] | null =
+      Array.isArray(given) &&
+      given.length === ids.length &&
+      given.every((n) => typeof n === "string" && n.trim().length > 0)
+        ? (given as string[])
+        : null;
     // Songs are found by id — progress, the picker, a card's key — so a
     // second one under an id already taken could only ever be mistaken for
     // the first.
@@ -329,14 +377,19 @@ export function usableCourses(saved: unknown, lessonIds: readonly string[]): Cou
     // kept by lesson, so two steps of one lesson are two rows sharing a
     // single score.
     const steps: string[] = [];
-    for (const x of ids) {
-      if (typeof x !== "string" || !known.has(x) || claimed.has(x) || steps.includes(x)) continue;
+    const names: string[] = [];
+    ids.forEach((x, i) => {
+      if (typeof x !== "string" || !known.has(x) || claimed.has(x) || steps.includes(x)) return;
       steps.push(x);
-    }
+      if (named) names.push(named[i].trim());
+    });
     if (steps.length < 2) continue;
     for (const s of steps) claimed.add(s);
     songs.add(id);
-    out.push(typeof hint === "string" ? { id, name, hint, lessonIds: steps } : { id, name, lessonIds: steps });
+    const song: Course = { id, name, lessonIds: steps };
+    if (typeof hint === "string") song.hint = hint;
+    if (named) song.names = names;
+    out.push(song);
   }
   return out;
 }

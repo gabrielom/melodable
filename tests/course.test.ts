@@ -19,6 +19,7 @@ import {
   withRun,
 } from "../src/engine/course";
 import { TEMPO_MAX, TEMPO_MIN, shownTempo } from "../src/engine/types";
+import type { StepHand } from "../src/engine/hands";
 
 const SONG: Course = { id: "c1", name: "El Día de Mi Suerte", lessonIds: ["a", "b", "c", "d", "full"] };
 const states = (p: Record<string, number>) => stepsOf(SONG, p).map((s) => s.state);
@@ -273,6 +274,81 @@ describe("parts learned one hand at a time (handoff 15)", () => {
     const steps = stepsOf(SONG, {}, () => ["BOTH"]);
     expect(steps.every((s) => s.hands.length === 1)).toBe(true);
     expect(stepReport(SONG, {}, { a: 0.5 }, "a", true, "BOTH", () => ["BOTH"])!.handed).toBe(false);
+  });
+});
+
+describe("a song file's exercises, each played one way", () => {
+  // Named steps, as a song file writes them: an exercise for each hand, one
+  // for both, and the whole song.
+  const FILE: Course = {
+    id: "c9",
+    name: "El Día de Mi Suerte new",
+    lessonIds: ["lh", "rh", "both", "full"],
+    names: ["Cm left hand", "Cm right hand", "Cm both hands", "Complete song, 200 BPM"],
+  };
+  const own: Record<string, StepHand[]> = { lh: ["L"], rh: ["R"], both: ["BOTH"], full: ["BOTH"] };
+  const ONE_WAY: HandsOf = (id) => own[id];
+
+  it("names each step as written: in capitals on a chip, as written in a sentence", () => {
+    const steps = stepsOf(FILE, {}, ONE_WAY);
+    expect(steps.map((s) => s.label)).toEqual([
+      "CM LEFT HAND",
+      "CM RIGHT HAND",
+      "CM BOTH HANDS",
+      "COMPLETE SONG, 200 BPM",
+    ]);
+    expect(steps.map((s) => s.title)).toEqual(FILE.names);
+    expect(songState(FILE, {}, ONE_WAY).named).toBe(true);
+    // A song combined by hand is still named by its places.
+    expect(stepsOf(SONG, {}).map((s) => s.title)).toEqual(["Part A", "Part B", "Part C", "Part D", "Full song"]);
+    expect(songState(SONG, {}).named).toBe(false);
+    // Names that are only the places say nothing a place does not.
+    const placed = { ...SONG, names: ["Part A", "Part B", "Part C", "Part D", "Full song"] };
+    expect(songState(placed, {}).named).toBe(false);
+  });
+
+  it("gives an exercise for one hand that one step, and no both-hands step after it", () => {
+    const steps = stepsOf(FILE, {}, ONE_WAY);
+    expect(steps.map((s) => s.hands.map((h) => h.hand).join())).toEqual(["L", "R", "BOTH", "BOTH"]);
+    expect(songState(FILE, {}, ONE_WAY).stepCount).toBe(4);
+  });
+
+  it("completes an exercise for one hand on that hand's run, kept under the hand's key", () => {
+    const p = withRun({}, stepKey("lh", "L"), 0.85, 80, 80);
+    expect(p).toEqual({ "lh#L": 0.85 });
+    expect(stepsOf(FILE, p, ONE_WAY)[0]).toMatchObject({ state: "passed", best: 0.85 });
+    expect(songState(FILE, p, ONE_WAY)).toMatchObject({ passedCount: 1, suggested: 1, suggestedHand: "R" });
+  });
+
+  it("plays an exercise for one hand with that hand, complete or not", () => {
+    expect(handToPlay(stepsOf(FILE, {}, ONE_WAY)[0])).toBe("L");
+    expect(handToPlay(stepsOf(FILE, { "lh#L": 0.9 }, ONE_WAY)[0])).toBe("L");
+  });
+
+  it("calls the exercise complete, and sends NEXT on to the next at its own hand", () => {
+    const r = stepReport(FILE, {}, { "lh#L": 0.9 }, "lh", true, "L", ONE_WAY)!;
+    expect(r).toMatchObject({
+      label: "CM LEFT HAND",
+      title: "Cm left hand",
+      hand: "L",
+      handed: false,
+      justPassed: true,
+      partJustPassed: true,
+    });
+    expect(r.following).toMatchObject({ index: 1, hand: "R" });
+  });
+
+  it("keeps the names with their steps when read back, and drops a list that does not line up", () => {
+    const ids = ["lh", "rh", "both", "full"];
+    expect(usableCourses([FILE], ids)).toEqual([FILE]);
+    // A step whose lesson is gone takes its name with it.
+    expect(usableCourses([FILE], ["lh", "both", "full"])[0]).toMatchObject({
+      lessonIds: ["lh", "both", "full"],
+      names: ["Cm left hand", "Cm both hands", "Complete song, 200 BPM"],
+    });
+    // A list of the wrong length, or with a blank in it, names nothing.
+    expect(usableCourses([{ ...FILE, names: ["x"] }], ids)[0].names).toBeUndefined();
+    expect(usableCourses([{ ...FILE, names: ["a", " ", "c", "d"] }], ids)[0].names).toBeUndefined();
   });
 });
 

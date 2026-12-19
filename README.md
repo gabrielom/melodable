@@ -31,6 +31,7 @@ The plan's whole roadmap, **M0–M7, is done**: scaffold, native MIDI input, the
 - **Run overview:** the whole run above the lane, a dot per note, with a rectangle marking the slice on screen.
 - **Songs.** In edit mode, pick lessons in the order they are learned and combine them into a song: each is a part, the last one picked is the full song. A piano part is learned right hand, left hand, then both — the other hand is played back for you and drawn faint. 80% at the lesson's tempo marks a step complete; nothing is locked. Edit mode is also where a card's name, description, tempo and key are changed.
 - **Ableton clip import:** a `.mid` clip becomes a lesson at its own tempo. Drums go to pads and melodic clips to piano (you can overrule it), each drum note can be put on the pad you want, played timing is put back on a grid, and a clip that kept its hands on two tracks or channels keeps them — otherwise the hands are read off the music.
+- **Song files:** a practice plan for one MIDI — a `.json` holding the `.mid` and a list of exercises, each some of its bars played one way (a hand or both, with or without the octaves, at a tempo of its own). Import it like a clip and it becomes a song whose steps are those exercises, named as written. The format is described at the top of [`src/engine/song-file.ts`](./src/engine/song-file.ts). No song file is kept in this repository.
 - **Ableton Link:** lock tempo and bar lines to a live set, from the Link button on the home bar. With `SYNTH | DAW` on `DAW`, Melodable is silent and only grades — see [`docs/ableton-playalong.md`](./docs/ableton-playalong.md).
 - **The MIDI device is remembered** by name and reopened at launch; one plugged in later is picked up within a few seconds. A controller with a separate DAW port (a Launchkey) has that port read too, for its drum pads, which move there while a DAW has the controller.
 - **The controller is a transport button:** hold its two lowest and two highest keys, or its four corner pads, to start a run or stop one.
@@ -114,7 +115,7 @@ than every other app's in the Dock. The script's header says how the Windows
 4. Drag the **tempo** readout mid-run — the playhead stays continuous. Open the **mixer** and raise `GUIDE NOTES` to hear the part played for you; `METRONOME` at zero silences the click.
 5. Back on home (**✕**), open the **device menu** (it rescans as it opens) and pick your controller. Pads and keys now play and are graded; **▤** in the trainer shows what arrives. A pad answers to the notes `GM_TO_PAD` lists for it (`src/engine/gm.ts`) — if yours send others, read the numbers off the monitor and extend the map.
 6. Home → **PIANO**, open **First Chords**: notes land on their keys (`a s d f g h j k` is C major). **ROLL | SHEET** swaps the roll for the staff, and **NOTE | DEGREE** the labels.
-7. **Import** (the tray-and-arrow button on home): pick a `.mid` exported from Ableton (*Export MIDI Clip*, or drag the clip to the desktop). The sheet shows its tempo, length and where each note lands; **Add to library** makes it a lesson, marked `IMPORTED` on home.
+7. **Import** (the tray-and-arrow button on home): pick a `.mid` exported from Ableton (*Export MIDI Clip*, or drag the clip to the desktop). The sheet shows its tempo, length and where each note lands; **Add to library** makes it a lesson, marked `IMPORTED` on home. Pick a song file (`.json`) instead and it goes straight in as a song, its section picker open.
 8. Quit and relaunch: the theme, the levels, the device, the last lesson, imported clips and run history are all back. (Only in the Tauri app, not `npm run dev`.)
 9. With Ableton running and **Link** on in its settings, switch on the **Link** button on home (left of the device menu): it shows a peer count, the trainer takes Ableton's tempo, and a run starts on Ableton's bar line.
 
@@ -134,6 +135,7 @@ src/
 │  ├─ lesson-edit.ts  # edit mode's rules, and the one answer to "what key is this in"
 │  ├─ library.ts      # checks on everything read back from the store
 │  ├─ midi-file.ts    # SMF parser, .mid → Lesson
+│  ├─ song-file.ts    # a song file: one MIDI and the exercises it is learned in
 │  ├─ quantize.ts     # finding a played clip's grid
 │  ├─ hands.ts        # which hand plays which note
 │  ├─ score.ts        # the pattern written out as notation: voices, figures, beams, ties, rests

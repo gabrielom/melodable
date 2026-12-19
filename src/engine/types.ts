@@ -77,6 +77,15 @@ export interface Lesson {
    * Read it through `authoredKey`, which checks it.
    */
   key?: number;
+  /**
+   * The one way this lesson is played, when it is an exercise rather than a
+   * piece: a hand, the other being played back by the app and drawn greyed
+   * (handoff 15's one-hand step), or both together with no one-hand steps
+   * offered. Absent, a piano part with notes in both hands is learned right
+   * hand, left hand, then both. Only a song file sets it
+   * (`engine/song-file.ts`); a clip never does. Read through `stepHandsFor`.
+   */
+  hand?: "R" | "L" | "BOTH";
 }
 
 /** Raw MIDI event coming up from Rust via the `midi://message` event. */

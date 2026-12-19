@@ -65,16 +65,27 @@ export const useCourses = defineStore("courses", () => {
    * Combine lessons into a song, in the order given. A lesson already in a
    * song is not taken again — it belongs to one — and one given twice is one
    * step, the rule `usableCourses` holds a stored song to.
+   *
+   * A song file also names its steps and describes itself (`named`); one
+   * combined by hand in edit mode does neither.
    */
-  function combine(name: string, lessonIds: readonly string[]): Course | null {
+  function combine(
+    name: string,
+    lessonIds: readonly string[],
+    named: { names?: readonly string[]; hint?: string } = {},
+  ): Course | null {
     const taken = members();
-    const ids = [...new Set(lessonIds)].filter((id) => !taken.has(id));
-    if (ids.length < 2) return null;
+    const kept = lessonIds
+      .map((id, i) => ({ id, name: named.names?.[i] }))
+      .filter((s, i) => !taken.has(s.id) && lessonIds.indexOf(s.id) === i);
+    if (kept.length < 2) return null;
     const course: Course = {
       id: `course-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,
       name: name.trim() || "Untitled song",
-      lessonIds: ids,
+      lessonIds: kept.map((s) => s.id),
     };
+    if (named.hint?.trim()) course.hint = named.hint.trim();
+    if (named.names && kept.every((s) => s.name?.trim())) course.names = kept.map((s) => s.name!.trim());
     courses.value = [...courses.value, course];
     void persistSet("courses", courses.value);
     return course;

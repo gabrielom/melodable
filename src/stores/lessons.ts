@@ -28,10 +28,21 @@ export const useLessons = defineStore("lessons", () => {
    */
   const hand = ref<StepHand>("BOTH");
 
+  /**
+   * The hand a lesson is played with when `wanted` is asked for: that, unless
+   * the lesson is played one way only — an exercise for one hand
+   * (`Lesson.hand`) is that hand wherever it is opened from.
+   */
+  function handFor(l: Lesson | undefined, wanted: StepHand): StepHand {
+    if (!l) return wanted;
+    const steps = stepHandsFor(l);
+    return steps.length === 1 ? steps[0] : wanted;
+  }
+
   function selectIndex(i: number): void {
     if (i >= 0 && i < lessons.value.length) {
       currentIndex.value = i;
-      hand.value = "BOTH";
+      hand.value = handFor(lessons.value[i], "BOTH");
     }
   }
 
@@ -39,7 +50,7 @@ export const useLessons = defineStore("lessons", () => {
     const i = lessons.value.findIndex((l) => l.id === id);
     if (i >= 0) {
       currentIndex.value = i;
-      hand.value = withHand;
+      hand.value = handFor(lessons.value[i], withHand);
     }
   }
 
@@ -54,7 +65,7 @@ export const useLessons = defineStore("lessons", () => {
     for (let i = currentIndex.value + 1; i < lessons.value.length; i++) {
       if (skip(lessons.value[i])) continue;
       currentIndex.value = i;
-      hand.value = "BOTH";
+      hand.value = handFor(lessons.value[i], "BOTH");
       return current.value;
     }
     return null;
@@ -84,7 +95,17 @@ export const useLessons = defineStore("lessons", () => {
   function addLesson(lesson: Lesson): void {
     lessons.value = [...lessons.value, lesson];
     currentIndex.value = lessons.value.length - 1;
-    hand.value = "BOTH";
+    hand.value = handFor(lesson, "BOTH");
+    void persistSet("importedLessons", imported.value);
+  }
+
+  /**
+   * Append several lessons at once — a song file's sections — and save once.
+   * The selection stays where it was: the song they make is what gets opened.
+   */
+  function addLessons(added: readonly Lesson[]): void {
+    if (!added.length) return;
+    lessons.value = [...lessons.value, ...added];
     void persistSet("importedLessons", imported.value);
   }
 
@@ -155,6 +176,7 @@ export const useLessons = defineStore("lessons", () => {
     advance,
     stepHandsOf,
     addLesson,
+    addLessons,
     editLesson,
   };
 });

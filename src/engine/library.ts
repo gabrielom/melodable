@@ -53,7 +53,11 @@ export function isUsableLesson(value: unknown): value is Lesson {
     l.beatsPerBar > 0 &&
     Array.isArray(l.notes) &&
     l.notes.length > 0 &&
-    l.notes.every(isNote)
+    l.notes.every(isNote) &&
+    // An exercise's hand, which only a song file sets: one of the three, or
+    // none (`null` included, as for a length). Anything else is not a way of
+    // playing the lesson that `stepHandsFor` knows.
+    (l.hand == null || l.hand === "R" || l.hand === "L" || l.hand === "BOTH")
   );
 }
 

@@ -5,7 +5,9 @@
  * Name and tempo are editable; everything else is derived from the file.
  *
  * An error prop puts the dialog into a failure state (unreadable/empty file)
- * with just a Close action.
+ * with just a Close action. A song file (`engine/song-file.ts`) is imported
+ * with no preview at all — it has said everything this dialog asks — so it
+ * only ever reaches here in that state, as `kind: "song"`.
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { MidiAnalysis } from "@/engine/midi-file";
@@ -16,12 +18,17 @@ import { PADS } from "@/engine/gm";
 import { noteName } from "@/engine/pitch";
 import { useFocusTrap } from "@/composables/useFocusTrap";
 
-const props = defineProps<{
-  fileName: string;
-  analysis: MidiAnalysis | null;
-  error: string | null;
-  instrument: InstrumentType;
-}>();
+const props = withDefaults(
+  defineProps<{
+    fileName: string;
+    analysis: MidiAnalysis | null;
+    error: string | null;
+    instrument: InstrumentType;
+    /** A MIDI clip, or a song file that could not be read. */
+    kind?: "clip" | "song";
+  }>(),
+  { kind: "clip" },
+);
 
 const emit = defineEmits<{
   (e: "confirm", payload: { name: string; bpm: number }): void;
@@ -110,19 +117,22 @@ onUnmounted(() => {
         class="panel"
         role="dialog"
         aria-modal="true"
-        aria-label="Import MIDI clip"
+        :aria-label="kind === 'song' ? 'Import song file' : 'Import MIDI clip'"
         tabindex="-1"
       >
         <header class="head">
-          <div class="kicker">IMPORT MIDI CLIP</div>
+          <div class="kicker">{{ kind === "song" ? "IMPORT SONG FILE" : "IMPORT MIDI CLIP" }}</div>
           <button class="close" aria-label="Close" @click="emit('close')">✕</button>
         </header>
 
         <!-- error state -->
         <div v-if="error" class="err">
-          <div class="err-title">Couldn't read that clip</div>
+          <div class="err-title">{{ kind === "song" ? "Couldn't read that song file" : "Couldn't read that clip" }}</div>
           <div class="err-msg">{{ error }}</div>
-          <div class="err-hint">
+          <div v-if="kind === 'song'" class="err-hint">
+            A song file is a <code>.json</code> holding one MIDI and the sections it is learned in.
+          </div>
+          <div v-else class="err-hint">
             In Ableton, drag a MIDI clip to the desktop or right-click → Export MIDI Clip, then pick
             the <code>.mid</code> file.
           </div>
