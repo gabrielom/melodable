@@ -210,11 +210,15 @@ export function useTrainer(
    * Which hand this run is graded on: one, during a song part's one-hand step
    * (handoff 15), and both otherwise. Chosen with the lesson in the library
    * store; a hand the lesson has no notes for falls back to both, so a stale
-   * choice can never leave a run with nothing to play.
+   * choice can never leave a run with nothing to play. A lesson played one way
+   * only — an exercise for one hand, from a song file — is played that way
+   * whatever was asked.
    */
   const hand = computed<StepHand>(() => {
+    const steps = stepHandsFor(lesson.value);
+    if (steps.length === 1) return steps[0];
     const h = lessons.hand;
-    return h !== "BOTH" && stepHandsFor(lesson.value).includes(h) ? h : "BOTH";
+    return h !== "BOTH" && steps.includes(h) ? h : "BOTH";
   });
 
   /**

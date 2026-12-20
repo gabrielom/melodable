@@ -90,6 +90,8 @@ interface Row {
   index: number;
   /** For a song, its id — the card opens the song, not a lesson. */
   course: string | null;
+  /** A song that ships with the app, which cannot be split (`Course.builtin`). */
+  builtin: boolean;
   current: boolean;
   summary: string;
   length: string;
@@ -123,6 +125,7 @@ const rows = computed<Row[]>(() => {
         sections: 0,
         index: i,
         course: null,
+        builtin: false,
         current: l.id === current,
         summary: summary(l),
         length: runLength(l),
@@ -142,6 +145,7 @@ const rows = computed<Row[]>(() => {
       sections: c.lessonIds.length,
       index: props.lessons.indexOf(song),
       course: c.id,
+      builtin: c.builtin === true,
       current: current !== undefined && c.lessonIds.includes(current),
       summary: summary(song),
       length: runLength(song),
@@ -414,7 +418,8 @@ function onCard(row: Row): void {
           }"
         >
           <!-- The corner: a pick's stamp, an empty slot to pick with, or on a
-               song its SPLIT. The other instrument's cards have none. -->
+               song its SPLIT. The other instrument's cards have none, and
+               nor has a song that ships with the app. -->
           <button
             v-if="row.kind === 'lesson' && stamp(row.lesson.id) !== null"
             class="stamp"
@@ -444,7 +449,7 @@ function onCard(row: Row): void {
               SONG · {{ row.sections }} PARTS · {{ complete[row.course] ?? 0 }} COMPLETE
             </span>
             <button
-              v-if="row.kind === 'song' && row.course"
+              v-if="row.kind === 'song' && row.course && !row.builtin"
               class="split"
               :class="{ holding: splitting === row.course }"
               aria-label="Split the song back into its sections — hold for one second"
@@ -506,7 +511,7 @@ function onCard(row: Row): void {
               /><i>BPM</i>
             </label>
           </span>
-          <span v-if="row.kind === 'song'" class="caption">
+          <span v-if="row.kind === 'song' && !row.builtin" class="caption">
             HOLD ⤢ SPLIT FOR 1 S — RELEASING EARLY CANCELS
           </span>
 

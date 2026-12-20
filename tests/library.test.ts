@@ -49,6 +49,22 @@ describe("isUsableLesson", () => {
     expect(isUsableLesson(clip({ instrument: "guitar" as Lesson["instrument"] }))).toBe(false);
   });
 
+  it("takes the hand a song file's exercise is for, and nothing else in its place", () => {
+    expect(isUsableLesson(clip({ hand: "L" }))).toBe(true);
+    expect(isUsableLesson(clip({ hand: "BOTH" }))).toBe(true);
+    expect(isUsableLesson(clip({ hand: null as never }))).toBe(true);
+    expect(isUsableLesson(clip({ hand: "left" as never }))).toBe(false);
+  });
+
+  it("takes the grid a song file's section was put on, and only a grid the quantizer has", () => {
+    expect(isUsableLesson(clip({ grid: 0.5 }))).toBe(true);
+    expect(isUsableLesson(clip({ grid: 1 / 3 }))).toBe(true);
+    expect(isUsableLesson(clip({ grid: null as never }))).toBe(true);
+    expect(isUsableLesson(clip({ grid: 0.3 }))).toBe(false);
+    expect(isUsableLesson(clip({ grid: 0 }))).toBe(false);
+    expect(isUsableLesson(clip({ grid: "1/8" as never }))).toBe(false);
+  });
+
   it("rejects a note off the MIDI range, or with no time", () => {
     expect(isUsableLesson(clip({ notes: [{ time: 0, pitch: 200 }] }))).toBe(false);
     expect(isUsableLesson(clip({ notes: [{ pitch: 36 } as never] }))).toBe(false);

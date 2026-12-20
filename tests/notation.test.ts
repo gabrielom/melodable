@@ -16,6 +16,7 @@ import {
   NOTEHEAD_EM_HALF_WIDTH,
   WHOLE_NOTE_EM,
   MIN_NOTE_GAP_PX,
+  QUICK_NOTE_GAP_PX,
   NOTEHEAD_EM_CENTRE,
   NOTEHEAD_EM_HEIGHT,
   degreeAt,
@@ -296,6 +297,15 @@ describe("the sheet zoom", () => {
     // head of clear air between neighbours.
     const head = 2 * NOTEHEAD_EM_HALF_WIDTH * (17 / NOTEHEAD_EM_HEIGHT);
     expect(MIN_NOTE_GAP_PX - head).toBeGreaterThan(head * 0.6);
+  });
+
+  it("sets a quick note passing through as close as print sets two heads", () => {
+    // A chord's second, head beside head with the stem between: 1.2 spaces,
+    // off the same printed page. Clear of a head, and well inside two spaces.
+    expect(QUICK_NOTE_GAP_PX).toBeCloseTo(1.2 * 17, 9);
+    const head = 2 * NOTEHEAD_EM_HALF_WIDTH * (17 / NOTEHEAD_EM_HEIGHT);
+    expect(QUICK_NOTE_GAP_PX).toBeGreaterThan(head);
+    expect(QUICK_NOTE_GAP_PX).toBeLessThan(MIN_NOTE_GAP_PX);
   });
 
   it("leaves a lesson of quarters at the roll's zoom", () => {

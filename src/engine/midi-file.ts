@@ -308,6 +308,12 @@ export interface MidiAnalysis {
   bpm: number;
   bars: number;
   beatsPerBar: number;
+  /**
+   * Empty bars left off the start of the file: the lesson's first bar is the
+   * file's bar `leadBars + 1`. A song file counts bars the way the file
+   * does, so it needs to know.
+   */
+  leadBars: number;
   noteCount: number;
   /** True if the clip reads as a drum part (channel 10 or GM-drum majority). */
   looksLikeDrums: boolean;
@@ -449,6 +455,7 @@ export function midiToLesson(
     bpm,
     bars,
     beatsPerBar,
+    leadBars: shift / beatsPerBar,
     noteCount: notes.length,
     looksLikeDrums: isDrums,
     lanes,

@@ -202,7 +202,7 @@ export function lessonTargets(
   accompany?: readonly boolean[],
   hands?: readonly Hand[],
 ): TargetNote[] {
-  const grid = gridFor(momentsOf(lesson.notes));
+  const grid = lesson.grid ?? gridFor(momentsOf(lesson.notes));
   const loopBeats = lesson.bars * lesson.beatsPerBar;
   const out: TargetNote[] = [];
   /** The note already standing on a lane at a beat, by `lane:beat`. */

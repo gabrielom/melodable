@@ -399,15 +399,28 @@ export function staffOf(plan: StaffPlan, hand: Hand | undefined, pitch: number):
  * all three; anything else — a pads part, or a piano part that is all one
  * hand — gets one, `BOTH`, since a one-hand step there would either be the
  * whole part again or have nothing in it to play.
+ *
+ * **An exercise that says how it is played gets that one step** (`Lesson.hand`,
+ * which only a song file sets): "Cm left hand" is the left hand and nothing
+ * else, wherever it is opened from. A hand it has no notes for falls back to
+ * both, so a step can never come up with nothing to play.
  */
-export function stepHandsFor(lesson: { instrument: string; notes: readonly NoteEvent[] }): StepHand[] {
+export function stepHandsFor(lesson: {
+  instrument: string;
+  notes: readonly NoteEvent[];
+  hand?: StepHand;
+}): StepHand[] {
   if (lesson.instrument !== "piano") return ["BOTH"];
   const hands = handsOf(lesson.notes);
+  if (lesson.hand === "BOTH") return ["BOTH"];
+  if (lesson.hand === "R" || lesson.hand === "L") {
+    return hands.includes(lesson.hand) ? [lesson.hand] : ["BOTH"];
+  }
   return hands.includes("R") && hands.includes("L") ? [...STEP_HANDS] : ["BOTH"];
 }
 
 /** Onsets closer than this are struck together — a chord, not a run. */
-const TOGETHER = 1 / 16;
+export const TOGETHER = 1 / 16;
 
 /** What one hand plays in a part, as the step card says it. */
 export interface HandFacts {

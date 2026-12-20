@@ -4,6 +4,7 @@ import {
   PASS_PERCENT,
   type Course,
   type HandsOf,
+  applySongEdit,
   handToPlay,
   passes,
   pointsToGo,
@@ -16,9 +17,11 @@ import {
   stepsOf,
   usableCourses,
   usableProgress,
+  usableSongEdits,
   withRun,
 } from "../src/engine/course";
 import { TEMPO_MAX, TEMPO_MIN, shownTempo } from "../src/engine/types";
+import type { StepHand } from "../src/engine/hands";
 
 const SONG: Course = { id: "c1", name: "El Día de Mi Suerte", lessonIds: ["a", "b", "c", "d", "full"] };
 const states = (p: Record<string, number>) => stepsOf(SONG, p).map((s) => s.state);
@@ -273,6 +276,105 @@ describe("parts learned one hand at a time (handoff 15)", () => {
     const steps = stepsOf(SONG, {}, () => ["BOTH"]);
     expect(steps.every((s) => s.hands.length === 1)).toBe(true);
     expect(stepReport(SONG, {}, { a: 0.5 }, "a", true, "BOTH", () => ["BOTH"])!.handed).toBe(false);
+  });
+});
+
+describe("a song file's exercises, each played one way", () => {
+  // Named steps, as a song file writes them: an exercise for each hand, one
+  // for both, and the whole song.
+  const FILE: Course = {
+    id: "c9",
+    name: "El Día de Mi Suerte new",
+    lessonIds: ["lh", "rh", "both", "full"],
+    names: ["Cm left hand", "Cm right hand", "Cm both hands", "Complete song, 200 BPM"],
+  };
+  const own: Record<string, StepHand[]> = { lh: ["L"], rh: ["R"], both: ["BOTH"], full: ["BOTH"] };
+  const ONE_WAY: HandsOf = (id) => own[id];
+
+  it("names each step as written: in capitals on a chip, as written in a sentence", () => {
+    const steps = stepsOf(FILE, {}, ONE_WAY);
+    expect(steps.map((s) => s.label)).toEqual([
+      "CM LEFT HAND",
+      "CM RIGHT HAND",
+      "CM BOTH HANDS",
+      "COMPLETE SONG, 200 BPM",
+    ]);
+    expect(steps.map((s) => s.title)).toEqual(FILE.names);
+    expect(songState(FILE, {}, ONE_WAY).named).toBe(true);
+    // A song combined by hand is still named by its places.
+    expect(stepsOf(SONG, {}).map((s) => s.title)).toEqual(["Part A", "Part B", "Part C", "Part D", "Full song"]);
+    expect(songState(SONG, {}).named).toBe(false);
+    // Names that are only the places say nothing a place does not.
+    const placed = { ...SONG, names: ["Part A", "Part B", "Part C", "Part D", "Full song"] };
+    expect(songState(placed, {}).named).toBe(false);
+  });
+
+  it("gives an exercise for one hand that one step, and no both-hands step after it", () => {
+    const steps = stepsOf(FILE, {}, ONE_WAY);
+    expect(steps.map((s) => s.hands.map((h) => h.hand).join())).toEqual(["L", "R", "BOTH", "BOTH"]);
+    expect(songState(FILE, {}, ONE_WAY).stepCount).toBe(4);
+  });
+
+  it("completes an exercise for one hand on that hand's run, kept under the hand's key", () => {
+    const p = withRun({}, stepKey("lh", "L"), 0.85, 80, 80);
+    expect(p).toEqual({ "lh#L": 0.85 });
+    expect(stepsOf(FILE, p, ONE_WAY)[0]).toMatchObject({ state: "passed", best: 0.85 });
+    expect(songState(FILE, p, ONE_WAY)).toMatchObject({ passedCount: 1, suggested: 1, suggestedHand: "R" });
+  });
+
+  it("plays an exercise for one hand with that hand, complete or not", () => {
+    expect(handToPlay(stepsOf(FILE, {}, ONE_WAY)[0])).toBe("L");
+    expect(handToPlay(stepsOf(FILE, { "lh#L": 0.9 }, ONE_WAY)[0])).toBe("L");
+  });
+
+  it("calls the exercise complete, and sends NEXT on to the next at its own hand", () => {
+    const r = stepReport(FILE, {}, { "lh#L": 0.9 }, "lh", true, "L", ONE_WAY)!;
+    expect(r).toMatchObject({
+      label: "CM LEFT HAND",
+      title: "Cm left hand",
+      hand: "L",
+      handed: false,
+      justPassed: true,
+      partJustPassed: true,
+    });
+    expect(r.following).toMatchObject({ index: 1, hand: "R" });
+  });
+
+  it("is never read back from the store as built in, or as named", () => {
+    // A song file's songs ship with the app and are never stored, so a
+    // stored song saying it is one was not written by this app.
+    const ids = ["lh", "rh", "both", "full"];
+    expect(usableCourses([{ ...FILE, builtin: true }], ids)).toEqual([
+      { id: "c9", name: "El Día de Mi Suerte new", lessonIds: ids },
+    ]);
+  });
+});
+
+describe("renaming a song", () => {
+  it("takes a name and a description, and keeps the old name for a blank one", () => {
+    expect(applySongEdit(SONG, { name: "  Lavoe  ", hint: " Montuno " })).toEqual({
+      ...SONG,
+      name: "Lavoe",
+      hint: "Montuno",
+    });
+    expect(applySongEdit(SONG, { name: "   " }).name).toBe("El Día de Mi Suerte");
+    // A description can be emptied.
+    expect(applySongEdit({ ...SONG, hint: "Old" }, { hint: "" }).hint).toBe("");
+    // The song it was given is left as it was.
+    expect(SONG.name).toBe("El Día de Mi Suerte");
+  });
+
+  it("reads a built-in song's saved name and description back as text, and nothing else", () => {
+    expect(
+      usableSongEdits({
+        a: { name: "Mine", hint: "Notes", bpm: 90 },
+        b: { name: 3, hint: null },
+        c: "renamed",
+        d: null,
+      }),
+    ).toEqual({ a: { name: "Mine", hint: "Notes" }, b: {} });
+    expect(usableSongEdits(null)).toEqual({});
+    expect(usableSongEdits([{ name: "x" }])).toEqual({});
   });
 });
 

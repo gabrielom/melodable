@@ -11,7 +11,9 @@
  * the full song under its own rule. Rows rather than tiles because five tiles
  * already fill the sheet's width, while rows hold eight or ten parts without
  * shrinking anything; past what the window holds, the list scrolls and the
- * header and buttons stay put.
+ * header and buttons stay put. So does any song whose every part is played
+ * one way — a song file's exercises, each for one hand or both — its chips
+ * as wide as its longest name.
  *
  * **Piano songs** learn each part in three steps — right hand, left hand,
  * then both (handoff 15) — and thirteen rows will not fit the 1050 × 620
@@ -29,8 +31,8 @@ import { computed, ref, watch } from "vue";
 import type { InstrumentType } from "@/engine/types";
 import {
   PASS_PERCENT,
+  handToPlay,
   pointsToGo,
-  sentenceCase,
   type HandStep,
   type SongState,
   type Step,
@@ -159,6 +161,28 @@ const paneHead = computed(() => {
 /** "R", "L", "BOTH" — the chips in the parts pane. */
 const chipText = (hand: StepHand) => (hand === "BOTH" ? "BOTH" : hand);
 
+/**
+ * How wide a section's chip column is: the design's, unless a song file has
+ * named its steps ("CM RIGHT HAND WITHOUT OCTAVES") and the longest name needs
+ * more. Worked out from the chip's own type — 7.5px mono at 0.6em an advance
+ * plus 0.9px tracking, the ✓ a passed chip adds, and 5px either side — so
+ * every row's column is the same width and the table stays a table.
+ */
+const CHIP_CHAR = 7.5 * 0.6 + 0.9;
+function chipColumn(min: number): string {
+  const longest = Math.max(0, ...props.song.steps.map((st) => st.label.length));
+  return `${Math.max(min, Math.ceil((longest + 2) * CHIP_CHAR + 10))}px`;
+}
+const listChip = computed(() => chipColumn(96));
+/** The list's chips are wider than drawn, so its header has less room. */
+const wideChips = computed(() => parseInt(listChip.value, 10) > 96);
+const paneChip = computed(() => chipColumn(76));
+/** The parts pane grows by what its chip column grew, and no more. */
+const partsWidth = computed(() => `${222 + parseInt(paneChip.value, 10) - 76}px`);
+
+/** A section's step, as a row plays it: its first not yet passed, or itself once complete. */
+const playRow = (step: Step) => emit("step", step.lessonId, handToPlay(step));
+
 /** Where the amber tick stands on a best bar: at the mark. */
 const tickLeft = `${PASS_PERCENT}%`;
 </script>
@@ -181,7 +205,7 @@ const tickLeft = `${PASS_PERCENT}%`;
         <div class="cols thead">
           <span class="lbl">SECTION</span>
           <span class="lbl">LENGTH</span>
-          <span class="bestlbl">
+          <span class="bestlbl" :class="{ stack: wideChips }">
             <span class="lbl">BEST AT FULL TEMPO</span>
             <span class="key"><i /><span class="lbl">{{ PASS_PERCENT }}% AT FULL TEMPO COMPLETES A PART</span></span>
           </span>
@@ -196,8 +220,8 @@ const tickLeft = `${PASS_PERCENT}%`;
             <button
               class="cols row"
               :class="[r.step.state, { next: r.next }]"
-              :aria-label="`Play ${sentenceCase(r.step.label)}`"
-              @click="emit('step', r.step.lessonId, 'BOTH')"
+              :aria-label="`Play ${r.step.title}`"
+              @click="playRow(r.step)"
             >
               <span class="chip">{{ r.step.state === "passed" ? "✓ " : "" }}{{ r.step.label }}</span>
               <span class="lbl">{{ r.bars === null ? "" : `${r.bars} BARS` }}</span>
@@ -220,8 +244,8 @@ const tickLeft = `${PASS_PERCENT}%`;
             <button
               class="cols row full"
               :class="[full.step.state, { next: full.next }]"
-              :aria-label="`Play ${sentenceCase(full.step.label)}`"
-              @click="emit('step', full.step.lessonId, 'BOTH')"
+              :aria-label="`Play ${full.step.title}`"
+              @click="playRow(full.step)"
             >
               <span class="chip">{{ full.step.state === "passed" ? "✓ " : "" }}{{ full.step.label }}</span>
               <span class="lbl">{{ full.bars === null ? "" : `${full.bars} BARS` }}</span>
@@ -256,7 +280,7 @@ const tickLeft = `${PASS_PERCENT}%`;
                 class="pgrid prow"
                 :class="{ chosen: r.index === chosen }"
                 :aria-pressed="r.index === chosen"
-                :aria-label="`Show the steps of ${sentenceCase(r.step.label)}`"
+                :aria-label="`Show the steps of ${r.step.title}`"
                 @click="chosen = r.index"
               >
                 <span class="chip" :class="[r.step.state, { next: r.next }]">
@@ -282,7 +306,7 @@ const tickLeft = `${PASS_PERCENT}%`;
                 class="pgrid prow"
                 :class="{ chosen: full.index === chosen }"
                 :aria-pressed="full.index === chosen"
-                :aria-label="`Show ${sentenceCase(full.step.label)}`"
+                :aria-label="`Show ${full.step.title}`"
                 @click="chosen = full.index"
               >
                 <span class="chip" :class="[full.step.state, { next: full.next }]">
@@ -311,7 +335,7 @@ const tickLeft = `${PASS_PERCENT}%`;
               :key="c.hs.key"
               class="card"
               :class="[c.hs.state, { next: c.next }]"
-              :aria-label="`Play ${sentenceCase(chosenRow.step.label)}, ${c.title.toLowerCase()}`"
+              :aria-label="`Play ${chosenRow.step.title}, ${c.title.toLowerCase()}`"
               @click="emit('step', chosenRow.step.lessonId, c.hs.hand)"
             >
               <span class="crow">
@@ -397,11 +421,14 @@ const tickLeft = `${PASS_PERCENT}%`;
 .table { display: flex; flex-direction: column; min-height: 0; }
 .cols {
   display: grid;
-  grid-template-columns: 96px 58px 1fr 44px 74px 20px;
+  grid-template-columns: v-bind(listChip) 58px 1fr 44px 74px 20px;
   gap: 12px;
 }
 .thead { padding: 0 10px 6px; border-bottom: 1px solid var(--hair); }
 .bestlbl { display: flex; gap: 12px; }
+/* Chips grown for a song file's names leave the column too narrow to hold
+   the key beside its label, so it goes under it. */
+.bestlbl.stack { flex-direction: column; gap: 4px; }
 .key { display: flex; align-items: center; gap: 5px; }
 .key i { width: 2px; height: 9px; flex: none; background: var(--led1); }
 
@@ -504,7 +531,7 @@ const tickLeft = `${PASS_PERCENT}%`;
    for and its list can scroll inside that; the steps pane sits at the top. */
 .panes { display: flex; gap: 16px; align-items: stretch; flex: 1 1 auto; min-height: 0; }
 .parts {
-  width: 222px;
+  width: v-bind(partsWidth);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -512,7 +539,7 @@ const tickLeft = `${PASS_PERCENT}%`;
 }
 .pgrid {
   display: grid;
-  grid-template-columns: 76px 1fr 34px;
+  grid-template-columns: v-bind(paneChip) 1fr 34px;
   align-items: center;
   gap: 10px;
 }
