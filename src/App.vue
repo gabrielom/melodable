@@ -17,7 +17,6 @@ import { useTrainer } from "@/composables/useTrainer";
 import { AudioEngine, type Bus } from "@/engine/audio";
 import { PADS, PAD_KEY_MAP, PIANO_KEY_MAP, noteToPad, padLaneOf } from "@/engine/gm";
 import { parseMidiFile, midiToLesson, type ParsedMidi } from "@/engine/midi-file";
-import { readSongFile, songLessons } from "@/engine/song-file";
 import { TEMPO_MAX, TEMPO_MIN, shownTempo } from "@/engine/types";
 import type { MidiMessage, InstrumentType } from "@/engine/types";
 
@@ -220,46 +219,8 @@ const importResult = computed(() => {
 });
 const importAnalysis = computed(() => importResult.value?.analysis ?? null);
 
-/** What the dialog is about: a MIDI clip, or a song file that could not be read. */
-const importKind = ref<"clip" | "song">("clip");
-
 function openImport() {
   fileInput.value?.click();
-}
-
-/**
- * A song file — a MIDI and the sections it is learned in
- * (`engine/song-file.ts`) — rather than a clip. Told apart by its name, the
- * one thing the picker hands over before the file is read.
- */
-const isSongFile = (name: string) => /\.json$/i.test(name);
-
-/**
- * Import a song file: a lesson per section and the song they make, then open
- * the song — its picker is what shows that the import worked, and lists what
- * came in. Nothing is asked first: everything the clip dialog asks (name,
- * tempo, instrument) the file has already said. A file that cannot be read
- * puts the dialog up in its error state, with what is wrong in words.
- */
-async function importSong(file: File) {
-  try {
-    const stamp = `import-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;
-    const song = songLessons(readSongFile(await file.text()), (i) => `${stamp}-${i}`);
-    lessons.addLessons(song.lessons);
-    const course = courses.combine(
-      song.name,
-      song.lessons.map((l) => l.id),
-      { names: song.names, hint: song.hint },
-    );
-    if (course) openSong(course.id);
-  } catch (err) {
-    importKind.value = "song";
-    importFileName.value = file.name;
-    importParsed.value = null;
-    importPadOverrides.value = {};
-    importError.value = err instanceof Error ? err.message : String(err);
-    importOpen.value = true;
-  }
 }
 
 async function onImportFile(e: Event) {
@@ -267,9 +228,7 @@ async function onImportFile(e: Event) {
   const file = input.files?.[0];
   input.value = ""; // allow re-picking the same file
   if (!file) return;
-  if (isSongFile(file.name)) return importSong(file);
 
-  importKind.value = "clip";
   importFileName.value = file.name;
   importError.value = null;
   importParsed.value = null;
@@ -1755,8 +1714,8 @@ watch(
       <button
         v-if="view === 'home'"
         class="ico"
-        data-tip="Import a MIDI clip from Ableton, or a song file"
-        aria-label="Import a MIDI clip or a song file"
+        data-tip="Import a MIDI clip from Ableton"
+        aria-label="Import a MIDI clip"
         @click="openImport"
       >
         <svg
@@ -1778,7 +1737,7 @@ watch(
       <input
         ref="fileInput"
         type="file"
-        accept=".mid,.midi,audio/midi,.json,application/json"
+        accept=".mid,.midi,audio/midi"
         hidden
         @change="onImportFile"
       />
@@ -1970,7 +1929,6 @@ watch(
       :file-name="importFileName"
       :analysis="importAnalysis"
       :error="importError"
-      :kind="importKind"
       :instrument="importInstrument"
       @instrument="(i: InstrumentType) => (importInstrument = i)"
       @remap="(m) => (importPadOverrides = { ...importPadOverrides, [m.pitch]: m.pad })"
@@ -2150,8 +2108,8 @@ watch(
 /* The dropdown hangs off the chip, so the wrapper must not clip it. And it
    must not shrink: it is the bar's flex item, not the chip, so it gave way
    beside a title too long to fit and the chip, which cannot, ran 11px over
-   `NOTE` — every song file's step has such a title. The title gives way
-   alone. */
+   `NOTE` — every step of a built-in song has such a title. The title gives
+   way alone. */
 .keychip-wrap { position: relative; display: inline-flex; flex: none; }
 
 .tempo {

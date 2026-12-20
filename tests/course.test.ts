@@ -4,6 +4,7 @@ import {
   PASS_PERCENT,
   type Course,
   type HandsOf,
+  applySongEdit,
   handToPlay,
   passes,
   pointsToGo,
@@ -16,6 +17,7 @@ import {
   stepsOf,
   usableCourses,
   usableProgress,
+  usableSongEdits,
   withRun,
 } from "../src/engine/course";
 import { TEMPO_MAX, TEMPO_MIN, shownTempo } from "../src/engine/types";
@@ -338,17 +340,41 @@ describe("a song file's exercises, each played one way", () => {
     expect(r.following).toMatchObject({ index: 1, hand: "R" });
   });
 
-  it("keeps the names with their steps when read back, and drops a list that does not line up", () => {
+  it("is never read back from the store as built in, or as named", () => {
+    // A song file's songs ship with the app and are never stored, so a
+    // stored song saying it is one was not written by this app.
     const ids = ["lh", "rh", "both", "full"];
-    expect(usableCourses([FILE], ids)).toEqual([FILE]);
-    // A step whose lesson is gone takes its name with it.
-    expect(usableCourses([FILE], ["lh", "both", "full"])[0]).toMatchObject({
-      lessonIds: ["lh", "both", "full"],
-      names: ["Cm left hand", "Cm both hands", "Complete song, 200 BPM"],
+    expect(usableCourses([{ ...FILE, builtin: true }], ids)).toEqual([
+      { id: "c9", name: "El Día de Mi Suerte new", lessonIds: ids },
+    ]);
+  });
+});
+
+describe("renaming a song", () => {
+  it("takes a name and a description, and keeps the old name for a blank one", () => {
+    expect(applySongEdit(SONG, { name: "  Lavoe  ", hint: " Montuno " })).toEqual({
+      ...SONG,
+      name: "Lavoe",
+      hint: "Montuno",
     });
-    // A list of the wrong length, or with a blank in it, names nothing.
-    expect(usableCourses([{ ...FILE, names: ["x"] }], ids)[0].names).toBeUndefined();
-    expect(usableCourses([{ ...FILE, names: ["a", " ", "c", "d"] }], ids)[0].names).toBeUndefined();
+    expect(applySongEdit(SONG, { name: "   " }).name).toBe("El Día de Mi Suerte");
+    // A description can be emptied.
+    expect(applySongEdit({ ...SONG, hint: "Old" }, { hint: "" }).hint).toBe("");
+    // The song it was given is left as it was.
+    expect(SONG.name).toBe("El Día de Mi Suerte");
+  });
+
+  it("reads a built-in song's saved name and description back as text, and nothing else", () => {
+    expect(
+      usableSongEdits({
+        a: { name: "Mine", hint: "Notes", bpm: 90 },
+        b: { name: 3, hint: null },
+        c: "renamed",
+        d: null,
+      }),
+    ).toEqual({ a: { name: "Mine", hint: "Notes" }, b: {} });
+    expect(usableSongEdits(null)).toEqual({});
+    expect(usableSongEdits([{ name: "x" }])).toEqual({});
   });
 });
 

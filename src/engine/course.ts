@@ -57,6 +57,13 @@ export interface Course {
    * its place (`stepLabel`), which is all a song combined by hand can say.
    */
   names?: string[];
+  /**
+   * A song that ships with the app (`data/songs`). It comes from the code on
+   * every launch, like a built-in lesson, so it is never stored and cannot
+   * be split; what the player renames is laid over it. A stored song is
+   * never one (`usableCourses` does not read this).
+   */
+  builtin?: boolean;
 }
 
 /**
@@ -340,6 +347,24 @@ export function stepReport(
   };
 }
 
+/** What edit mode changes about a song itself: its tempo and key are its sections'. */
+export interface SongEdit {
+  name?: string;
+  hint?: string;
+}
+
+/**
+ * A song renamed or redescribed. A blank name keeps the old one, for the
+ * reason `applyEdit` gives: a card with no name cannot be told apart. A
+ * description can be emptied.
+ */
+export function applySongEdit(course: Course, edit: SongEdit): Course {
+  const next: Course = { ...course };
+  if (typeof edit.name === "string" && edit.name.trim()) next.name = edit.name.trim();
+  if (typeof edit.hint === "string") next.hint = edit.hint.trim();
+  return next;
+}
+
 /**
  * Songs read back from the store, with anything that no longer holds together
  * dropped.
@@ -357,17 +382,8 @@ export function usableCourses(saved: unknown, lessonIds: readonly string[]): Cou
   const out: Course[] = [];
   for (const c of saved) {
     if (!c || typeof c !== "object") continue;
-    const { id, name, hint, lessonIds: ids, names: given } = c as Record<string, unknown>;
+    const { id, name, hint, lessonIds: ids } = c as Record<string, unknown>;
     if (typeof id !== "string" || typeof name !== "string" || !Array.isArray(ids)) continue;
-    // Step names travel with their steps, index for index. A list that does
-    // not line up with the steps names nothing, and the steps go back to
-    // being named by their place.
-    const named: string[] | null =
-      Array.isArray(given) &&
-      given.length === ids.length &&
-      given.every((n) => typeof n === "string" && n.trim().length > 0)
-        ? (given as string[])
-        : null;
     // Songs are found by id — progress, the picker, a card's key — so a
     // second one under an id already taken could only ever be mistaken for
     // the first.
@@ -377,19 +393,32 @@ export function usableCourses(saved: unknown, lessonIds: readonly string[]): Cou
     // kept by lesson, so two steps of one lesson are two rows sharing a
     // single score.
     const steps: string[] = [];
-    const names: string[] = [];
-    ids.forEach((x, i) => {
-      if (typeof x !== "string" || !known.has(x) || claimed.has(x) || steps.includes(x)) return;
+    for (const x of ids) {
+      if (typeof x !== "string" || !known.has(x) || claimed.has(x) || steps.includes(x)) continue;
       steps.push(x);
-      if (named) names.push(named[i].trim());
-    });
+    }
     if (steps.length < 2) continue;
     for (const s of steps) claimed.add(s);
     songs.add(id);
-    const song: Course = { id, name, lessonIds: steps };
-    if (typeof hint === "string") song.hint = hint;
-    if (named) song.names = names;
-    out.push(song);
+    out.push(typeof hint === "string" ? { id, name, hint, lessonIds: steps } : { id, name, lessonIds: steps });
+  }
+  return out;
+}
+
+/**
+ * The names and descriptions given to built-in songs, read back from the
+ * store: text, by song id, and nothing else.
+ */
+export function usableSongEdits(saved: unknown): Record<string, SongEdit> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  const out: Record<string, SongEdit> = {};
+  for (const [id, raw] of Object.entries(saved as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as Record<string, unknown>;
+    const edit: SongEdit = {};
+    if (typeof e.name === "string") edit.name = e.name;
+    if (typeof e.hint === "string") edit.hint = e.hint;
+    out[id] = edit;
   }
   return out;
 }

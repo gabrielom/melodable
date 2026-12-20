@@ -3,18 +3,20 @@ import { computed, ref, watch } from "vue";
 import type { Lesson } from "@/engine/types";
 import { stepHandsFor, type StepHand } from "@/engine/hands";
 import { BUILTIN_LESSONS } from "@/data/lessons";
+import { BUILTIN_SONGS } from "@/data/songs";
 import { usableImports } from "@/engine/library";
 import { applyEdit, usableEdits, type LessonEdit } from "@/engine/lesson-edit";
 import { persistGet, persistSet } from "./persist";
 
 /**
  * The lesson library and where the player currently is in it. The built-in
- * progression seeds the list; MIDI imports are appended at runtime. Selection
- * and advancement live here so the trainer and the home screen share one
- * source of truth.
+ * progression seeds the list, then the sections of the built-in songs (which
+ * the home grid shows as their songs); MIDI imports are appended at runtime.
+ * Selection and advancement live here so the trainer and the home screen
+ * share one source of truth.
  */
 export const useLessons = defineStore("lessons", () => {
-  const lessons = ref<Lesson[]>([...BUILTIN_LESSONS]);
+  const lessons = ref<Lesson[]>([...BUILTIN_LESSONS, ...BUILTIN_SONGS.flatMap((s) => s.lessons)]);
   const currentIndex = ref(0);
   const hydrated = ref(false);
 
@@ -100,16 +102,6 @@ export const useLessons = defineStore("lessons", () => {
   }
 
   /**
-   * Append several lessons at once — a song file's sections — and save once.
-   * The selection stays where it was: the song they make is what gets opened.
-   */
-  function addLessons(added: readonly Lesson[]): void {
-    if (!added.length) return;
-    lessons.value = [...lessons.value, ...added];
-    void persistSet("importedLessons", imported.value);
-  }
-
-  /**
    * Edits made to built-in lessons. A built-in comes from the code rather than
    * the store, so what the player changed about it is kept apart and laid
    * over it on every launch. An import is simply saved as edited.
@@ -176,7 +168,6 @@ export const useLessons = defineStore("lessons", () => {
     advance,
     stepHandsOf,
     addLesson,
-    addLessons,
     editLesson,
   };
 });

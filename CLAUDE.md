@@ -608,13 +608,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   says `BARS 29–44` — parts are separate clips and where one sits in the
   song is not known, so a position would be a guess; and a part with one
   hand gets no hand steps (an empty step would pass itself).
-- **A song file is a practice plan, imported like a clip** (`engine/song-file.ts`,
-  the user's spec of 19 Dec 2026, "progressive piano practice"). One MIDI, byte
-  for byte as base64 in a `.json`, and its sections: bars, a hand (`R`, `L` or
-  `BOTH`), `octaves: false`, a tempo, repeats, a hint. The Import button takes
-  it beside `.mid`, and it becomes **exactly what edit mode makes**: a lesson
-  per section among the imports and a `Course` over them, so history,
-  progress, the picker, the summary, `SPLIT` and edit mode all work on it
+- **A song file is a practice plan, and the songs that ship are written in
+  one** (`engine/song-file.ts`, `src/data/songs/`; the user's spec of 19 Dec
+  2026, "progressive piano practice"). One MIDI, byte for byte as base64 in a
+  `.json`, and its sections: bars, a hand (`R`, `L` or `BOTH`), `octaves:
+  false`, a tempo, repeats, a hint. Read at launch, it becomes **exactly what
+  edit mode makes**: a lesson per section and a `Course` over them, so
+  history, progress, the picker, the summary and edit mode all work on it
   unchanged and nothing downstream learns where it came from. What a file adds
   is the two things edit mode cannot say. **`Course.names`**: a step is called
   "Cm left hand", not `PART A` — `Step.label` in a chip's capitals,
@@ -642,10 +642,29 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   (`Lesson.grid`, taken by `lessonTargets` before it looks for one), as hands
   and key are: a played file's eight-bar Section C, read alone, sat nearer a
   crotchet grid than a quaver one, and 21 of its 89 notes moved onto the beat.
-  **No song file is in the repository, on any branch** — the user's decision
-  of 19 Dec 2026: the repo is public, and the song this was made for is
-  someone's transcription. Song files live in the project's files and on the
-  Mac; the tests write their bars out by hand.
+  **The songs are built in, and there is no song-file import** — the user's
+  decision of 20 Dec 2026: song material may go in the repository, which
+  stays public (asked, they chose to keep it so); only the recording stays
+  off. An import for song files was built on 19 Dec, while the songs had to
+  stay off GitHub, and taken out the next day as unused. To add a song, add
+  its file to `src/data/songs/` and a line to that folder's index.
+  **A built-in song is kept like a built-in lesson** (`Course.builtin`): its
+  lessons and its song come from the code on every launch and are never
+  written to the store — `courses` holds only the songs the player made, and
+  a stored song cannot claim a built-in one's steps or its id. A name or
+  description given to one in edit mode is kept apart (`builtinSongEdits`,
+  laid over it by `applySongEdit`); its sections' tempo and key go through
+  `builtinEdits` like any built-in lesson's. It cannot be split, since it
+  would be back on the next launch, so its card in edit mode has no `SPLIT`
+  and no caption under it: a control taken away, not a state invented.
+  **A step's id is its name, not its place** (`builtin-<file>-<section>`):
+  history and passes are kept by lesson id, so a plan that is reordered or
+  added to keeps each step's record with it, and two sections of one song
+  may not share a name (`tests/songs.test.ts` holds them to it, and pins
+  what each step of El Día de Mi Suerte plays). Reading the two songs costs
+  about 20ms each at launch in Chromium. **The licence is the code's, not the
+  songs'**: they are transcriptions of recordings, there for the user's own
+  practice.
   **Not designed, and wants drawing**: in the single-list picker the chip
   column widens to the longest name, and the header's `80%` key goes under its
   label when that leaves it no room; the summary's stepper gives each node

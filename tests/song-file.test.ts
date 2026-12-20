@@ -15,7 +15,6 @@ import { gridFor, momentsOf } from "../src/engine/quantize";
 import { lessonTargets } from "../src/engine/scoring";
 import { lessonKey } from "../src/engine/lesson-edit";
 import { isUsableLesson } from "../src/engine/library";
-import { usableCourses } from "../src/engine/course";
 import type { Lesson } from "../src/engine/types";
 
 /**
@@ -291,10 +290,11 @@ describe("songLessons", () => {
       ["s0", "Montuno · Minor bar", "Mine"],
       ["s1", "Montuno · Whole", "The whole song"],
     ]);
-    expect(b.lessons.every((l) => l.source === "midi-import")).toBe(true);
+    // A song file is how the songs that ship with the app are written.
+    expect(b.lessons.every((l) => l.source === "builtin")).toBe(true);
   });
 
-  it("makes lessons and a song that survive being saved and read back", () => {
+  it("makes lessons as well-formed as any the library keeps", () => {
     const b = build({
       sections: [
         { name: "LH", bars: [3, 3], hand: "L", bpm: 80 },
@@ -302,10 +302,7 @@ describe("songLessons", () => {
         { name: "Whole" },
       ],
     });
-    const saved = JSON.parse(JSON.stringify(b.lessons));
-    expect(saved.every(isUsableLesson)).toBe(true);
-    const song = { id: "c1", name: b.name, lessonIds: b.lessons.map((l) => l.id), names: b.names };
-    expect(usableCourses([song], song.lessonIds)).toEqual([song]);
+    expect(b.lessons.every(isUsableLesson)).toBe(true);
   });
 
   it("puts a downbeat struck a hair early in the bar it was aimed at", () => {

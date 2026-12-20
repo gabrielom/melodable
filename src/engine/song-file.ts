@@ -1,14 +1,15 @@
 /**
  * A song file: one MIDI, and the sections a piece is learned in.
  *
- * A practice plan written down so it can be imported like a clip — the
- * transcription byte for byte, and a list of sections, each a stretch of its
- * bars played one way: a hand or both, with or without the hand's octave
- * doublings, at a tempo of its own. Importing one makes a song exactly like
- * one combined in edit mode — a lesson per section, in order, the last being
- * the whole piece — so the trainer, the scorer and the run history never learn
- * that a lesson came from a file. What a file adds is what edit mode cannot
- * say: a name for each step, and one hand for an exercise that is for one.
+ * A practice plan written down — the transcription byte for byte, and a list
+ * of sections, each a stretch of its bars played one way: a hand or both,
+ * with or without the hand's octave doublings, at a tempo of its own. It is
+ * how the songs that ship with the app are written (`data/songs`), and reading
+ * one makes a song exactly like one combined in edit mode — a lesson per
+ * section, in order, the last being the whole piece — so the trainer, the
+ * scorer and the run history never learn that a lesson came from a file. What
+ * a file adds is what edit mode cannot say: a name for each step, and one hand
+ * for an exercise that is for one.
  *
  * **Every section is a reading of the one MIDI, never a copy edited by hand**
  * (the user's spec: "represent exercises as transformations of the source
@@ -17,9 +18,7 @@
  *
  * **Nothing here knows any song.** A file names its bars; which notes a
  * stretch holds, which hand plays each and what an octave doubling is are the
- * same rules for every piece. The files themselves are not in the repository:
- * the one this was written for is someone's transcription, and the repository
- * is public.
+ * same rules for every piece.
  *
  * The format, as JSON:
  *
@@ -89,7 +88,7 @@ export interface SongFile {
   sections: SongSection[];
 }
 
-/** What importing a song file adds: a lesson per section, and the song they make. */
+/** What a song file makes: a lesson per section, and the song they make. */
 export interface SongBuild {
   name: string;
   hint?: string;
@@ -151,11 +150,12 @@ const isTempo = (v: unknown): v is number =>
 
 /**
  * Read a song file's text, or throw an error that says what is wrong with it
- * in words — the import dialog shows the message as it is.
+ * in words.
  *
  * Checked field by field, like everything read back from the store: a file is
  * text anyone can edit, and a section with no bars to stand on would not fail
- * here but three screens later.
+ * here but three screens later. A built-in song that fails is caught by the
+ * tests, which read every one.
  */
 export function readSongFile(text: string): SongFile {
   let raw: unknown;
@@ -381,7 +381,7 @@ export function songLessons(file: SongFile, newId: (index: number) => string): S
       bars: last - first + 1,
       beatsPerBar: bpb,
       notes,
-      source: "midi-import",
+      source: "builtin",
       hint: section.hint ?? describeSection(section.bars, section.hand, octaves),
     };
     if (section.repeats !== undefined) lesson.repeats = section.repeats;
