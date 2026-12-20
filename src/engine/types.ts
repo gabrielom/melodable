@@ -77,6 +77,23 @@ export interface Lesson {
    * Read it through `authoredKey`, which checks it.
    */
   key?: number;
+  /**
+   * The one way this lesson is played, when it is an exercise rather than a
+   * piece: a hand, the other being played back by the app and drawn greyed
+   * (handoff 15's one-hand step), or both together with no one-hand steps
+   * offered. Absent, a piano part with notes in both hands is learned right
+   * hand, left hand, then both. Only a song file sets it
+   * (`engine/song-file.ts`); a clip never does. Read through `stepHandsFor`.
+   */
+  hand?: "R" | "L" | "BOTH";
+  /**
+   * The grid its notes are put on (one of `GRIDS`), when the lesson is a
+   * stretch of a longer piece that was already read whole. A song file's
+   * sections carry their file's grid: a bar or two of a played clip, read on
+   * its own, can be called crotchets and lose its offbeats. Absent,
+   * `lessonTargets` finds one from the notes (`gridFor`), as for any clip.
+   */
+  grid?: number;
 }
 
 /** Raw MIDI event coming up from Rust via the `midi://message` event. */

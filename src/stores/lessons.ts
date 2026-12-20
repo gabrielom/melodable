@@ -3,18 +3,20 @@ import { computed, ref, watch } from "vue";
 import type { Lesson } from "@/engine/types";
 import { stepHandsFor, type StepHand } from "@/engine/hands";
 import { BUILTIN_LESSONS } from "@/data/lessons";
+import { BUILTIN_SONGS } from "@/data/songs";
 import { usableImports } from "@/engine/library";
 import { applyEdit, usableEdits, type LessonEdit } from "@/engine/lesson-edit";
 import { persistGet, persistSet } from "./persist";
 
 /**
  * The lesson library and where the player currently is in it. The built-in
- * progression seeds the list; MIDI imports are appended at runtime. Selection
- * and advancement live here so the trainer and the home screen share one
- * source of truth.
+ * progression seeds the list, then the sections of the built-in songs (which
+ * the home grid shows as their songs); MIDI imports are appended at runtime.
+ * Selection and advancement live here so the trainer and the home screen
+ * share one source of truth.
  */
 export const useLessons = defineStore("lessons", () => {
-  const lessons = ref<Lesson[]>([...BUILTIN_LESSONS]);
+  const lessons = ref<Lesson[]>([...BUILTIN_LESSONS, ...BUILTIN_SONGS.flatMap((s) => s.lessons)]);
   const currentIndex = ref(0);
   const hydrated = ref(false);
 
@@ -28,10 +30,21 @@ export const useLessons = defineStore("lessons", () => {
    */
   const hand = ref<StepHand>("BOTH");
 
+  /**
+   * The hand a lesson is played with when `wanted` is asked for: that, unless
+   * the lesson is played one way only — an exercise for one hand
+   * (`Lesson.hand`) is that hand wherever it is opened from.
+   */
+  function handFor(l: Lesson | undefined, wanted: StepHand): StepHand {
+    if (!l) return wanted;
+    const steps = stepHandsFor(l);
+    return steps.length === 1 ? steps[0] : wanted;
+  }
+
   function selectIndex(i: number): void {
     if (i >= 0 && i < lessons.value.length) {
       currentIndex.value = i;
-      hand.value = "BOTH";
+      hand.value = handFor(lessons.value[i], "BOTH");
     }
   }
 
@@ -39,7 +52,7 @@ export const useLessons = defineStore("lessons", () => {
     const i = lessons.value.findIndex((l) => l.id === id);
     if (i >= 0) {
       currentIndex.value = i;
-      hand.value = withHand;
+      hand.value = handFor(lessons.value[i], withHand);
     }
   }
 
@@ -54,7 +67,7 @@ export const useLessons = defineStore("lessons", () => {
     for (let i = currentIndex.value + 1; i < lessons.value.length; i++) {
       if (skip(lessons.value[i])) continue;
       currentIndex.value = i;
-      hand.value = "BOTH";
+      hand.value = handFor(lessons.value[i], "BOTH");
       return current.value;
     }
     return null;
@@ -84,7 +97,7 @@ export const useLessons = defineStore("lessons", () => {
   function addLesson(lesson: Lesson): void {
     lessons.value = [...lessons.value, lesson];
     currentIndex.value = lessons.value.length - 1;
-    hand.value = "BOTH";
+    hand.value = handFor(lesson, "BOTH");
     void persistSet("importedLessons", imported.value);
   }
 

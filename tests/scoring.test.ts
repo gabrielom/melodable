@@ -80,6 +80,25 @@ describe("lessonTargets", () => {
     ]);
   });
 
+  it("puts a lesson on the grid it carries, rather than one found from its few notes", () => {
+    // A bar of a played clip: on the beat but a little late, and one offbeat.
+    // Read alone it is crotchets, and the offbeat would land on beat 3.
+    const sparse: Lesson = {
+      ...lesson,
+      instrument: "piano",
+      bars: 1,
+      notes: [
+        { time: 0.06, pitch: 60, duration: 0.9 },
+        { time: 1.06, pitch: 60, duration: 0.9 },
+        { time: 2.06, pitch: 60, duration: 0.9 },
+        { time: 2.56, pitch: 67, duration: 0.4 },
+        { time: 3.06, pitch: 60, duration: 0.9 },
+      ],
+    };
+    expect(lessonTargets(sparse, (p) => p).map((t) => t.beat)).toEqual([0, 1, 2, 3, 3]);
+    expect(lessonTargets({ ...sparse, grid: 0.5 }, (p) => p).map((t) => t.beat)).toEqual([0, 1, 2, 2.5, 3]);
+  });
+
   it("keeps one note where a clip has the same one twice", () => {
     // Two layers drawn on top of each other, as both imported I Follow Rivers
     // clips have. A key is struck once: the strike takes one of the pair and

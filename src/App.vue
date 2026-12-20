@@ -33,8 +33,8 @@ import { chordName, diatonicTriad, romanOf } from "@/engine/harmony";
 import RunSummary from "@/components/RunSummary.vue";
 import SongLightbox from "@/components/SongLightbox.vue";
 import KeyMenu from "@/components/KeyMenu.vue";
-import { sentenceCase, songState, stepLabel } from "@/engine/course";
-import { HAND_TITLE, describeStep, stepHandsFor, type StepHand } from "@/engine/hands";
+import { songState } from "@/engine/course";
+import { HAND_TITLE, describeStep, type StepHand } from "@/engine/hands";
 import { lessonRepeats } from "@/engine/scoring";
 import { lessonKey, type LessonEdit } from "@/engine/lesson-edit";
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
@@ -91,13 +91,16 @@ const songsComplete = computed<Record<string, number>>(() =>
  */
 const songMenuSections = computed(() => {
   const c = courses.courses.find((x) => x.id === songMenu.value);
-  if (!c) return [];
+  const st = songMenuState.value;
+  if (!c || !st) return [];
   return c.lessonIds.map((id, i) => {
     const l = lessons.lessons.find((x) => x.id === id);
     if (!l) return { bars: 0, bpm: 0 };
     const last = i === c.lessonIds.length - 1;
-    const completes = last ? "the song" : sentenceCase(stepLabel(i, c.lessonIds.length));
-    const hands: StepHand[] = last ? ["BOTH"] : stepHandsFor(l);
+    const completes = last ? "the song" : st.steps[i].title;
+    // The steps the song itself gives the part — the same list its rows and
+    // cards are drawn from, so a card always has its description.
+    const hands: StepHand[] = st.steps[i].hands.map((h) => h.hand);
     return {
       bars: l.bars * lessonRepeats(l),
       bpm: l.bpm,
@@ -1444,9 +1447,10 @@ watch(
 
       <div class="spacer" />
       <!-- A one-hand step says which hand: the lane greys the other, and the
-           title is where the bar names what is being played. -->
+           title is where the bar names what is being played. An exercise for
+           one hand already says so in its name ("Cm left hand"). -->
       <span v-if="view === 'trainer'" class="title">{{
-        hand === "BOTH" ? lesson.name : `${lesson.name} · ${HAND_TITLE[hand]}`
+        hand === "BOTH" || lesson.hand ? lesson.name : `${lesson.name} · ${HAND_TITLE[hand]}`
       }}</span>
       <div class="spacer" />
 
@@ -2129,10 +2133,12 @@ watch(
 .keychip.open .caret { color: var(--active-txt); }
 .keychip .caret { font-size: 6.5px; font-style: normal; color: var(--txt3); opacity: 1; }
 .keychip:focus-visible { outline: 1px solid var(--head); outline-offset: 1px; }
-/* The dropdown hangs off the chip, so the wrapper must not clip it. */
-/* The chip holds its width, so a crowded bar truncates the title rather than
-   squeezing the key's read-out (turn 12 found it giving way under PAGE). */
-.keychip-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+/* The dropdown hangs off the chip, so the wrapper must not clip it. And it
+   must not shrink: it is the bar's flex item, not the chip, so it gave way
+   beside a title too long to fit and the chip, which cannot, ran 11px over
+   `NOTE` — every step of a built-in song has such a title. The title gives
+   way alone. */
+.keychip-wrap { position: relative; display: inline-flex; flex: none; }
 
 .tempo {
   gap: 5px;

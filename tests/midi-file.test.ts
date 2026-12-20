@@ -320,10 +320,16 @@ describe("midiToLesson", () => {
         ],
       }),
     );
-    const { lesson } = midiToLesson(parsed, "shifted.mid");
+    const { lesson, analysis } = midiToLesson(parsed, "shifted.mid");
     expect(lesson.notes[0].time).toBe(0);
     expect(lesson.notes[1].time).toBe(1);
     expect(lesson.bars).toBe(1);
+    // …and says how many, so a bar number the file's own way can be found.
+    expect(analysis.leadBars).toBe(1);
+  });
+
+  it("drops no bar from a clip that starts on its first beat", () => {
+    expect(midiToLesson(backbeat(), "b.mid").analysis.leadBars).toBe(0);
   });
 
   it("spans multiple bars when the clip is longer", () => {

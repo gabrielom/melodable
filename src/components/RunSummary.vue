@@ -37,7 +37,7 @@ import {
   tipAt,
   yOf,
 } from "@/components/run-history";
-import { handToPlay, sentenceCase, type StepReport } from "@/engine/course";
+import { handToPlay, type StepReport } from "@/engine/course";
 import { HAND_NAME, HAND_TITLE, stepName, type StepHand } from "@/engine/hands";
 import SongProgress from "@/components/SongProgress.vue";
 import { useSheetFit } from "@/composables/useSheetFit";
@@ -214,8 +214,9 @@ const title = computed(() => {
 const heading = computed(() => {
   const s = song.value;
   if (!s) return props.lessonName;
-  // The lesson line is in sentence case: "Part B", "Full song".
-  const part = `${s.courseName} · ${sentenceCase(s.label)}`;
+  // The lesson line is in sentence case: "Part B", "Full song" — or the
+  // step's own name as its song file wrote it, "Cm left hand".
+  const part = `${s.courseName} · ${s.title}`;
   return s.handed && s.hand !== "BOTH" ? `${part} · ${HAND_TITLE[s.hand]}` : part;
 });
 
@@ -235,11 +236,17 @@ const flag = computed<{ text: string; song: boolean } | null>(() => {
 /** This step, once the run is in. */
 const thisPassed = computed(() => song.value?.passed ?? false);
 
-/** "RUN PART C AGAIN", or for one hand "RUN LEFT HAND AGAIN" — the header names the part. */
+/**
+ * "RUN PART C AGAIN", or for one hand "RUN LEFT HAND AGAIN" — the header names
+ * the part. A step with a name of its own is not named again here: "CM RIGHT
+ * HAND WITHOUT OCTAVES" is already in the header twice, and beside a NEXT that
+ * names the following one the row would not fit the sheet.
+ */
 const againLabel = computed(() => {
   const s = song.value;
   if (!s) return "RUN AGAIN";
-  return s.hand === "BOTH" ? `RUN ${s.label} AGAIN` : `RUN ${HAND_NAME[s.hand]} AGAIN`;
+  if (s.handed && s.hand !== "BOTH") return `RUN ${HAND_NAME[s.hand]} AGAIN`;
+  return s.named ? "RUN AGAIN" : `RUN ${s.label} AGAIN`;
 });
 
 /**

@@ -37,7 +37,7 @@ import {
   sideOf,
   spreadPages,
 } from "@/engine/page-layout";
-import { MIN_NOTE_GAP_PX, smallestGap } from "@/engine/notation";
+import { MIN_NOTE_GAP_PX } from "@/engine/notation";
 import type { NoteInstance } from "@/engine/scoring";
 import type { Score } from "@/engine/score";
 import type { Rating } from "@/engine/types";
@@ -291,11 +291,13 @@ export class PageView implements LaneRenderer {
     // The engraver's view of the run: the lesson's own score, over every pass.
     const ef: LaneFrame = { ...f, score, passes };
     const head = this.engraver.pageHeader(ef);
-    const gap = smallestGap(score.beats);
+    // The scrolling sheet's own spacing (`Score.gap`, a quick note passing
+    // through already counted at the room it needs), so the two views agree
+    // on how much of this music fits a line.
     const set = setLines({
       bars: runBars,
       beatsPerBar: bpb,
-      natural: gap > 0 ? MIN_NOTE_GAP_PX / gap : 0,
+      natural: score.gap > 0 ? MIN_NOTE_GAP_PX / score.gap : 0,
       headerFirst: head.metre,
       header: head.plain,
       leads: (firstBar, bars, px) =>

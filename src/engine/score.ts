@@ -33,6 +33,8 @@ import {
   CLEF_STEP_OFFSET,
   FIGURE_BEAMS,
   FIGURE_BEATS,
+  MIN_NOTE_GAP_PX,
+  QUICK_NOTE_GAP_PX,
   barAccidentals,
   beamGroups,
   degreeLabel,
@@ -188,8 +190,14 @@ export interface Score {
   rests: ScoreRest[];
   /** The degree row, a group for every beat something is struck at, in time order. */
   degrees: ScoreDegrees[];
-  /** The distinct beats something is drawn at, ascending — what the zoom has to keep apart. */
+  /** The distinct beats something is drawn at, ascending. */
   beats: number[];
+  /**
+   * The gap the zoom gives two staff spaces (`sheetPxPerBeat`): the closest
+   * two of `beats` — unless they are a quick note passing through, which is
+   * set closer and so asks for less (`zoomGap`). Zero with fewer than two.
+   */
+  gap: number;
   /** The pattern's length. Everything above repeats every this many beats. */
   loopBeats: number;
 }
@@ -658,6 +666,9 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
     if (c.dotted) placeDots(c.heads);
   }
   writeAccidentals(chords, spelt, o);
+  const beats = [...new Set([...chords.map((c) => c.beat), ...rests.map((r) => r.beat)])].sort(
+    (x, y) => x - y,
+  );
 
   return {
     clefs: staves.clefs,
@@ -665,11 +676,95 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
     beams,
     rests,
     degrees: writeDegrees(chords, notes, spelt, keyFifths),
-    beats: [...new Set([...chords.map((c) => c.beat), ...rests.map((r) => r.beat)])].sort(
-      (x, y) => x - y,
-    ),
+    beats,
+    gap: zoomGap(beats, chords, rests, o),
     loopBeats,
   };
+}
+
+/**
+ * The gap the zoom gives two staff spaces: the closest two beats anything is
+ * drawn at — **except a quick note passing through, which needs only
+ * `QUICK_NOTE_GAP_PX`** and so counts for that much more.
+ *
+ * A pair is quick when it is closer than the **pulse of its bar**: the gap
+ * half the bar's time is spent in or under. A bar that runs in sixteenths
+ * keeps them two spaces apart; a sixteenth passing through a bar of quavers
+ * is set closer, as a printed page sets it, instead of zooming the whole
+ * lesson in twice as far as the same music without it.
+ *
+ * And only where nothing stands between the two heads but air. An accidental
+ * before the second, a dot, a flag or a head across the stem after the first,
+ * a rest at either, a tie from one to the other, a voice stepped aside, or the
+ * same line or space struck twice on a staff all need the room two spaces
+ * gives, and keep it.
+ */
+function zoomGap(
+  beats: readonly number[],
+  chords: readonly ScoreChord[],
+  rests: readonly ScoreRest[],
+  o: ScoreOptions,
+): number {
+  const { beatsPerBar, loopBeats } = o;
+  if (beats.length < 2) return 0;
+  // Each beat's gap to the next thing drawn — the last one's to the first of
+  // the next pass, so that every bar's time is counted.
+  const next = (i: number) => (i + 1 < beats.length ? beats[i + 1] : beats[0] + loopBeats);
+  const gaps = beats.map((b, i) => next(i) - b);
+  const barOf = (beat: number) => Math.floor(beat / beatsPerBar + EPS);
+  const inBar = new Map<number, number[]>();
+  beats.forEach((b, i) => {
+    const list = inBar.get(barOf(b));
+    if (list) list.push(gaps[i]);
+    else inBar.set(barOf(b), [gaps[i]]);
+  });
+  const pulse = new Map<number, number>();
+  for (const [bar, list] of inBar) {
+    const sorted = [...list].sort((x, y) => x - y);
+    const half = sorted.reduce((sum, g) => sum + g, 0) / 2;
+    let spent = 0;
+    for (const g of sorted) {
+      spent += g;
+      if (spent >= half - EPS) {
+        pulse.set(bar, g);
+        break;
+      }
+    }
+  }
+
+  const at = new Map<number, number[]>();
+  chords.forEach((c, i) => {
+    const list = at.get(c.beat);
+    if (list) list.push(i);
+    else at.set(c.beat, [i]);
+  });
+  const restAt = new Set(rests.map((r) => r.beat));
+  const flagged = (c: ScoreChord) => c.beam < 0 && FIGURE_BEAMS[c.figure] > 0;
+  /** Nothing between the heads at `a` and the heads at `b` but air. */
+  const bare = (a: number, b: number): boolean => {
+    if (restAt.has(a) || restAt.has(b)) return false;
+    const into = at.get(b) ?? [];
+    const from = (at.get(a) ?? []).map((i) => chords[i]);
+    const to = into.map((i) => chords[i]);
+    const after = (c: ScoreChord) =>
+      c.dotted ||
+      c.shifted ||
+      flagged(c) ||
+      c.heads.some((h) => h.flipped || into.includes(h.tieTo));
+    const before = (c: ScoreChord) =>
+      c.shifted || c.heads.some((h) => h.flipped || h.accidental !== null);
+    if (from.some(after) || to.some(before)) return false;
+    const twice = (x: ScoreChord, y: ScoreChord) =>
+      x.staff === y.staff && x.heads.some((h) => y.heads.some((k) => k.step === h.step));
+    return !from.some((x) => to.some((y) => twice(x, y)));
+  };
+
+  let gap = Infinity;
+  for (let i = 0; i + 1 < beats.length; i++) {
+    const quick = gaps[i] < pulse.get(barOf(beats[i]))! - EPS && bare(beats[i], beats[i + 1]);
+    gap = Math.min(gap, quick ? (gaps[i] * MIN_NOTE_GAP_PX) / QUICK_NOTE_GAP_PX : gaps[i]);
+  }
+  return gap;
 }
 
 /**

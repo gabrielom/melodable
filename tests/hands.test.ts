@@ -142,6 +142,19 @@ describe("stepHandsFor", () => {
     expect(stepHandsFor(piano([n(0, 72), n(1, 74)]))).toEqual(["BOTH"]);
     expect(stepHandsFor({ instrument: "pads", notes: PART })).toEqual(["BOTH"]);
   });
+
+  it("gives an exercise the one way its song file says it is played", () => {
+    expect(stepHandsFor({ ...piano(PART), hand: "L" })).toEqual(["L"]);
+    expect(stepHandsFor({ ...piano(PART), hand: "R" })).toEqual(["R"]);
+    expect(stepHandsFor({ ...piano(PART), hand: "BOTH" })).toEqual(["BOTH"]);
+  });
+
+  it("never gives a step with nothing in it to play", () => {
+    // All right hand: an exercise for the left would be silence.
+    expect(stepHandsFor({ ...piano([n(0, 72), n(1, 74)]), hand: "L" })).toEqual(["BOTH"]);
+    // A drum has no hands, whatever a lesson says.
+    expect(stepHandsFor({ instrument: "pads", notes: PART, hand: "L" })).toEqual(["BOTH"]);
+  });
 });
 
 describe("what a step says it plays", () => {

@@ -51,6 +51,19 @@ export interface Course {
   hint?: string;
   /** Lesson ids in the order they are learned. The last is the whole song. */
   lessonIds: string[];
+  /**
+   * What each step is called, as written, index for index with `lessonIds` —
+   * when a song file named them ("Cm left hand"). Absent, a step is named by
+   * its place (`stepLabel`), which is all a song combined by hand can say.
+   */
+  names?: string[];
+  /**
+   * A song that ships with the app (`data/songs`). It comes from the code on
+   * every launch, like a built-in lesson, so it is never stored and cannot
+   * be split; what the player renames is laid over it. A stored song is
+   * never one (`usableCourses` does not read this).
+   */
+  builtin?: boolean;
 }
 
 /**
@@ -87,11 +100,17 @@ export interface HandStep {
  */
 export interface Step {
   lessonId: string;
+  /** In the capitals a chip or a header uses: "PART C", "CM LEFT HAND". */
   label: string;
+  /** As a sentence writes it: "Part C", "Cm left hand" (`stepTitle`). */
+  title: string;
   state: StepState;
   /** Best qualifying both-hands run, or null if there has not been one. */
   best: number | null;
-  /** The part's steps in the order they are learned: R, L, BOTH — or BOTH alone. */
+  /**
+   * The part's steps in the order they are learned: R, L, BOTH — or one step
+   * alone, BOTH or the hand an exercise is for (`Lesson.hand`).
+   */
   hands: HandStep[];
 }
 
@@ -138,14 +157,26 @@ export function stepsOf(course: Course, progress: CourseProgress, handsOf?: Hand
     return { hand, key, best, state: best !== null && passes(best) ? "passed" : "todo" };
   };
   return course.lessonIds.map((lessonId, i) => {
+    const own: readonly StepHand[] = handsOf ? handsOf(lessonId) : ["BOTH"];
     // The full song is played with both hands and nothing else: it is the
-    // song, and the parts are where the hands are learned.
-    const order = i === last || !handsOf ? (["BOTH"] as const) : handsOf(lessonId);
-    const hands = (order.includes("BOTH") ? order : [...order, "BOTH" as const]).map((h) =>
-      handStep(lessonId, h),
+    // song, and the parts are where the hands are learned. A part played one
+    // way only — an exercise for one hand — is that one step, wherever it
+    // stands, and passing it is what completes the part.
+    const order = own.length === 1 ? own : i === last ? (["BOTH"] as const) : own;
+    const hands = (order.length === 1 || order.includes("BOTH") ? order : [...order, "BOTH" as const]).map(
+      (h) => handStep(lessonId, h),
     );
-    const both = hands[hands.length - 1];
-    return { lessonId, label: stepLabel(i, course.lessonIds.length), state: both.state, best: both.best, hands };
+    const mine = hands[hands.length - 1];
+    const name = course.names?.[i];
+    const label = name ? name.toUpperCase() : stepLabel(i, course.lessonIds.length);
+    return {
+      lessonId,
+      label,
+      title: name ?? sentenceCase(label),
+      state: mine.state,
+      best: mine.best,
+      hands,
+    };
   });
 }
 
@@ -160,12 +191,14 @@ export function suggestedStep(steps: readonly Step[]): number | null {
 
 /**
  * Which of a part's steps to play when the part is chosen without one: the
- * first not yet passed, right hand then left then both — or both, once the
- * part is complete, since that is the part itself.
+ * first not yet passed, right hand then left then both — or, once the part is
+ * complete, its last step, since that is the part itself: both hands, or the
+ * one hand an exercise is for.
  */
 export function handToPlay(step: Step): StepHand {
-  if (step.state === "passed") return "BOTH";
-  return step.hands.find((h) => h.state !== "passed")?.hand ?? "BOTH";
+  const own = step.hands[step.hands.length - 1]?.hand ?? "BOTH";
+  if (step.state === "passed") return own;
+  return step.hands.find((h) => h.state !== "passed")?.hand ?? own;
 }
 
 /** Where a song stands, as the section picker and the run summary show it. */
@@ -182,6 +215,13 @@ export interface SongState {
   stepCount: number;
   /** Every part is complete. */
   complete: boolean;
+  /**
+   * Some step is called something other than its place (`Course.names`): a
+   * song file's "Cm left hand", where a song combined by hand only ever says
+   * "PART A". A file that names its steps by their places reads as one that
+   * does not.
+   */
+  named: boolean;
 }
 
 export function songState(course: Course, progress: CourseProgress, handsOf?: HandsOf): SongState {
@@ -196,6 +236,7 @@ export function songState(course: Course, progress: CourseProgress, handsOf?: Ha
     suggestedHand: suggested === null ? null : handToPlay(steps[suggested]),
     stepCount: steps.reduce((n, s) => n + s.hands.length, 0),
     complete: passedCount === steps.length,
+    named: steps.some((s, i) => s.label !== stepLabel(i, steps.length)),
   };
 }
 
@@ -244,6 +285,8 @@ export interface StepReport extends SongState {
   /** The part just played, and which of its steps. */
   index: number;
   label: string;
+  /** The part as a sentence names it: "Part C", "Cm left hand". */
+  title: string;
   hand: StepHand;
   /** The part has one-hand steps — so the hand is worth naming. */
   handed: boolean;
@@ -291,14 +334,35 @@ export function stepReport(
     ...now,
     index,
     label: part.label,
+    title: part.title,
     hand,
     handed: part.hands.length > 1,
     qualified,
     justPassed: !wasPassed && passed,
-    partJustPassed: !wasPassed && passed && hand === "BOTH",
+    // The part's own step is its last: both hands, or the one hand of an
+    // exercise for one — passing that is what completes the part.
+    partJustPassed: !wasPassed && passed && at === part.hands.length - 1,
     passed,
     following,
   };
+}
+
+/** What edit mode changes about a song itself: its tempo and key are its sections'. */
+export interface SongEdit {
+  name?: string;
+  hint?: string;
+}
+
+/**
+ * A song renamed or redescribed. A blank name keeps the old one, for the
+ * reason `applyEdit` gives: a card with no name cannot be told apart. A
+ * description can be emptied.
+ */
+export function applySongEdit(course: Course, edit: SongEdit): Course {
+  const next: Course = { ...course };
+  if (typeof edit.name === "string" && edit.name.trim()) next.name = edit.name.trim();
+  if (typeof edit.hint === "string") next.hint = edit.hint.trim();
+  return next;
 }
 
 /**
@@ -337,6 +401,24 @@ export function usableCourses(saved: unknown, lessonIds: readonly string[]): Cou
     for (const s of steps) claimed.add(s);
     songs.add(id);
     out.push(typeof hint === "string" ? { id, name, hint, lessonIds: steps } : { id, name, lessonIds: steps });
+  }
+  return out;
+}
+
+/**
+ * The names and descriptions given to built-in songs, read back from the
+ * store: text, by song id, and nothing else.
+ */
+export function usableSongEdits(saved: unknown): Record<string, SongEdit> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+  const out: Record<string, SongEdit> = {};
+  for (const [id, raw] of Object.entries(saved as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as Record<string, unknown>;
+    const edit: SongEdit = {};
+    if (typeof e.name === "string") edit.name = e.name;
+    if (typeof e.hint === "string") edit.hint = e.hint;
+    out[id] = edit;
   }
   return out;
 }

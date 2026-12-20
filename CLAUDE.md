@@ -427,7 +427,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   itself by then; what is left is a hold whose end was fixed before a tempo
   change brought the finish forward, `retime` leaving a sounding note alone.
 - **Everything lives in the one transport bar**, which is also the macOS titlebar (left padding clears the traffic lights). It is 34px tall with every control 20px, and stays a single row with nothing hidden. No second toolbar row, no in-stage header.
-- **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. **`PAGE` then added 41px to every piano bar and the floor was not raised** — the design chose that (turn 12, frame 12c): measured with the built-in First Chords, piano in sheet or page now wants 1069.5px and piano in roll 1047.5. So handoff 12 §4's lever is spent: under the natural width **the colour cells narrow from 20px to 14px first** (`.seg.colours`, a shrink factor of 1000 and a 50px floor, so they take the whole shortfall until they reach it), and only then the title truncates. With El Día de Mi Suerte's title the bar is 1111px at natural size, and at 1050 the cells are 14px and the title 58px of its 101. **The `KEY` chip holds its width** (`flex-shrink: 0` on its wrapper): it was the one control that gave way to a crowded bar instead of the title, squeezing its read-out, and turn 12 found it doing so. If the bar ever needs more room still, the floor itself is the next decision, and it is the user's. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
+- **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. **`PAGE` then added 41px to every piano bar and the floor was not raised** — the design chose that (turn 12, frame 12c): measured with the built-in First Chords, piano in sheet or page now wants 1069.5px and piano in roll 1047.5. So handoff 12 §4's lever is spent: under the natural width **the colour cells narrow from 20px to 14px first** (`.seg.colours`, a shrink factor of 1000 and a 50px floor, so they take the whole shortfall until they reach it), and only then the title truncates. A title longer than its room makes the same shortfall at any width — every built-in song step's does (`El Día de Mi Suerte practice · Cm right hand without octaves` is 321px) — so beside one the cells are 14px on most windows; the sample in each still reads whole. With El Día de Mi Suerte's title the bar is 1111px at natural size, and at 1050 the cells are 14px and the title 58px of its 101. **The `KEY` chip holds its width** (`flex: none` on its wrapper): it was the one control that gave way to a crowded bar instead of the title, squeezing its read-out — the built-in songs' long step titles found it, and turn 12 found it again under `PAGE`. If the bar ever needs more room still, the floor itself is the next decision, and it is the user's. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
 - The bar carries **`data-tauri-drag-region="deep"`**, not the bare attribute. Tauri's shim walks up from the clicked node and stops at the first interactive element, so controls opt out of dragging by themselves; the bare form only catches direct hits on the header, which at this density is gaps and nothing else. Anything non-interactive that hangs off the bar — the dropdowns — needs `="false"` so a click on its own chrome doesn't drag the window. `-webkit-app-region` is Electron-only and does nothing here.
 - Dragging also needs **`core:window:allow-start-dragging`** in `src-tauri/capabilities/default.json`. `core:default` does *not* include it, and the shim swallows the rejection, so the failure is silent and looks like a CSS problem: the window still moves on the click that focuses it (AppKit handles that one) and double-click-zoom still works (`internal-toggle-maximize` *is* in the default set). Don't drop that grant.
 - Keep `-webkit-user-select: none` alongside the unprefixed rule. WKWebView only honours the plain property from Safari 17, and a live text selection beats the drag on the same mousedown.
@@ -610,6 +610,72 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   says `BARS 29–44` — parts are separate clips and where one sits in the
   song is not known, so a position would be a guess; and a part with one
   hand gets no hand steps (an empty step would pass itself).
+- **A song file is a practice plan, and the songs that ship are written in
+  one** (`engine/song-file.ts`, `src/data/songs/`; the user's spec of 19 Dec
+  2026, "progressive piano practice"). One MIDI, byte for byte as base64 in a
+  `.json`, and its sections: bars, a hand (`R`, `L` or `BOTH`), `octaves:
+  false`, a tempo, repeats, a hint. Read at launch, it becomes **exactly what
+  edit mode makes**: a lesson per section and a `Course` over them, so
+  history, progress, the picker, the summary and edit mode all work on it
+  unchanged and nothing downstream learns where it came from. What a file adds
+  is the two things edit mode cannot say. **`Course.names`**: a step is called
+  "Cm left hand", not `PART A` — `Step.label` in a chip's capitals,
+  `Step.title` as written; a file naming its steps by their places reads as
+  unnamed (`SongState.named`), so a step is only ever called something new
+  when it is. **`Lesson.hand`**: an exercise for one hand is that one step
+  (`stepHandsFor`) with no both-hands step after it, wherever it stands —
+  passing it completes the part (`partJustPassed` is the part's *last* step
+  passing, which for every song combined by hand is still `BOTH`). The other
+  hand is played back greyed, as in any one-hand step: the spec's "left hand"
+  is the left hand against the song, not in silence.
+  **Every section is a reading of the one MIDI**, never a copy edited by hand
+  (the spec: "exercises as transformations of the source MIDI", "preserve the
+  original MIDI unmodified"). Bars are the file's own numbers, counted from
+  its first tick, lead-in included (`MidiAnalysis.leadBars`): what Ableton
+  shows for the file, not what the app shows after dropping its empty bars.
+  Which bar a note is in is read on the file's own grid, so a played downbeat
+  a hair early is in the bar it was aimed at. Hands are read over the whole
+  file and never over the stretch, and every section is set in one key — the
+  file's `key`, else the whole MIDI's: read off one bar, a C minor montuno's
+  G bar has no flats at all. `octaves: false` leaves out, in the hand or hands
+  played, any note struck with the same pitch class lower in the same hand;
+  the lower note stays, being the hand's shape without its fifth finger.
+  **Every section is put on the grid its whole file is read on**
+  (`Lesson.grid`, taken by `lessonTargets` before it looks for one), as hands
+  and key are: a played file's eight-bar Section C, read alone, sat nearer a
+  crotchet grid than a quaver one, and 21 of its 89 notes moved onto the beat.
+  **The songs are built in, and there is no song-file import** — the user's
+  decision of 20 Dec 2026: song material may go in the repository, which
+  stays public (asked, they chose to keep it so); only the recording stays
+  off. An import for song files was built on 19 Dec, while the songs had to
+  stay off GitHub, and taken out the next day as unused. To add a song, add
+  its file to `src/data/songs/` and a line to that folder's index.
+  **A built-in song is kept like a built-in lesson** (`Course.builtin`): its
+  lessons and its song come from the code on every launch and are never
+  written to the store — `courses` holds only the songs the player made, and
+  a stored song cannot claim a built-in one's steps or its id. A name or
+  description given to one in edit mode is kept apart (`builtinSongEdits`,
+  laid over it by `applySongEdit`); its sections' tempo and key go through
+  `builtinEdits` like any built-in lesson's. It cannot be split, since it
+  would be back on the next launch, so its card in edit mode has no `SPLIT`
+  and no caption under it: a control taken away, not a state invented.
+  **A step's id is its name, not its place** (`builtin-<file>-<section>`):
+  history and passes are kept by lesson id, so a plan that is reordered or
+  added to keeps each step's record with it, and two sections of one song
+  may not share a name (`tests/songs.test.ts` holds them to it, and pins
+  what each step of El Día de Mi Suerte plays). Reading the two songs costs
+  about 20ms each at launch in Chromium. **The licence is the code's, not the
+  songs'**: they are transcriptions of recordings, there for the user's own
+  practice.
+  **Not designed, and wants drawing**: in the single-list picker the chip
+  column widens to the longest name, and the header's `80%` key goes under its
+  label when that leaves it no room; the summary's stepper gives each node
+  room for its label on two lines and scrolls sideways past eight sections,
+  centred on the section just played; and `RUN AGAIN` does not repeat a
+  step's own name, which the header already says twice and which would not
+  fit beside a `NEXT` naming the following one. **Not built**: assigning a
+  hand to a note by hand, which the spec asks for when a MIDI does not say —
+  the hands are read (`inferHands`), and a song file cannot yet overrule one.
 - **Sheet is a third trainer mode, not a third instrument** (handoff 10 §1).
   `ROLL | SHEET` swaps the renderer under the same transport and scorer —
   invariant 4 still holds, and `SheetStaff` is a renderer plus a pitch→staff
@@ -642,7 +708,11 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   not from a live instance, because a page shows notes the transport pruned
   long ago and notes it has not spawned yet.
   **The layout is fixed per lesson, like a PDF**: four bars a line, fewer only
-  where four bars of this music at its natural spacing cannot fit; each full
+  where four bars of this music at its natural spacing cannot fit — and that
+  spacing is the scrolling sheet's own (`Score.gap`, a quick note passing
+  through counted at its 1.2 spaces), so the two views agree on what crowds a
+  bar: the practice El Día's steps with passing sixteenths get three bars a
+  line, where they got two before `Score.gap` and the rest get four; each full
   line justified to the page's width, the last one ragged at the full lines'
   own spacing; lines packed onto pages with 34 to 102 units between them;
   the title over page 1, a running header and a page number on every page.
@@ -1459,7 +1529,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   scorer, the transport and all four renderers come through, so the beat a
   note is drawn on and the beat it is graded on are the same number.
   Quantising further downstream would separate them, and the playhead is the
-  grading line.
+  grading line. A lesson that carries its grid (`Lesson.grid`, a song file's
+  section) is put on that one and not searched: a few bars cut from a played
+  file are too few to find their own.
   **What it fixes is not cosmetic.** A clip that was played rather than drawn
   — the imported Ave Maria arpeggiates at 0, 0.5, 0.99, 1.469, 1.979 — has no
   grid at all, and `sheetPxPerBeat` scales the staff so the *closest* pair of
@@ -1571,13 +1643,41 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   1.29 showed five and 2.4 would show three and a third. A scrolling trainer
   has to keep something on screen to read into, so it takes the bottom of what
   print considers normal.
+  **Two spaces is for the pace the music moves at; a quick note passing
+  through gets 1.2** (`QUICK_NOTE_GAP_PX`) — the printed minimum above, a
+  chord's second, head beside head with a stem between, which is the same
+  picture as one note followed a step away by another. Two spaces used to go
+  to whichever pair was closest, so one sixteenth passing through a bar of
+  quavers set the zoom for the whole lesson: the practice El Día de Mi Suerte
+  has 108 of them (the left hand's passing C), and every step with one was
+  drawn **twice as wide** as the same music without — 136px a beat against
+  the 68 of the user's own songs, which they saw side by side and asked to
+  have as compact (20 Dec 2026). Those steps are now a fifth wider than the
+  user's songs (81.6), less on a wider window, and no wider from about
+  1,830px across, where the roll's own five bars are wider than both.
+  **One space was tried**, which keeps them exactly as wide: each passing
+  note's stem then runs through the head beside it. If the user asks for the
+  last fifth, that is the trade to put to them.
+  A pair is **quick** when it is closer than the **pulse of its bar** — the
+  gap half the bar's time is spent in or under — so a bar that *runs* in
+  sixteenths keeps them two spaces apart; and only where nothing stands
+  between the two heads but air (no accidental before the second; no dot,
+  flag, head across the stem or tie after the first; no rest at either; no
+  voice stepped aside; not the same line twice). All of it is `zoomGap` in
+  `engine/score.ts`. Measured across all 74 piano lessons there are (the
+  built-ins, the song files and the user's fifteen reference files), it moves
+  the zoom of the twelve practice steps with passing sixteenths and nothing
+  else. The pulse is the bar's and not the lesson's so that a bar of running
+  sixteenths in a slow lesson is not read as passing notes.
 - **Sheet's zoom is derived, not fixed.** §1.7 leaves it open: at 60px per beat
   a sixteenth falls 15px after its neighbour while a notehead is 19px wide.
-  `sheetPxPerBeat` keeps the roll's five bars unless the lesson's closest pair
+  `sheetPxPerBeat` keeps the roll's five bars unless the score's closest pair
   would collide, then zooms in until it clears — so nothing is ever drawn
   colliding and nothing zooms further than it must. The pair is the closest
   two beats **anything is drawn at** (`Score.beats`): a tied figure and a rest
-  need their room as much as an onset does.
+  need their room as much as an onset does. The score hands the zoom its gap
+  (`Score.gap`) with a quick note passing through already counted at the room
+  it needs (the entry above).
 - **One tempo range, `TEMPO_MIN`/`TEMPO_MAX` in `engine/types.ts`, and both
   controls read it.** There were two: the transport readout clamped to 50-160
   while the import dialog offered 40-240, so a clip could enter the library at
