@@ -12,6 +12,7 @@
  */
 
 import type { Lesson, NoteEvent } from "@/engine/types";
+import { GRIDS } from "@/engine/quantize";
 
 function isNote(n: unknown): n is NoteEvent {
   if (!n || typeof n !== "object") return false;
@@ -57,7 +58,10 @@ export function isUsableLesson(value: unknown): value is Lesson {
     // An exercise's hand, which only a song file sets: one of the three, or
     // none (`null` included, as for a length). Anything else is not a way of
     // playing the lesson that `stepHandsFor` knows.
-    (l.hand == null || l.hand === "R" || l.hand === "L" || l.hand === "BOTH")
+    (l.hand == null || l.hand === "R" || l.hand === "L" || l.hand === "BOTH") &&
+    // A grid a song file's section was put on: one the quantizer offers, or
+    // none. Any other number would snap every note to a beat no grid has.
+    (l.grid == null || GRIDS.includes(l.grid))
   );
 }
 

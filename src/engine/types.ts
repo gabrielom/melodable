@@ -86,6 +86,14 @@ export interface Lesson {
    * (`engine/song-file.ts`); a clip never does. Read through `stepHandsFor`.
    */
   hand?: "R" | "L" | "BOTH";
+  /**
+   * The grid its notes are put on (one of `GRIDS`), when the lesson is a
+   * stretch of a longer piece that was already read whole. A song file's
+   * sections carry their file's grid: a bar or two of a played clip, read on
+   * its own, can be called crotchets and lose its offbeats. Absent,
+   * `lessonTargets` finds one from the notes (`gridFor`), as for any clip.
+   */
+  grid?: number;
 }
 
 /** Raw MIDI event coming up from Rust via the `midi://message` event. */

@@ -638,6 +638,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   G bar has no flats at all. `octaves: false` leaves out, in the hand or hands
   played, any note struck with the same pitch class lower in the same hand;
   the lower note stays, being the hand's shape without its fifth finger.
+  **Optional notes are named by the file, never guessed** (`optional`: notes
+  by bar, beat — counted from 1, so `1.75` is the first beat's last
+  semiquaver — pitch and hand). A section with `optional: false` leaves them
+  out, and the note before one in the same hand that ends where it begins is
+  held on through it, which is what a pianist leaving out a passing note
+  does; with no such note the gap is a rest. A listed note the MIDI does not
+  have is an error that names it, never skipped: a list that quietly matched
+  nothing would leave every drill harder than written. The V2 edition the
+  user made with ChatGPT (20 Dec) marks 134 left-hand passing notes so, and
+  its drills leave them out.
+  **Every section is put on the grid its whole file is read on**
+  (`Lesson.grid`, taken by `lessonTargets` before it looks for one), as hands
+  and key are: a played file's eight-bar Section C, read alone, sat nearer a
+  crotchet grid than a quaver one, and 21 of its 89 notes moved onto the beat.
   **No song file is in the repository, on any branch** — the user's decision
   of 19 Dec 2026: the repo is public, and the song this was made for is
   someone's transcription. Song files live in the project's files and on the
@@ -1440,7 +1454,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   scorer, the transport and all four renderers come through, so the beat a
   note is drawn on and the beat it is graded on are the same number.
   Quantising further downstream would separate them, and the playhead is the
-  grading line.
+  grading line. A lesson that carries its grid (`Lesson.grid`, a song file's
+  section) is put on that one and not searched: a few bars cut from a played
+  file are too few to find their own.
   **What it fixes is not cosmetic.** A clip that was played rather than drawn
   — the imported Ave Maria arpeggiates at 0, 0.5, 0.99, 1.469, 1.979 — has no
   grid at all, and `sheetPxPerBeat` scales the staff so the *closest* pair of
