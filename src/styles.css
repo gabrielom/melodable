@@ -99,6 +99,7 @@
   --active-txt: #f2f2f3;
   --gutter: #1b1b1d;
   --lane: #141415;
+  /* Also the page view's desk, under its pages (`palette.desk`). */
   --elapsed: #0b0b0c;
   --grid: #202021;
   --head: #4ccfe0;
@@ -144,7 +145,9 @@
   --view-fill: #1b1b1d;
   --view-edge: #4a4a4e;
   /* Handoff 14's song and summary chrome. DOM-only, like `--led*`, so not
-     mirrored in theme.ts — no canvas draws any of these. */
+     mirrored in theme.ts — no canvas draws any of these, except `--scrim`,
+     which the page view lays over a page under the count-in
+     (`palette.scrim`). */
   --scrim: #000000cc;
   /* Best-bar tracks and row separators: the elapsed lane's own dark. */
   --bed: var(--elapsed);

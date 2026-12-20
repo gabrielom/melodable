@@ -11,7 +11,9 @@
  * renderer the lesson and the view mode ask for.
  */
 
-import type { NoteInstance } from "@/engine/scoring";
+import type { NoteInstance, TargetNote } from "@/engine/scoring";
+import type { RegionSource } from "@/engine/loop-region";
+import type { Rating } from "@/engine/types";
 import type { Score } from "@/engine/score";
 import type { Spelling } from "@/engine/notation";
 import type { Palette, Theme } from "@/engine/theme";
@@ -154,6 +156,42 @@ export interface LaneFrame {
    * run or past its end.
    */
   passes: number;
+
+  /** The page view's own half of the frame; null in every other view. */
+  page?: PageFrame | null;
+}
+
+/**
+ * What the page view needs beyond what every renderer gets (turn 12 of the
+ * design). A page is the **whole run** written out, so it is drawn from the
+ * lesson's own pattern and the run's own passes — never a loop region's,
+ * which the trainer plays as a pattern of its own and which a page shows only
+ * as a tinted stretch of the music it belongs to.
+ */
+export interface PageFrame {
+  /** The lesson's own pattern, written out once (`buildScore`). */
+  score: Score;
+  /** The pattern's notes, which the score's heads name by index. */
+  targets: readonly TargetNote[];
+  /** How many times the pattern plays in a run. */
+  passes: number;
+  /** The playhead in the run's own beats: at 0 before the run starts. */
+  runBeat: number;
+  /**
+   * The run's ratings by `pass:index` in the lesson's pattern — the overview
+   * strip's own map. Empty while parked, which previews what is to come.
+   */
+  ratings: ReadonlyMap<string, Rating>;
+  /**
+   * While a loop region is the pattern on the lane: where it lies in the run,
+   * and the source of each of its notes, so the notes on the page can be
+   * inked from the time round being played.
+   */
+  loop: { from: number; to: number; sources: readonly RegionSource[] } | null;
+  /** The region the strip is showing, tinted on the page; null without LOOP. */
+  tint: { from: number; to: number } | null;
+  /** The lesson's name, set over the first page and along the top of the rest. */
+  title: string;
 }
 
 /**
@@ -187,4 +225,11 @@ export interface LaneRenderer {
    * name the wrong bar. Null in a view drawing no ribbon.
    */
   ribbonBarAt(x: number, y: number): number | null;
+  /**
+   * The slice of the run on screen, for the strip's rectangle, where it is
+   * not `visibleBeats` — the page view, which shows two pages of the run while
+   * a loop region needs instances only for the time round being played.
+   * Measured from the playhead the strip is given, like `visibleBeats`.
+   */
+  overviewView?(): VisibleWindow;
 }

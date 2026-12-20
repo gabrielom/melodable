@@ -427,7 +427,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   itself by then; what is left is a hold whose end was fixed before a tempo
   change brought the finish forward, `retime` leaving a sounding note alone.
 - **Everything lives in the one transport bar**, which is also the macOS titlebar (left padding clears the traffic lights). It is 34px tall with every control 20px, and stays a single row with nothing hidden. No second toolbar row, no in-stage header.
-- **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. Handoff 12 §4 names the next lever if it is ever needed: compress the colour cells from 20px to 14px (−18px) before truncating anything. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
+- **The window floor is what keeps the bar intact**: `minWidth` in `tauri.conf.json` is **1050**, measured as the narrowest width where every control fits at natural size — **both bars**, taking the larger. The binding case is **piano in sheet** (1036px) — `KEY`, `NOTE | DEGREE`, the colour toggle and `ROLL | SHEET` at once; piano in roll needs 1014, pads 763, and the home bar only 596, so the longest *pads* title stopped being the constraint at handoff 11. **A plain browser understates the floor** — the device chip reads "NO DEVICE" at 91px rather than its 116px cap, and `linkAvailable` is false so the Link toggle is absent, so force the widest label when measuring (`scratchpad/floor13.mjs` does). Both now bite on the *home* bar only, which is 500px clear of the floor, so neither can decide it any more. The bar's 84px left inset is part of the budget too; the frames use 72, and the extra 12 is ours (72 left the ✕ almost touching the zoom button). Below the floor **nothing is pushed out** — handoff 11 §3.2's shrink order takes over: the spacers collapse, then the lesson title truncates (min 36px). The device name was the step between them (min 46px, keeping the LED and the caret) and still is, on the home bar, which never gets near the floor. It rose 16px when the `KEY` chip got the design's own `gap: 5px` / `0 7px` back (67.7 → 83.7px) — that spacing is the chip, so the width was paid rather than shaved — and then fell 123px when the device chip became home-only and another 103px when `GUIDE | CLICK` went, then rose 48px for `LOOP`. **`PAGE` then added 41px to every piano bar and the floor was not raised** — the design chose that (turn 12, frame 12c): measured with the built-in First Chords, piano in sheet or page now wants 1069.5px and piano in roll 1047.5. So handoff 12 §4's lever is spent: under the natural width **the colour cells narrow from 20px to 14px first** (`.seg.colours`, a shrink factor of 1000 and a 50px floor, so they take the whole shortfall until they reach it), and only then the title truncates. With El Día de Mi Suerte's title the bar is 1111px at natural size, and at 1050 the cells are 14px and the title 58px of its 101. **The `KEY` chip holds its width** (`flex-shrink: 0` on its wrapper): it was the one control that gave way to a crowded bar instead of the title, squeezing its read-out, and turn 12 found it doing so. If the bar ever needs more room still, the floor itself is the next decision, and it is the user's. The bar's own symptom is silent, so the check is `bar.scrollWidth <= bar.clientWidth`; jsdom has no layout, so that is a browser measurement and not a unit test.
 - The bar carries **`data-tauri-drag-region="deep"`**, not the bare attribute. Tauri's shim walks up from the clicked node and stops at the first interactive element, so controls opt out of dragging by themselves; the bare form only catches direct hits on the header, which at this density is gaps and nothing else. Anything non-interactive that hangs off the bar — the dropdowns — needs `="false"` so a click on its own chrome doesn't drag the window. `-webkit-app-region` is Electron-only and does nothing here.
 - Dragging also needs **`core:window:allow-start-dragging`** in `src-tauri/capabilities/default.json`. `core:default` does *not* include it, and the shim swallows the rejection, so the failure is silent and looks like a CSS problem: the window still moves on the click that focuses it (AppKit handles that one) and double-click-zoom still works (`internal-toggle-maximize` *is* in the default set). Don't drop that grant.
 - Keep `-webkit-user-select: none` alongside the unprefixed rule. WKWebView only honours the plain property from Safari 17, and a live text selection beats the drag on the same mousedown.
@@ -527,7 +527,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   light grey in dark because a 2px line in the on-chip vanishes there),
   `--todo`, `--chart-line`/`--chart-grid`, `--flag-best` and `--field-fill`.
   **DOM-only, like `--led*`, and not mirrored in `theme.ts`** — no canvas
-  draws any of them. Open with the designer: `--led1` and `EARLY` are the same
+  draws any of them, **except `--scrim`**, which the page view lays over a
+  page under the count-in and so carries as `palette.scrim` (with `--elapsed`
+  as `palette.desk`, the desk under the pages). Open with the designer: `--led1` and `EARLY` are the same
   hex in dark (their question 1). Their permanent BEST badge was left out at
   first and is now built, on the user's word, on the best run rather than
   only this one.
@@ -617,6 +619,66 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   about a drum pad, and no percussion staff was ever drawn. Six of the seven
   built-ins are pads, so for most of the library the pair is simply absent —
   `sheetAvailable` is the gate.
+- **`PAGE` is the same notation laid out as printed pages** (turn 12 of the
+  design canvas, frames 12a–12e, approved by the user before it was built).
+  `ROLL | SHEET | PAGE`, piano only on the same gate: the whole run written
+  out as A4 pages, two side by side like a part on a stand, the playhead
+  running along each line and dropping to the next, and the pages turning by
+  themselves — the user's "bird's-eye view" of a song, beside the scrolling
+  staff rather than instead of it. **A fourth renderer under the same
+  transport and scorer** (`views/sheet/PageView.ts`), and **it engraves with
+  `SheetStaff` itself** (`paintPageLine`, `pageHeader`, `pageLeads`,
+  `barReach`, `pagePitchY`, `paintPageRings`): a page and the scrolling staff
+  cannot write a bar two ways, because there is one engraver. Pulling those
+  out of `draw()` moved code and nothing else — the scrolling sheet was drawn
+  over 32 frames (both themes, both label modes, four positions, scale 1 and
+  2) by the old renderer and the new one and the frames were identical to the
+  byte. The layout is pure, in `engine/page-layout.ts`, and
+  `tests/page-layout.test.ts` pins it.
+  **A page is the lesson's own pattern over the run's own passes** (`PageFrame`
+  on the frame), never a loop region's: the region is played as a pattern of
+  its own, but on a page it is a tinted stretch of the music it belongs to. A
+  note is inked from the run's ratings map — the overview strip's own — and
+  not from a live instance, because a page shows notes the transport pruned
+  long ago and notes it has not spawned yet.
+  **The layout is fixed per lesson, like a PDF**: four bars a line, fewer only
+  where four bars of this music at its natural spacing cannot fit; each full
+  line justified to the page's width, the last one ragged at the full lines'
+  own spacing; lines packed onto pages with 34 to 102 units between them;
+  the title over page 1, a running header and a page number on every page.
+  **Notes are spaced by time, not by the engraver's rules**, as on the
+  scrolling staff: the playhead is the grading line, so a beat is one width
+  along a line and the playhead runs along it at a steady speed. Two pages
+  are fitted to the window's height (a staff space of 6.5px at 1440x900, 4.2
+  at the 1050x620 floor).
+  **A page turns one line after you arrive on its neighbour** (`spreadPages`):
+  `[1|2] → [3|2] → [3|4]`. Pages keep their side as in a book, so only one
+  side ever changes, the page just finished stays in view while the first
+  line of the next is played, and the one after is there before it is
+  needed. The new page crossfades in over 250ms, at once with reduced motion.
+  **While looping the pages do not turn** (`loopSpread`): a region on one
+  page, or on two side by side, holds them; a longer one turns as a run does.
+  Only the time round being played is coloured, as on the staff. **The
+  count-in is drawn over the other page under `palette.scrim`**, so the line
+  you start on stays in sight. There is **no keyboard**: the desk takes the
+  stage, as a stand has nothing under it.
+  What a page leaves out, on purpose: the beat hairlines (time on a page is
+  the playhead's alone), the chord ribbon and the degree row. **`DEGREE` is
+  disabled in `PAGE`** and the pair shows `NOTE`, the setting being kept for
+  the other views: degrees on a page are drawn (frame 12f — digits stacked
+  per beat under each line, chords only where they change) and are not built
+  until the user agrees to that frame. **The wrong-note dots are drawn at
+  screen size**, and the playhead is 2 screen pixels wide: a page is drawn at
+  between a third and a quarter of the scrolling staff's size, and a dot
+  scaled with it would be gone. The ring under the notes being played is the staff's own, at the
+  page's size, because it belongs to a notehead.
+  **Each line is engraved once, into a plate** (a canvas at the screen's own
+  scale), and again only when one of its notes changes colour; one line of
+  the next page is engraved in any frame that engraved nothing else, so a
+  turn finds its page ready. Frames ran 16.7ms at the median and 16.8 at
+  worst across a turn (browser, El Día at 200 BPM).
+  **Undrawn, decided here**: a lesson on one page stands on the left like any
+  page 1, the right side of the desk empty. Not yet seen on the user's Mac.
 - **The staff is drawn from a score, and the score is written once**
   (`buildScore`, `engine/score.ts`). This is the root cause behind every round
   of "the sheet does not match the PDF": for as long as the sheet existed it

@@ -297,6 +297,19 @@ const DEGREE_GAP = 4;
 const DEGREE_LEAST: DegreeSetting = { size: 9, gap: 2 };
 
 const MUSIC = '"Noto Music", serif';
+/** The metre's figures, set in the app's own type rather than the music font's. */
+const METRE_FONT = `600 ${SPACE * 1.5}px ${SANS}`;
+/** How far the metre's centre stands in from the end of the scrolling sheet's gutter. */
+const METRE_INSET = 24;
+
+/**
+ * A page's line, beyond the staff: the bar number over its first bar, in the
+ * bar's own small type, standing above the clef as a printed part has it.
+ */
+const BAR_NUMBER_FONT = `500 22px ${MONO}`;
+const BAR_NUMBER_RISE = 34;
+/** After the metre on a page's first line, before its music. */
+const PAGE_METRE_TAIL = 7;
 
 /** A notehead on the canvas, and the instance that inks it. */
 interface PlacedHead {
@@ -382,6 +395,35 @@ interface System {
   yOfPitch(staff: number, pitch: number, keyFifths: number): number;
 }
 
+/**
+ * One line of a page, as `PageView` lays it out: in page units, x from the
+ * left edge of the page's text block and y from the top of the page.
+ */
+export interface PageLine {
+  /** The run beat the line starts on, and the one it ends before. */
+  start: number;
+  end: number;
+  /** Pixels a beat along this line — each line is justified on its own. */
+  beatPx: number;
+  /** The x of the line's first beat. */
+  x0: number;
+  /** Where the music begins, after the header — it is clipped there. */
+  musicX: number;
+  /** The x of the closing barline's centre. */
+  endX: number;
+  /** The y of the top staff's top line. */
+  top: number;
+  /** Whether the header carries the metre: the run's first line only. */
+  metre: boolean;
+  /** The run's last line, which closes with the final barline. */
+  final: boolean;
+  /** The number of its first bar, counted from 1. */
+  barNumber: number;
+}
+
+/** How far above and below its staves a page's line may draw before it is clipped. */
+const PAGE_CLIP = SPACE * 12;
+
 export class SheetStaff implements LaneRenderer {
   private ctx: CanvasRenderingContext2D;
   private window: VisibleWindow = { behind: 0, ahead: 0 };
@@ -403,8 +445,12 @@ export class SheetStaff implements LaneRenderer {
   } | null = null;
   /** Each lane's place in the frame's hue order, for the same reason. */
   private hues: { order: readonly number[]; map: Map<number, number> } | null = null;
-  /** Where the score's ink stands either side of each of its barlines — see `barEdges`. */
-  private edges: BarEdges | null = null;
+  /**
+   * Where the score's ink stands either side of each of its barlines — see
+   * `barEdges` — by zoom. The scrolling sheet asks at one zoom; a page asks at
+   * one per line, every line being justified to the page's width.
+   */
+  private edges: { score: Score; byPx: Map<number, BarEdges> } | null = null;
   /** How far the score's ink goes outside its staves — see `reach`. */
   private reached: Reach | null = null;
   /** Glyphs' ink, measured off the font once each — see `glyphInk`. */
@@ -439,12 +485,177 @@ export class SheetStaff implements LaneRenderer {
     return this.window;
   }
 
-  draw(f: LaneFrame): void {
-    const ctx = this.ctx;
-    const W = this.el.clientWidth;
-    const H = this.el.clientHeight;
-    ctx.clearRect(0, 0, W, H);
+  // ------------------------------------------------------------ the page
+  //
+  // The page view (`PageView`) engraves each line of a page with this class,
+  // so a page is written by exactly the code that writes the scrolling staff.
+  // These are the only ways in: what a line's header measures, where its
+  // barlines stand, how far its bars' ink reaches, and the line itself.
 
+  /**
+   * The clef column a page's line starts with, for a frame's key and staves:
+   * its width without the metre, and with it — the run's first line — and
+   * where the metre's centre stands, which is where the scrolling sheet's
+   * gutter puts it.
+   */
+  pageHeader(f: LaneFrame): { plain: number; metre: number } {
+    const marks = this.column(f);
+    const metreX = this.gutter - METRE_INSET;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = METRE_FONT;
+    const half =
+      Math.max(ctx.measureText(String(f.beatsPerBar)).width, ctx.measureText("4").width) / 2;
+    ctx.restore();
+    return {
+      plain: this.braceW + this.sigX0 + this.signatureWidth(marks),
+      metre: metreX + half + PAGE_METRE_TAIL,
+    };
+  }
+
+  /**
+   * How far before its first note a page's line starts, and how far before
+   * the bar after its last note its closing barline stands, at a spacing.
+   *
+   * The start is the lead a barline would have there with nothing before it
+   * to stand clear of, since the bar before is on the line above and no
+   * barline is drawn: the first note keeps the room it has after any other
+   * barline. The end is the barline's own place, as on the scrolling staff.
+   */
+  pageLeads(
+    f: LaneFrame,
+    score: Score,
+    start: number,
+    end: number,
+    beatPx: number,
+  ): { start: number; end: number } {
+    const edges = this.barEdges(score, f.beatsPerBar, beatPx);
+    return { start: this.leadOf(edges, start, f, true), end: this.leadOf(edges, end, f) };
+  }
+
+  /** A system of the frame's staves, top line to bottom line. */
+  pageSystemHeight(f: LaneFrame): number {
+    return systemHeight(f.staves.clefs);
+  }
+
+  /** Where a pitch sits on a page's line whose top line is at `top` — for a strike that hit nothing. */
+  pagePitchY(f: LaneFrame, top: number, pitch: number): number {
+    const sys = systemAt(f.staves.clefs, top, DEGREE_DROP);
+    return sys.yOfPitch(staffOf(f.staves, undefined, pitch), pitch, f.keyFifths);
+  }
+
+  /**
+   * One line of a page into `ctx`, in page units: the staff lines, the
+   * header, the bar number, the barlines and the music — and nothing that
+   * moves with the playhead. No hairline stands on the beat: a page is
+   * notation, and time on it is the playhead's alone.
+   *
+   * `f` is the page's frame: its score is the lesson's own pattern, its
+   * passes are the run's, and its instances say how each note is inked. The
+   * music of the bar either side is drawn too and clipped away, so a tie
+   * leaving the line runs off its end and one arriving runs in from the
+   * clefs, as a printed part breaks them.
+   */
+  paintPageLine(ctx: CanvasRenderingContext2D, f: LaneFrame, line: PageLine): void {
+    const saved = this.ctx;
+    this.ctx = ctx;
+    try {
+      const score = f.score;
+      const marks = this.column(f);
+      const sys = systemAt(f.staves.clefs, line.top, DEGREE_DROP);
+      const p = f.palette;
+      const closing = line.final
+        ? BARLINE_W / 2 + FINAL_BAR_GAP + FINAL_BAR_W
+        : BARLINE_W / 2;
+      const right = line.endX + closing;
+      // The staff lines start at the system's rule — there is no gutter on a
+      // page — or at the very edge of a single staff, which has none.
+      const ruleX = sys.staves.length > 1 ? BRACE_W + BRACE_RULE_GAP : 0;
+      for (const st of sys.staves) this.staffLines(ctx, ruleX, right - ruleX, st.top, p.txt3);
+      this.header(f, marks, sys, line.metre ? this.gutter - METRE_INSET : null);
+
+      ctx.font = BAR_NUMBER_FONT;
+      ctx.fillStyle = p.txt3;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(String(line.barNumber), this.braceW + CLEF_X, line.top - BAR_NUMBER_RISE);
+
+      const xOfBeat = (b: number) => line.x0 + (b - line.start) * line.beatPx;
+      const edges = score ? this.barEdges(score, f.beatsPerBar, line.beatPx) : null;
+      const rule = (x: number, w: number) =>
+        ctx.fillRect(x - w / 2, sys.top, w, sys.bottom - sys.top + LINE_W / 2);
+      ctx.fillStyle = p.txt3;
+      // Every bar after the line's first opens with a barline; the first opens
+      // with the header instead.
+      for (let b = line.start + f.beatsPerBar; b < line.end - 1e-6; b += f.beatsPerBar) {
+        rule(xOfBeat(b) - this.leadOf(edges, b, f), BARLINE_W);
+      }
+      rule(line.endX, BARLINE_W);
+      if (line.final) rule(line.endX + BARLINE_W / 2 + FINAL_BAR_GAP + FINAL_BAR_W / 2, FINAL_BAR_W);
+
+      if (score) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(line.musicX, sys.top - PAGE_CLIP, right - line.musicX, sys.bottom - sys.top + 2 * PAGE_CLIP);
+        ctx.clip();
+        this.window = { behind: 0, ahead: line.end - line.start };
+        // Never a highlight here — that moves, and is `paintPageRings`'s.
+        this.music(
+          { ...f, absBeat: line.start, now: -Infinity, labelMode: "note" },
+          score,
+          xOfBeat,
+          sys,
+          line.beatPx,
+        );
+        ctx.restore();
+      }
+    } finally {
+      this.ctx = saved;
+    }
+  }
+
+  /**
+   * The soft ring behind every note under the playhead that is still to be
+   * struck, on a page's line: the scrolling staff's highlight, drawn over the
+   * line rather than into it, because it is the one part of a line that
+   * moves with the playhead.
+   */
+  paintPageRings(ctx: CanvasRenderingContext2D, f: LaneFrame, line: PageLine, runBeat: number): void {
+    const score = f.score;
+    if (!score || score.loopBeats <= 0) return;
+    const loop = score.loopBeats;
+    const pass = Math.floor(runBeat / loop);
+    if (pass < 0 || pass >= f.passes) return;
+    const insts = this.instancesByPass(f.instances).get(pass);
+    if (!insts) return;
+    const saved = this.ctx;
+    this.ctx = ctx;
+    try {
+      const size = SPACE / NOTEHEAD_EM_HEIGHT;
+      const hues = this.hueIndex(f.hueOrder);
+      const sys = systemAt(f.staves.clefs, line.top, DEGREE_DROP);
+      const origin = pass * loop;
+      // A quarter of a beat either side, as the scrolling staff's highlight.
+      const near = 0.25;
+      for (const chord of score.chords) {
+        const beat = origin + chord.beat;
+        if (beat < runBeat - near) continue;
+        if (beat > runBeat + near) break;
+        if (!chord.struck || beat < line.start || beat >= line.end) continue;
+        const placed = this.place(f, chord, line.x0 + (beat - line.start) * line.beatPx, sys, insts, hues, size);
+        if (!placed) continue;
+        for (const g of placed.heads) if (!g.inst.resolved && !g.inst.accompaniment) this.ring(g);
+      }
+    } finally {
+      this.ctx = saved;
+    }
+  }
+
+  /**
+   * Lay out the clef column for a frame — the brace's width, where the key
+   * starts, and the whole gutter — and return the key's marks.
+   */
+  private column(f: LaneFrame): readonly SignatureMark[] {
     // The key signature lives in the gutter, so it sets the track's origin.
     const marks = signatureMarks(f.keyFifths);
     const grand = f.staves.clefs.length > 1;
@@ -456,6 +667,16 @@ export class SheetStaff implements LaneRenderer {
     this.sigX0 = sigStart(f.staves.clefs);
     this.gutter =
       CLEF_GUTTER + (this.sigX0 - SIG_X0) + this.braceW + this.signatureWidth(marks);
+    return marks;
+  }
+
+  draw(f: LaneFrame): void {
+    const ctx = this.ctx;
+    const W = this.el.clientWidth;
+    const H = this.el.clientHeight;
+    ctx.clearRect(0, 0, W, H);
+
+    const marks = this.column(f);
     const trackX = this.gutter;
     const trackW = Math.max(1, W - trackX);
 
@@ -593,21 +814,7 @@ export class SheetStaff implements LaneRenderer {
         ? (fieldH - (above + height + below)) / 2 + above
         : Math.min(most, Math.max(least, centred)),
     );
-
-    const staves = clefs.map((clef, i) => {
-      const staffTop = top + i * (STAFF_H + GRAND_GAP);
-      return { clef, top: staffTop, bottom: staffTop + STAFF_H };
-    });
-    const y = (staff: number, step: number) => staves[staff].bottom - step * HALF_SPACE;
-    return {
-      staves,
-      top,
-      bottom: top + height,
-      degreeRow: top + height + drop,
-      y,
-      yOfPitch: (staff, pitch, keyFifths) =>
-        y(staff, spell(pitch, keyFifths).step + CLEF_STEP_OFFSET[staves[staff].clef]),
-    };
+    return systemAt(clefs, top, drop);
   }
 
   private staffLines(
@@ -684,7 +891,12 @@ export class SheetStaff implements LaneRenderer {
    * no music to stand clear of, and the line takes the place it would have
    * before a plain note, so the count-in's bars are ruled like the run's.
    */
-  private leadOf(edges: BarEdges | null, b: number, f: LaneFrame): number {
+  private leadOf(
+    edges: BarEdges | null,
+    b: number,
+    f: Pick<LaneFrame, "passes" | "beatsPerBar">,
+    open = false,
+  ): number {
     const plain = (SPACE / NOTEHEAD_EM_HEIGHT) * NOTEHEAD_EM_HALF_WIDTH;
     let ink = plain;
     let accidental = 0;
@@ -699,7 +911,11 @@ export class SheetStaff implements LaneRenderer {
         accidental = edges.accidental[bar];
       }
       // What comes before a pass's first bar is the end of the pass before it.
-      if (bar > 0 ? inRun(pass) : inRun(pass - 1)) room = edges.room[bar > 0 ? bar : edges.bars];
+      // At the start of a page's line nothing does: the bar before is on the
+      // line above, and no barline is drawn there to stand clear of it.
+      if (!open && (bar > 0 ? inRun(pass) : inRun(pass - 1))) {
+        room = edges.room[bar > 0 ? bar : edges.bars];
+      }
     }
     const ideal =
       Math.max(ink + BARLINE_HEAD_CLEAR, accidental > 0 ? accidental + BARLINE_ACCIDENTAL_CLEAR : 0) +
@@ -719,8 +935,11 @@ export class SheetStaff implements LaneRenderer {
    * cross the line, and a flag is high on its stem where a line can pass it.
    */
   private barEdges(score: Score, beatsPerBar: number, beatPx: number): BarEdges {
-    const c = this.edges;
-    if (c && c.score === score && c.beatPx === beatPx) return c;
+    if (this.edges?.score !== score || this.edges.byPx.size > 64) {
+      this.edges = { score, byPx: new Map() };
+    }
+    const cached = this.edges.byPx.get(beatPx);
+    if (cached) return cached;
     const size = SPACE / NOTEHEAD_EM_HEIGHT;
     const bars = Math.max(1, Math.round(score.loopBeats / beatsPerBar));
     const ink = new Array<number>(bars).fill(-Infinity);
@@ -758,7 +977,9 @@ export class SheetStaff implements LaneRenderer {
       const half = this.restHalf(r.figure, size);
       visit(r.beat, half, 0, half);
     }
-    return (this.edges = { score, beatPx, bars, ink, accidental, room });
+    const edges = { score, beatPx, bars, ink, accidental, room };
+    this.edges.byPx.set(beatPx, edges);
+    return edges;
   }
 
   /**
@@ -810,18 +1031,53 @@ export class SheetStaff implements LaneRenderer {
   private reach(score: Score, beatPx: number): Reach {
     const c = this.reached;
     if (c && c.score === score && c.beatPx === beatPx) return c;
+    let top = 0;
+    let bottom = STAFF_H;
+    this.inkOutside(score, beatPx, (_beat, from, to) => {
+      top = Math.min(top, from);
+      bottom = Math.max(bottom, to);
+    });
+    return (this.reached = { score, beatPx, above: -top, below: bottom - STAFF_H });
+  }
+
+  /**
+   * The same measure bar by bar, for a page: each line of a page is as tall
+   * as its own bars need, not as the lesson's tallest bar needs. Indexed by
+   * the pattern's own bars. Not cached — a page asks once per line when it is
+   * laid out, and never while it plays.
+   */
+  barReach(score: Score, beatsPerBar: number, beatPx: number): { above: number[]; below: number[] } {
+    const bars = Math.max(1, Math.round(score.loopBeats / beatsPerBar));
+    const top = new Array<number>(bars).fill(0);
+    const bottom = new Array<number>(bars).fill(STAFF_H);
+    this.inkOutside(score, beatPx, (beat, from, to) => {
+      const bar = Math.min(bars - 1, Math.max(0, Math.floor(beat / beatsPerBar + 1e-6)));
+      top[bar] = Math.min(top[bar], from);
+      bottom[bar] = Math.max(bottom[bar], to);
+    });
+    return { above: top.map((t) => -t), below: bottom.map((b) => b - STAFF_H) };
+  }
+
+  /**
+   * Everything the score writes, as how high it reaches on the top staff and
+   * how low on the bottom one — in pixels from the top staff's top line and
+   * from the bottom staff's own top line, so a staff's own height is
+   * `STAFF_H`. Ink on any other staff reaches nothing (`Infinity` above,
+   * `-Infinity` below). `mark` is told the beat it stands at, too.
+   */
+  private inkOutside(
+    score: Score,
+    beatPx: number,
+    mark: (beat: number, from: number, to: number) => void,
+  ): void {
     const size = SPACE / NOTEHEAD_EM_HEIGHT;
     const accSize = size * ACCIDENTAL_SCALE;
     const last = score.clefs.length - 1;
     // Pixels below a staff's own top line.
     const yOf = (step: number) => (8 - step) * HALF_SPACE;
     const middle = yOf(MIDDLE_LINE_STEP);
-    let top = 0;
-    let bottom = STAFF_H;
-    const mark = (staff: number, from: number, to: number) => {
-      if (staff === 0) top = Math.min(top, from);
-      if (staff === last) bottom = Math.max(bottom, to);
-    };
+    const put = (beat: number, staff: number, from: number, to: number) =>
+      mark(beat, staff === 0 ? from : Infinity, staff === last ? to : -Infinity);
 
     const beamLines = score.beams.map((b) =>
       this.tipOf(
@@ -834,18 +1090,18 @@ export class SheetStaff implements LaneRenderer {
     );
     for (const chord of score.chords) {
       const ys = chord.heads.map((h) => yOf(h.step));
-      mark(chord.staff, Math.min(...ys) - HALF_SPACE, Math.max(...ys) + HALF_SPACE);
+      put(chord.beat, chord.staff, Math.min(...ys) - HALF_SPACE, Math.max(...ys) + HALF_SPACE);
       if (chord.figure !== "whole") {
         const tip = chord.beam >= 0 ? beamLines[chord.beam] : this.tipOf(ys, size, chord.up, 0, middle);
-        mark(chord.staff, tip, tip);
+        put(chord.beat, chord.staff, tip, tip);
       }
       const half = this.halfWidth(chord, size);
       chord.heads.forEach((h, i) => {
-        if (h.dot !== null) mark(chord.staff, yOf(h.dot) - DOT_R, yOf(h.dot) + DOT_R);
+        if (h.dot !== null) put(chord.beat, chord.staff, yOf(h.dot) - DOT_R, yOf(h.dot) + DOT_R);
         if (h.accidental) {
           const ink = this.glyphInk(ACCIDENTAL[h.accidental], accSize);
           const baseline = ys[i] + ACCIDENTAL_EM_CENTRE[h.accidental] * accSize;
-          mark(chord.staff, baseline - ink.up, baseline + ink.down);
+          put(chord.beat, chord.staff, baseline - ink.up, baseline + ink.down);
         }
         if (h.tieTo < 0) return;
         const next = score.chords[h.tieTo];
@@ -860,16 +1116,15 @@ export class SheetStaff implements LaneRenderer {
         );
         if (!span) return;
         const depth = TIE_RISE + TIE_CREST * (this.tieBow(span.w) + TIE_SWELL);
-        mark(chord.staff, ys[i] - (h.tieUp ? depth : 0), ys[i] + (h.tieUp ? 0 : depth));
+        put(chord.beat, chord.staff, ys[i] - (h.tieUp ? depth : 0), ys[i] + (h.tieUp ? 0 : depth));
       });
     }
     for (const r of score.rests) {
       const seat = REST_SEAT[r.figure];
       const ink = this.glyphInk(REST_GLYPH[r.figure], size);
       const baseline = yOf(seat.step + r.shift) + seat.em * size;
-      mark(r.staff, baseline - ink.up, baseline + ink.down);
+      put(r.beat, r.staff, baseline - ink.up, baseline + ink.down);
     }
-    return (this.reached = { score, beatPx, above: -top, below: bottom - STAFF_H });
   }
 
   /**
@@ -897,6 +1152,26 @@ export class SheetStaff implements LaneRenderer {
     ctx.fillRect(0, 0, gutter, this.el.clientHeight);
     for (const st of sys.staves) this.staffLines(ctx, 0, gutter, st.top, p.txt3);
 
+    this.header(f, marks, sys, gutter - METRE_INSET);
+
+    ctx.fillStyle = p.hair;
+    ctx.fillRect(gutter - CLEF_RULE_W, 0, CLEF_RULE_W, this.el.clientHeight);
+  }
+
+  /**
+   * What stands at the start of a staff: the brace and its rule on a grand
+   * staff, the clefs, the key, and the metre centred on `metreX` — or no
+   * metre, which is every line of a page after the first. The scrolling
+   * sheet's gutter and the page's lines draw it alike.
+   */
+  private header(
+    f: LaneFrame,
+    marks: readonly SignatureMark[],
+    sys: System,
+    metreX: number | null,
+  ): void {
+    const ctx = this.ctx;
+    const p = f.palette;
     const size = SPACE / NOTEHEAD_EM_HEIGHT;
     ctx.fillStyle = p.txt;
     ctx.textAlign = "left";
@@ -934,20 +1209,17 @@ export class SheetStaff implements LaneRenderer {
     }
 
     // Time signature, stacked in the two halves of each staff.
-    ctx.font = `600 ${SPACE * 1.5}px ${SANS}`;
+    if (metreX === null) return;
+    ctx.font = METRE_FONT;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const sigX = gutter - 24;
     const metre = (top: number) => {
-      ctx.fillText(String(f.beatsPerBar), sigX, top + SPACE);
-      ctx.fillText("4", sigX, top + SPACE * 3);
+      ctx.fillText(String(f.beatsPerBar), metreX, top + SPACE);
+      ctx.fillText("4", metreX, top + SPACE * 3);
     };
     for (const st of sys.staves) metre(st.top);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-
-    ctx.fillStyle = p.hair;
-    ctx.fillRect(gutter - CLEF_RULE_W, 0, CLEF_RULE_W, this.el.clientHeight);
   }
 
   /** A clef, seated on the line it names by its own measured reference. */
@@ -1494,6 +1766,11 @@ export class SheetStaff implements LaneRenderer {
   private highlight(f: LaneFrame, g: PlacedHead): void {
     if (g.inst.resolved || g.inst.accompaniment) return;
     if (Math.abs(g.inst.time - f.now) > f.secPerBeat * 0.25) return;
+    this.ring(g);
+  }
+
+  /** The highlight itself: a soft disc of the note's own ink behind its head. */
+  private ring(g: PlacedHead): void {
     const ctx = this.ctx;
     ctx.globalAlpha = HIGHLIGHT_ALPHA;
     ctx.fillStyle = g.ink;
@@ -1611,6 +1888,29 @@ export class SheetStaff implements LaneRenderer {
   private tieBow(w: number): number {
     return Math.min(TIE_BOW_MAX, TIE_BOW_MIN + w * TIE_BOW_RATE);
   }
+}
+
+/** The height of a system of these staves, from the top line to the bottom one. */
+const systemHeight = (clefs: readonly Clef[]): number =>
+  STAFF_H * clefs.length + GRAND_GAP * (clefs.length - 1);
+
+/** The staves stood with the top one's top line at `top`, and the degree row `drop` under them. */
+function systemAt(clefs: readonly Clef[], top: number, drop: number): System {
+  const height = systemHeight(clefs);
+  const staves = clefs.map((clef, i) => {
+    const staffTop = top + i * (STAFF_H + GRAND_GAP);
+    return { clef, top: staffTop, bottom: staffTop + STAFF_H };
+  });
+  const y = (staff: number, step: number) => staves[staff].bottom - step * HALF_SPACE;
+  return {
+    staves,
+    top,
+    bottom: top + height,
+    degreeRow: top + height + drop,
+    y,
+    yOfPitch: (staff, pitch, keyFifths) =>
+      y(staff, spell(pitch, keyFifths).step + CLEF_STEP_OFFSET[staves[staff].clef]),
+  };
 }
 
 /**

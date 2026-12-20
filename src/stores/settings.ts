@@ -21,10 +21,11 @@ export type LaneOrientation = "vertical" | "horizontal";
 
 /**
  * How the run is drawn: the falling-note roll, or real notation on a staff
- * (handoff 10 §1). Sheet is horizontal only and piano only — a treble staff
- * and a keyboard cannot say anything about a drum pad.
+ * (handoff 10 §1) — scrolling, or laid out as printed pages (turn 12). Sheet
+ * and page are horizontal only and piano only — a treble staff and a keyboard
+ * cannot say anything about a drum pad.
  */
-export type LaneMode = "roll" | "sheet";
+export type LaneMode = "roll" | "sheet" | "page";
 
 /**
  * How much colour the staff carries (handoff 12).
@@ -240,7 +241,9 @@ export const useSettings = defineStore("settings", () => {
       if (saved.laneOrientation === "vertical" || saved.laneOrientation === "horizontal") {
         laneOrientation.value = saved.laneOrientation;
       }
-      if (saved.laneMode === "roll" || saved.laneMode === "sheet") laneMode.value = saved.laneMode;
+      if (saved.laneMode === "roll" || saved.laneMode === "sheet" || saved.laneMode === "page") {
+        laneMode.value = saved.laneMode;
+      }
       // The two-state toggle this replaced maps straight onto the ends of
       // the new three, so an upgrade keeps whatever was chosen.
       if (saved.sheetInk === "colour") colourMode.value = "all";

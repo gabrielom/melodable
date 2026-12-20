@@ -247,6 +247,13 @@ export interface Palette {
    * cannot read a custom property. Keep it in step with `styles.css`.
    */
   accent: string;
+  /**
+   * The desk the page view lays its pages on, `--elapsed`: a shade under the
+   * page in either theme, so a page reads as paper on it.
+   */
+  desk: string;
+  /** The veil over a page the count-in is shown on, `--scrim`. */
+  scrim: string;
 }
 
 /**
@@ -293,6 +300,8 @@ const DARK: Palette = withOtherHand({
   viewFill: "#1b1b1d",
   viewEdge: "#4a4a4e",
   accent: "#f0a129",
+  desk: "#0b0b0c",
+  scrim: "#000000cc",
 });
 
 const LIGHT: Palette = withOtherHand({
@@ -316,6 +325,8 @@ const LIGHT: Palette = withOtherHand({
   viewFill: "#d4d4d4",
   viewEdge: "#8f8f8f",
   accent: "#b1720f",
+  desk: "#c4c4c4",
+  scrim: "#9a9a9acc",
 });
 
 export const PALETTE: Readonly<Record<Theme, Palette>> = { dark: DARK, light: LIGHT };
