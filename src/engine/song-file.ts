@@ -35,13 +35,7 @@
  *         { "name": "Cm right hand without octaves", "bars": [17, 17],
  *           "hand": "R", "octaves": false, "bpm": 80, "repeats": 16 },
  *         …
- *         { "name": "G left hand", "bars": [20, 20], "hand": "L",
- *           "optional": false, "bpm": 80 },
- *         …
  *         { "name": "Complete song" }      // the last is the whole song
- *       ],
- *       "optional": [                      // optional: notes a section may leave out
- *         { "bar": 20, "beat": 1.75, "pitch": 60, "hand": "L" }
  *       ]
  *     }
  *
@@ -49,24 +43,12 @@
  * — the numbers any sequencer or notation program shows for it. The importer
  * leaves a clip's leading empty bars off (`MidiAnalysis.leadBars`), so a
  * section is moved back by those here. `bars` absent is the whole file.
- *
- * **Optional notes are named, never guessed.** A transcription can mark notes
- * a player may leave out — a quick passing note, a pickup it is unsure of —
- * and a first exercise is clearer without them. The file lists each by its bar,
- * its beat in the bar (counted from 1 in quarter notes, so 1.75 is the last
- * sixteenth of beat one), its MIDI pitch and, where both hands could have it,
- * its hand. A section with `"optional": false` leaves those out, and a note of
- * the same hand that ends where one starts runs on through it, so the rhythm
- * reads as the plain figure rather than as a gap; with nothing ending there it
- * is a rest. A listed note the MIDI does not have is an error, not a no-op: the
- * list is written by hand and a typo should say so.
  */
 
 import { midiToLesson, parseMidiFile } from "./midi-file";
 import { gridFor, momentsOf, snapTo } from "./quantize";
 import { HAND_TITLE, TOGETHER, handsOf, type Hand, type StepHand } from "./hands";
 import { KEY_RANGE, lessonKey } from "./lesson-edit";
-import { noteName } from "./pitch";
 import { TEMPO_MAX, TEMPO_MIN, type Lesson, type NoteEvent } from "./types";
 
 export const SONG_FORMAT = "melodable-song";
@@ -89,26 +71,12 @@ export interface SongSection {
   hand?: StepHand;
   /** False: the octave doublings of the hand or hands played are left out. */
   octaves?: boolean;
-  /** False: the file's optional notes are left out (`SongFile.optional`). */
-  optional?: boolean;
   /** Its own tempo — where a run starts, and what a pass is judged at. */
   bpm?: number;
   /** Times the stretch plays in one run. Absent, derived as for any clip. */
   repeats?: number;
   /** The card's description. Absent, it says which bars and how. */
   hint?: string;
-}
-
-/** A note a section may leave out, by where it stands in the file. */
-export interface OptionalNote {
-  /** The file's own bar, as `SongSection.bars` counts them. */
-  bar: number;
-  /** Where in the bar, from 1, in quarter notes: 1.75 is the last sixteenth of beat one. */
-  beat: number;
-  /** MIDI note number. */
-  pitch: number;
-  /** Which hand, where both could play that pitch at that moment. */
-  hand?: Hand;
 }
 
 export interface SongFile {
@@ -119,8 +87,6 @@ export interface SongFile {
   bpm?: number;
   key?: number;
   sections: SongSection[];
-  /** Notes a section with `optional: false` leaves out. */
-  optional?: OptionalNote[];
 }
 
 /** What importing a song file adds: a lesson per section, and the song they make. */
@@ -247,10 +213,6 @@ export function readSongFile(text: string): SongFile {
       if (typeof s.octaves !== "boolean") throw new Error(`${name}: "octaves" has to be true or false.`);
       out.octaves = s.octaves;
     }
-    if (s.optional !== undefined) {
-      if (typeof s.optional !== "boolean") throw new Error(`${name}: "optional" has to be true or false.`);
-      out.optional = s.optional;
-    }
     if (s.bpm !== undefined) {
       if (!isTempo(s.bpm)) throw new Error(`${name}: its tempo has to be a number from ${TEMPO_MIN} to ${TEMPO_MAX}.`);
       out.bpm = s.bpm;
@@ -272,31 +234,7 @@ export function readSongFile(text: string): SongFile {
   if (typeof f.hint === "string" && f.hint.trim()) file.hint = f.hint.trim();
   if (f.bpm !== undefined) file.bpm = f.bpm as number;
   if (f.key !== undefined) file.key = f.key as number;
-  if (f.optional !== undefined) file.optional = readOptional(f.optional);
   return file;
-}
-
-/** The file's `optional` list, entry by entry, or an error naming the entry. */
-function readOptional(list: unknown): OptionalNote[] {
-  if (!Array.isArray(list)) throw new Error(`The song file's "optional" has to be a list of notes.`);
-  return list.map((entry, i) => {
-    const at = `Optional note ${i + 1}`;
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error(`${at} is not a note.`);
-    const o = entry as Record<string, unknown>;
-    if (!isWhole(o.bar) || o.bar < 1) throw new Error(`${at}: "bar" has to be a bar number, from 1.`);
-    if (typeof o.beat !== "number" || !Number.isFinite(o.beat) || o.beat < 1) {
-      throw new Error(`${at}: "beat" has to be where in the bar it starts, from 1, like 1.75.`);
-    }
-    if (!isWhole(o.pitch) || o.pitch < 0 || o.pitch > 127) {
-      throw new Error(`${at}: "pitch" has to be a MIDI note number, from 0 to 127.`);
-    }
-    const note: OptionalNote = { bar: o.bar, beat: o.beat, pitch: o.pitch };
-    if (o.hand !== undefined) {
-      if (o.hand !== "R" && o.hand !== "L") throw new Error(`${at}: "hand" has to be "R" or "L".`);
-      note.hand = o.hand;
-    }
-    return note;
-  });
 }
 
 // ------------------------------------------------------------ the sections
@@ -343,46 +281,12 @@ function describeSection(
   bars: [number, number] | undefined,
   hand: StepHand | undefined,
   octaves: boolean,
-  plain: boolean,
 ): string {
   const where = bars ? barsText(bars[0], bars[1]) : "the whole song";
   const parts = [where[0].toUpperCase() + where.slice(1)];
   if (hand === "R" || hand === "L") parts.push(HAND_TITLE[hand].toLowerCase());
   if (!octaves) parts.push("without octaves");
-  if (plain) parts.push("without optional notes");
   return parts.join(" · ");
-}
-
-/**
- * The notes a file lists as optional, as indexes into the source's notes, or
- * an error for an entry the MIDI does not have. An entry is found where a
- * note would be heard: on the file's grid, so a played note a hair off the
- * beat it was aimed at is still the one listed.
- */
-function optionalIndexes(
-  list: readonly OptionalNote[],
-  source: Lesson,
-  hands: readonly (Hand | undefined)[],
-  at: readonly number[],
-  grid: number,
-  leadBars: number,
-): Set<number> {
-  const bpb = source.beatsPerBar;
-  const out = new Set<number>();
-  list.forEach((o, i) => {
-    const which = `Optional note ${i + 1} (bar ${o.bar}, beat ${o.beat}, ${noteName(o.pitch)})`;
-    if (o.beat >= bpb + 1) throw new Error(`${which} is past the end of a ${bpb}-beat bar.`);
-    const target = snapTo((o.bar - 1 - leadBars) * bpb + (o.beat - 1), grid);
-    let found = false;
-    source.notes.forEach((n, j) => {
-      if (n.pitch !== o.pitch || Math.abs(at[j] - target) > 1e-6) return;
-      if (o.hand && hands[j] !== o.hand) return;
-      out.add(j);
-      found = true;
-    });
-    if (!found) throw new Error(`${which} is not in the MIDI.`);
-  });
-  return out;
 }
 
 /**
@@ -425,8 +329,6 @@ export function songLessons(file: SongFile, newId: (index: number) => string): S
   const fileBars = leadBars + source.bars;
   const bpb = source.beatsPerBar;
   const grid = gridFor(momentsOf(source.notes));
-  const at = source.notes.map((n) => snapTo(n.time, grid));
-  const optional = optionalIndexes(file.optional ?? [], source, hands, at, grid, leadBars);
 
   const lessons = file.sections.map((section, i): Lesson => {
     const name = which(i, section.name);
@@ -441,47 +343,28 @@ export function songLessons(file: SongFile, newId: (index: number) => string): S
     const start = (first - 1 - leadBars) * bpb;
     const end = (last - leadBars) * bpb;
     const inside = source.notes
-      .map((n, j) => ({ n, j, hand: hands[j], at: at[j] }))
-      .filter((x) => x.at >= start && x.at < end);
+      .map((n, j) => ({ n, hand: hands[j], at: snapTo(n.time, grid) }))
+      .filter(({ at }) => at >= start && at < end);
     if (!inside.length) throw new Error(`${name} has no notes in ${barsText(first, last)}.`);
-
-    // Optional notes out, and the note before each runs on through it.
-    const plain = section.optional === false;
-    const left = plain ? inside.filter((x) => !optional.has(x.j)) : inside;
-    const lengths = new Map<number, number>();
-    if (plain) {
-      const dropped = inside.filter((x) => optional.has(x.j)).sort((a, b) => a.at - b.at);
-      for (const d of dropped) {
-        const through = d.n.time + (d.n.duration ?? 0);
-        for (const k of left) {
-          const length = lengths.get(k.j) ?? k.n.duration;
-          if (k.hand !== d.hand || k.at >= d.at || length === undefined) continue;
-          if (Math.abs(snapTo(k.n.time + length, grid) - d.at) < 1e-6) lengths.set(k.j, through - k.n.time);
-        }
-      }
-    }
 
     const played = section.hand === "R" || section.hand === "L" ? [section.hand] : (["R", "L"] as Hand[]);
     const octaves = section.octaves !== false;
     const doubled = octaves
-      ? left.map(() => false)
+      ? inside.map(() => false)
       : octaveDoublings(
-          left.map((x) => x.n),
-          left.map((x) => x.hand),
+          inside.map((x) => x.n),
+          inside.map((x) => x.hand),
           new Set(played),
         );
-    const notes: NoteEvent[] = left
-      .filter((_, k) => !doubled[k])
-      .map(({ n, j, hand }) => {
-        const duration = lengths.get(j) ?? n.duration;
-        return {
-          // Never before the first beat: that downbeat struck a hair early.
-          time: Math.max(0, Number((n.time - start).toFixed(4))),
-          pitch: n.pitch,
-          ...(duration !== undefined ? { duration } : {}),
-          ...(hand ? { hand } : {}),
-        };
-      });
+    const notes: NoteEvent[] = inside
+      .filter((_, j) => !doubled[j])
+      .map(({ n, hand }) => ({
+        // Never before the first beat: that downbeat struck a hair early.
+        time: Math.max(0, Number((n.time - start).toFixed(4))),
+        pitch: n.pitch,
+        ...(n.duration !== undefined ? { duration: n.duration } : {}),
+        ...(hand ? { hand } : {}),
+      }));
     if (section.hand === "R" || section.hand === "L") {
       if (!notes.some((n) => n.hand === section.hand)) {
         throw new Error(
@@ -499,7 +382,7 @@ export function songLessons(file: SongFile, newId: (index: number) => string): S
       beatsPerBar: bpb,
       notes,
       source: "midi-import",
-      hint: section.hint ?? describeSection(section.bars, section.hand, octaves, left.length < inside.length),
+      hint: section.hint ?? describeSection(section.bars, section.hand, octaves),
     };
     if (section.repeats !== undefined) lesson.repeats = section.repeats;
     // Put on the grid the whole file is read on, as hands and key are: a bar

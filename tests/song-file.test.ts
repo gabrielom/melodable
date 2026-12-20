@@ -7,9 +7,7 @@ import {
   readSongFile,
   songLessons,
   toBase64,
-  type OptionalNote,
   type SongFile,
-  type SongSection,
 } from "../src/engine/song-file";
 import { midiToLesson, parseMidiFile } from "../src/engine/midi-file";
 import { stepHandsFor } from "../src/engine/hands";
@@ -188,26 +186,9 @@ describe("readSongFile", () => {
     expect(one({ name: "Coro", bars: [5] })).toThrow(/"bars"/);
     expect(one({ name: "Coro", hand: "left" })).toThrow(/"hand"/);
     expect(one({ name: "Coro", octaves: "no" })).toThrow(/"octaves"/);
-    expect(one({ name: "Coro", optional: "no" })).toThrow(/"optional"/);
     expect(one({ name: "Coro", bpm: 20 })).toThrow(/tempo/);
     expect(one({ name: "Coro", repeats: 0 })).toThrow(/"repeats"/);
     expect(one({ name: "Coro", repeats: 65 })).toThrow(/"repeats"/);
-  });
-
-  it("reads the notes a section may leave out, and names the entry at fault", () => {
-    const listed = [{ bar: 20, beat: 1.75, pitch: 60, hand: "L" }, { bar: 21, beat: 1, pitch: 61 }];
-    const f = readSongFile(
-      json({ optional: listed, sections: [{ name: "Plain", bars: [3, 3], optional: false }, { name: "Whole" }] }),
-    );
-    expect(f.optional).toEqual(listed);
-    expect(f.sections[0].optional).toBe(false);
-    expect(readSongFile(json()).optional).toBeUndefined();
-    expect(fails({ optional: { bar: 20 } })).toThrow(/list of notes/);
-    expect(fails({ optional: [7] })).toThrow(/^Optional note 1 is not a note/);
-    expect(fails({ optional: [{ bar: 0, beat: 1, pitch: 60 }] })).toThrow(/^Optional note 1: "bar"/);
-    expect(fails({ optional: [listed[0], { bar: 2, beat: 0.5, pitch: 60 }] })).toThrow(/^Optional note 2: "beat"/);
-    expect(fails({ optional: [{ bar: 2, beat: 1, pitch: 128 }] })).toThrow(/"pitch"/);
-    expect(fails({ optional: [{ bar: 2, beat: 1, pitch: 60, hand: "BOTH" }] })).toThrow(/"hand"/);
   });
 });
 
@@ -362,68 +343,6 @@ describe("songLessons", () => {
     expect([quavers.grid, sparse.grid]).toEqual([0.5, 0.5]);
     // So its offbeat stays an offbeat, as it is in the whole song.
     expect(lessonTargets(sparse, (p) => p).map((t) => t.beat)).toEqual([0, 1, 2, 2.5, 3]);
-  });
-
-  describe("optional notes", () => {
-    // The minor bar's first left-hand chord shortened to make room for a
-    // passing C♯ on the last sixteenth of beat one, and a D with nothing
-    // ending where it starts on the last quaver of the bar.
-    const PASSING: Spec[] = [
-      ...FIGURE.filter(([beat, , , ch]) => !(ch === LH && beat === 8)),
-      [8, 48, 0.75, LH], [8, 51, 0.75, LH], [8, 55, 0.75, LH],
-      [8.75, 49, 0.25, LH],
-      [11.5, 50, 0.5, LH],
-    ];
-    const LISTED: OptionalNote[] = [
-      { bar: 3, beat: 1.75, pitch: 49, hand: "L" },
-      { bar: 3, beat: 4.5, pitch: 50 },
-    ];
-    const passing = (sections: SongSection[], optional: OptionalNote[] = LISTED) =>
-      songLessons({ name: "Montuno", midi: smf(PASSING), sections, optional }, ids).lessons;
-    const left = (l: Lesson) =>
-      l.notes
-        .filter((n) => n.hand === "L")
-        .map((n) => [n.time, n.pitch, n.duration])
-        .sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
-
-    it("leaves them out when a section asks, and the chord before runs on through", () => {
-      const [plain, full] = passing([
-        { name: "LH plain", bars: [3, 3], hand: "L", optional: false },
-        { name: "LH", bars: [3, 3], hand: "L" },
-      ]);
-      // The passing note's sixteenth goes to the chord, which is a crotchet
-      // again; the D, with nothing ending where it starts, leaves a rest.
-      expect(left(plain)).toEqual([
-        [0, 48, 1], [0, 51, 1], [0, 55, 1],
-        [2, 48, 1], [2, 51, 1], [2, 55, 1],
-      ]);
-      expect(plain.hint).toBe("Bar 3 · left hand · without optional notes");
-      // Kept unless a section says otherwise, as the MIDI has them.
-      expect(left(full)).toEqual([
-        [0, 48, 0.75], [0, 51, 0.75], [0, 55, 0.75], [0.75, 49, 0.25],
-        [2, 48, 1], [2, 51, 1], [2, 55, 1], [3.5, 50, 0.5],
-      ]);
-      expect(full.hint).toBe("Bar 3 · left hand");
-      // The other hand is untouched either way.
-      expect(plain.notes.filter((n) => n.hand === "R")).toEqual(full.notes.filter((n) => n.hand === "R"));
-    });
-
-    it("says nothing was left out where a section's bars hold none", () => {
-      const [dominant] = passing([{ name: "V plain", bars: [4, 4], optional: false }, { name: "Whole" }]);
-      expect(dominant.hint).toBe("Bar 4");
-      expect(dominant.notes).toHaveLength(12);
-    });
-
-    it("refuses a listed note the MIDI does not have, so a typo says so", () => {
-      const sections: SongSection[] = [{ name: "i", bars: [3, 3] }, { name: "Whole" }];
-      expect(() => passing(sections, [{ bar: 3, beat: 2, pitch: 49 }])).toThrow(
-        "Optional note 1 (bar 3, beat 2, C#3) is not in the MIDI.",
-      );
-      expect(() => passing(sections, [LISTED[0], { bar: 3, beat: 1.75, pitch: 49, hand: "R" }])).toThrow(
-        /^Optional note 2 .* is not in the MIDI/,
-      );
-      expect(() => passing(sections, [{ bar: 3, beat: 5, pitch: 49 }])).toThrow(/past the end of a 4-beat bar/);
-    });
   });
 
   it("refuses a hand that has nothing to play, and hands for a drum part", () => {
