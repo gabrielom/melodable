@@ -42,10 +42,11 @@ import { clearsLesson } from "@/engine/advance";
 import { HostClock } from "@/engine/host-clock";
 import { noteToPad, PADS } from "@/engine/gm";
 import type { AudioEngine } from "@/engine/audio";
-import type { LaneRenderer } from "@/views/lane-frame";
+import type { LaneRenderer, PageFrame } from "@/views/lane-frame";
 import { PadLanes } from "@/views/pads/PadLanes";
 import { PianoRoll } from "@/views/piano/PianoRoll";
 import { SheetStaff } from "@/views/sheet/SheetStaff";
+import { PageView } from "@/views/sheet/PageView";
 import { useNotationFont } from "@/composables/useNotationFont";
 import { noteNameIn } from "@/engine/notation";
 import { buildScore } from "@/engine/score";
@@ -189,6 +190,7 @@ export function useTrainer(
   const wrongMarks: WrongMark[] = [];
   /** Handed to the lane when there is no run, so no frame allocates one. */
   const NO_MARKS: readonly WrongMark[] = [];
+  const NO_RATINGS: ReadonlyMap<string, Rating> = new Map();
 
   const midiClock = new HostClock();
 
@@ -592,6 +594,14 @@ export function useTrainer(
   const { ready: notationReady } = useNotationFont();
   /** The view actually in force, once availability is taken into account. */
   const sheetOn = computed(() => sheetAvailable.value && settings.laneMode === "sheet");
+  /**
+   * The page view (turn 12): the same notation as the sheet, laid out as
+   * printed pages instead of scrolling. A third way to read the same run, and
+   * piano only for the sheet's reasons.
+   */
+  const pageOn = computed(() => sheetAvailable.value && settings.laneMode === "page");
+  /** Either of the two that draw notation, which share the colour toggle and the score. */
+  const notationOn = computed(() => sheetOn.value || pageOn.value);
 
   /**
    * The pattern on the lane, written out as a score — sheet only, and worked
@@ -601,8 +611,14 @@ export function useTrainer(
    * pattern *on the lane* and of no other.
    */
   const score = computed(() => {
-    if (!sheetOn.value) return null;
-    const p = onLane.value;
+    // A page is the whole run, so it is written from the lesson's own pattern
+    // whatever the lane is going round; a loop region is only tinted on it.
+    const p = pageOn.value
+      ? { targets: targets.value, bars: lesson.value.bars }
+      : sheetOn.value
+        ? onLane.value
+        : null;
+    if (!p) return null;
     return buildScore(p.targets, {
       beatsPerBar: lesson.value.beatsPerBar,
       loopBeats: p.bars * lesson.value.beatsPerBar,
@@ -617,7 +633,7 @@ export function useTrainer(
    * spelled as the stretch it is, exactly as its score would be.
    */
   const spelt = computed(() => {
-    if (!isPiano.value || sheetOn.value) return null;
+    if (!isPiano.value || notationOn.value) return null;
     const p = onLane.value;
     return p.targets === targets.value
       ? lessonSpelt.value
@@ -630,9 +646,11 @@ export function useTrainer(
     renderer = el
       ? sheetOn.value && notationReady.value
         ? new SheetStaff(el)
-        : isPiano.value
-          ? new PianoRoll(el)
-          : new PadLanes(el)
+        : pageOn.value && notationReady.value
+          ? new PageView(el)
+          : isPiano.value
+            ? new PianoRoll(el)
+            : new PadLanes(el)
       : null;
     renderer?.resize();
 
@@ -756,7 +774,7 @@ export function useTrainer(
       palette: palette.value,
       theme: settings.theme,
       orientation: settings.laneOrientation,
-      colourMode: sheetOn.value ? settings.colourMode : "all",
+      colourMode: notationOn.value ? settings.colourMode : "all",
       chordOverrides: chordOverrides.value,
       // A mark belongs to a run. Stopped, the lane is showing the lesson
       // parked at its first beat — there is nothing being played, so there is
@@ -766,7 +784,9 @@ export function useTrainer(
       wrongMarks: pos ? wrongMarks : NO_MARKS,
       keyFifths: keyFifths.value,
       spelt: spelt.value,
-      labelMode: isPiano.value ? settings.noteLabel : "note",
+      // Degrees on a page are drawn (12f) and not yet agreed, so a page
+      // names notes by letter whatever the bar's pair says.
+      labelMode: isPiano.value && !pageOn.value ? settings.noteLabel : "note",
       chords: chords.value,
       instrument: lesson.value.instrument,
       hueOrder: isPiano.value ? lessonPitches.value : lanes.value,
@@ -779,7 +799,32 @@ export function useTrainer(
       padLayout: settings.padLayout,
       lowNote: pianoRange.value[0],
       highNote: pianoRange.value[1],
+      page: pageOn.value && score.value ? pageFrame(pos) : null,
     });
+  }
+
+  /**
+   * The page view's half of the frame: the whole run, where the playhead is
+   * in it, and how its notes are to be inked.
+   */
+  function pageFrame(pos: { countIn: boolean; absBeat: number } | null): PageFrame {
+    const lane = onLane.value;
+    const bpb = lesson.value.beatsPerBar;
+    const tint = region.value ? regionBeats(region.value, bpb) : null;
+    const going = lane.region && lane.sources ? regionBeats(lane.region, bpb) : null;
+    return {
+      score: score.value!,
+      targets: targets.value,
+      passes: totalLoops.value,
+      // Parked and in the count-in the playhead waits where the run starts.
+      runBeat: pos && !pos.countIn ? runBeatFor(pos.absBeat) : runBeatFor(0),
+      // A parked page previews what is to come, as the lane does: the last
+      // run's colours stay on the strip and off the page.
+      ratings: pos ? runRatings : NO_RATINGS,
+      loop: going && lane.sources ? { from: going.from, to: going.to, sources: lane.sources } : null,
+      tint: tint ? { from: tint.from, to: tint.to } : null,
+      title: lesson.value.name,
+    };
   }
 
   /** The strip above the lane: the whole run, and where the playhead is. */
@@ -801,7 +846,10 @@ export function useTrainer(
       ratings: runRatings,
       // The renderer reports the window it just drew, so the overview's
       // viewport rectangle always matches what is actually on screen.
-      view: runBeat === null ? null : (renderer?.visibleBeats() ?? null),
+      view:
+        runBeat === null
+          ? null
+          : (renderer?.overviewView?.() ?? renderer?.visibleBeats() ?? null),
       loop: region.value
         ? {
             from: regionBeats(region.value, lesson.value.beatsPerBar).from,
@@ -1299,7 +1347,8 @@ export function useTrainer(
       // to the run, so it still covers exactly the slice of it the lane is
       // previewing — which now starts at beat 0 rather than behind it.
       drawFrame(now, null);
-      drawOverview(onLane.value.region ? runBeatFor(0) : idleAbsBeat());
+      // A page has no lead-in to preview: it waits at the run's first beat.
+      drawOverview(onLane.value.region || pageOn.value ? runBeatFor(0) : idleAbsBeat());
     }
 
     raf = requestAnimationFrame(frame);
@@ -1516,7 +1565,7 @@ export function useTrainer(
 
   // Rebuild the renderer when the canvas mounts/swaps, the instrument changes
   // (pads ↔ piano use different canvases and renderers), or the view mode does.
-  watch([canvasEl, overviewEl ?? ref(null), isPiano, sheetOn, notationReady], () =>
+  watch([canvasEl, overviewEl ?? ref(null), isPiano, sheetOn, pageOn, notationReady], () =>
     buildRenderer(),
   );
 
@@ -1553,6 +1602,8 @@ export function useTrainer(
     linkQuantum,
     sheetAvailable,
     sheetOn,
+    pageOn,
+    notationOn,
     keyFifths,
     autoKey,
     runBeats,

@@ -286,6 +286,8 @@ const {
   linkQuantum,
   sheetAvailable,
   sheetOn,
+  pageOn,
+  notationOn,
   keyFifths,
   autoKey,
   play,
@@ -1011,6 +1013,8 @@ function onWindowBlur() {
  * make — handoff 11 leaves it open.
  */
 const keyLabel = computed(() => keyName(keyFifths.value));
+/** What the NOTE | DEGREE pair shows as chosen: a page names notes by letter only, for now. */
+const noteLabelShown = computed(() => (pageOn.value ? "note" : settings.noteLabel));
 /**
  * The three states, and the icon each one samples (handoff 12 §2).
  *
@@ -1314,12 +1318,15 @@ watch(
         </span>
 
         <!-- `DEGREE` in full, not `DEG` (handoff 12 §5): it was the one
-             control in the bar whose meaning was not self-evident. -->
+             control in the bar whose meaning was not self-evident.
+             A page names notes by letter only, for now: degrees on a page
+             are drawn (turn 12f) and wait to be agreed, so DEGREE is off
+             there and the setting is kept for the other views. -->
         <div class="seg" role="group" aria-label="Note naming">
           <button
             class="seg-i"
-            :class="{ on: settings.noteLabel === 'note' }"
-            :aria-pressed="settings.noteLabel === 'note'"
+            :class="{ on: noteLabelShown === 'note' }"
+            :aria-pressed="noteLabelShown === 'note'"
             data-tip="Name notes by letter"
             @click="settings.noteLabel = 'note'"
           >
@@ -1327,9 +1334,12 @@ watch(
           </button>
           <button
             class="seg-i"
-            :class="{ on: settings.noteLabel === 'degree' }"
-            :aria-pressed="settings.noteLabel === 'degree'"
-            data-tip="Name notes by their degree in the key"
+            :class="{ on: noteLabelShown === 'degree' }"
+            :aria-pressed="noteLabelShown === 'degree'"
+            :disabled="pageOn"
+            :data-tip="pageOn
+              ? 'Degrees are not on pages yet'
+              : 'Name notes by their degree in the key'"
             @click="settings.noteLabel = 'degree'"
           >
             DEGREE
@@ -1343,7 +1353,7 @@ watch(
            `.seg`, same two 20px icon buttons, so the bar's width does not
            move and the window floor is untouched. -->
       <div
-        v-if="view === 'trainer' && !sheetOn"
+        v-if="view === 'trainer' && !notationOn"
         class="seg"
         role="group"
         aria-label="Note direction"
@@ -1376,7 +1386,7 @@ watch(
            them independently. Three cells on the arrow pair's own geometry,
            each a miniature of the palette its state produces, so the icon is
            a sample rather than an abstraction. -->
-      <div v-if="view === 'trainer' && sheetOn" class="seg" role="group" aria-label="Note colour">
+      <div v-if="view === 'trainer' && notationOn" class="seg colours" role="group" aria-label="Note colour">
         <button
           v-for="m in COLOUR_MODES"
           :key="m.id"
@@ -1419,6 +1429,17 @@ watch(
           @click="settings.laneMode = 'sheet'"
         >
           SHEET
+        </button>
+        <!-- The same notation laid out as printed pages, two at a time,
+             turning by themselves (turn 12). -->
+        <button
+          class="seg-i"
+          :class="{ on: settings.laneMode === 'page' }"
+          :aria-pressed="settings.laneMode === 'page'"
+          data-tip="Notes as printed pages that turn by themselves"
+          @click="settings.laneMode = 'page'"
+        >
+          PAGE
         </button>
       </div>
 
@@ -1821,9 +1842,16 @@ watch(
 
         <!-- The keyboard rotates to the left edge when notes scroll sideways,
              so every semitone row still lines up with its own key. -->
-        <div v-else class="piano-stage" :class="sheetOn ? 'horizontal sheet' : settings.laneOrientation">
+        <!-- Pages have no keyboard: they are read like a part on a stand,
+             and the desk takes the whole stage (turn 12). -->
+        <div
+          v-else
+          class="piano-stage"
+          :class="pageOn ? 'horizontal sheet page' : sheetOn ? 'horizontal sheet' : settings.laneOrientation"
+        >
           <canvas ref="laneCanvas" class="lane-canvas piano-canvas" @pointerdown="onLanePointer" />
           <PianoKeyboard
+            v-if="!pageOn"
             :rotated="!sheetOn && settings.laneOrientation === 'horizontal'"
             :degrees="settings.noteLabel === 'degree'"
             :key-fifths="keyFifths"
@@ -2256,6 +2284,14 @@ watch(
 .overview.grab-body { cursor: grab; }
 
 .swatch { width: 20px; padding: 0; justify-content: center; }
+/* Squeezed under the bar's natural width, the colour cells give way first,
+   20px to 14px, and only then the title truncates: handoff 12 §4's lever,
+   spent by turn 12, whose PAGE added 41px to the piano bar. The shrink factor
+   is huge so the cells take the whole shortfall until they reach their floor
+   (3 x 14 + gaps + padding = 50); the sample inside is 10.5px, so a 14px cell
+   still holds it whole. Above the natural width nothing changes. */
+.seg.colours { flex: 0 1000 auto; min-width: 50px; }
+.seg.colours .swatch { flex: 0 1 20px; min-width: 14px; }
 .bars { display: flex; align-items: center; gap: 1.5px; }
 .bars i { display: block; width: 2.5px; height: 9px; border-radius: 0.5px; }
 .s-perfect { background: var(--rate-perfect); }
@@ -2493,6 +2529,8 @@ watch(
    with anything. It overrides `.horizontal`, which sheet also carries. */
 .piano-stage.sheet { flex-direction: column; }
 .piano-stage.sheet :deep(.keyboard) { flex: none; height: 108px; }
+/* Pages have no keyboard under them, so the desk takes the whole stage. */
+.piano-stage.page { gap: 0; }
 .piano-canvas { flex: 1; min-height: 0; min-width: 0; }
 
 .toast {
