@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import { BUILTIN_SONGS, slug } from "../src/data/songs";
 import { BUILTIN_LESSONS } from "../src/data/lessons";
 import { songState } from "../src/engine/course";
-import { stepHandsFor } from "../src/engine/hands";
+import { handsOf, staffPlan, stepHandsFor } from "../src/engine/hands";
+import { lessonKey } from "../src/engine/lesson-edit";
 import { isUsableLesson } from "../src/engine/library";
+import { sheetPxPerBeat } from "../src/engine/notation";
+import { buildScore } from "../src/engine/score";
+import { lessonTargets } from "../src/engine/scoring";
 import { TEMPO_MAX, TEMPO_MIN, type Lesson } from "../src/engine/types";
 
 /**
@@ -13,9 +17,20 @@ import { TEMPO_MAX, TEMPO_MIN, type Lesson } from "../src/engine/types";
  * expects (`checks/expected.csv` and its README), every passing note played.
  */
 
-const [practice] = BUILTIN_SONGS;
+const [practice, performance] = BUILTIN_SONGS;
 const handOf = (l: Lesson) => l.hand ?? "BOTH";
 const played = (l: Lesson) => l.notes.filter((n) => handOf(l) === "BOTH" || n.hand === handOf(l)).length;
+/** The pixels a beat of a step is drawn at on the sheet, wherever the roll would draw fewer. */
+const sheetZoom = (l: Lesson) => {
+  const hands = handsOf(l.notes);
+  const score = buildScore(lessonTargets(l, (p) => p, undefined, hands), {
+    beatsPerBar: l.beatsPerBar,
+    loopBeats: l.bars * l.beatsPerBar,
+    keyFifths: lessonKey(l),
+    staves: staffPlan(l.notes, hands),
+  });
+  return sheetPxPerBeat(score.gap, 0);
+};
 
 describe("the songs that ship with the app", () => {
   it("are El Día de Mi Suerte, practice then performance, each in 19 steps", () => {
@@ -92,5 +107,17 @@ describe("the songs that ship with the app", () => {
         expect(whole.bars).toBe(255);
       }
     }
+  });
+
+  it("draws the practice version's passing sixteenths close, not its bars twice as wide", () => {
+    // Performance is on a quaver grid and drawn at a quaver lesson's zoom,
+    // like the user's own songs. Practice has the left hand's passing C as a
+    // sixteenth: every step with one in it was drawn at twice that (136), and
+    // the user asked for it as compact as the rest (20 Dec 2026). They are
+    // set as close as print sets two heads, and those steps a fifth wider.
+    for (const l of performance.lessons) expect(sheetZoom(l), l.id).toBe(68);
+    const zooms = practice.lessons.map(sheetZoom);
+    expect(zooms.filter((z) => z > 68)).toHaveLength(12);
+    for (const z of zooms) expect(z).toBeLessThanOrEqual(68 * 1.2 + 1e-9);
   });
 });

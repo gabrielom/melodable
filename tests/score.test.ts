@@ -8,6 +8,7 @@ import {
   type ScoreOptions,
 } from "@/engine/score";
 import type { Hand, StaffPlan } from "@/engine/hands";
+import { QUICK_NOTE_GAP_PX, sheetPxPerBeat } from "@/engine/notation";
 
 /**
  * The score: a pattern written out once, the way a printed page writes it.
@@ -206,10 +207,87 @@ describe("a staff's rhythm", () => {
   });
 
   it("lists every beat something is drawn at, once", () => {
-    // What the zoom keeps apart: chords and rests alike.
+    // Chords and rests alike — and the zoom keeps the closest two of them
+    // two staff spaces apart.
     const s = write([n(60, 0, 0.5), n(62, 0.5, 0.5), n(64, 1.5, 0.5), n(65, 2, 2)]);
     expect(s.beats).toEqual([0, 0.5, 1, 1.5, 2]);
+    expect(s.gap).toBe(0.5);
     expect(s.loopBeats).toBe(4);
+  });
+});
+
+describe("the gap the zoom keeps", () => {
+  /**
+   * The G bar of the practice El Día de Mi Suerte, put on one staff in C
+   * minor: quavers, and twice a B passing up to the D through a C, as two
+   * sixteenths. The first B carries its natural.
+   */
+  const G_BAR = [
+    n(67, 0, 0.5),
+    n(71, 0.5, 0.25),
+    n(72, 0.75, 0.25),
+    n(74, 1, 0.5),
+    n(67, 1.5, 0.5),
+    n(67, 2, 0.5),
+    n(71, 2.5, 0.25),
+    n(72, 2.75, 0.25),
+    n(74, 3, 0.5),
+    n(67, 3.5, 0.5),
+  ];
+  const inCMinor = (notes: ScoreNote[]) => write(notes, { keyFifths: -3 });
+  /** The pixels a beat is drawn at, wherever the roll would draw fewer. */
+  const zoom = (s: Score) => sheetPxPerBeat(s.gap, 0);
+
+  it("gives two spaces to the pace a bar moves at", () => {
+    const quavers = G_BAR.filter((x) => x.lane !== 72).map((x) => ({ ...x, written: 0.5 }));
+    expect(inCMinor(quavers).gap).toBe(0.5);
+    expect(zoom(inCMinor(quavers))).toBe(68);
+  });
+
+  it("sets a sixteenth passing through a bar of quavers closer, not the bar wider", () => {
+    // Two spaces for the sixteenths would draw this bar twice as wide as the
+    // same bar without them, and every bar of a lesson with one in it. They
+    // stand as close as a printed page sets two heads instead, and the bar
+    // is a fifth wider.
+    const s = inCMinor(G_BAR);
+    expect(s.chords[1].heads[0].accidental).toBe("natural");
+    expect(zoom(s) * 0.25).toBeCloseTo(QUICK_NOTE_GAP_PX, 9);
+    expect(zoom(s) / 68).toBeCloseTo(1.2, 9);
+  });
+
+  it("keeps a bar that runs in sixteenths at two spaces a sixteenth", () => {
+    // A run is the pace of its bar, not something passing through it.
+    const run = [72, 74, 76, 77, 79, 77, 76, 74, 72, 74, 76, 77, 79, 77, 76, 74];
+    const s = write(run.map((lane, i) => n(lane, i / 4, 0.25)));
+    expect(s.gap).toBe(0.25);
+    expect(zoom(s)).toBe(136);
+  });
+
+  it("keeps the room an accidental needs before the quick note", () => {
+    // C sharp in C major, passing from B to D: its sharp stands between them.
+    const s = write(G_BAR.map((x) => (x.lane === 72 ? { ...x, lane: 73 } : x)));
+    expect(s.chords[2].heads[0].accidental).toBe("sharp");
+    expect(s.gap).toBe(0.25);
+  });
+
+  it("keeps two spaces between a note and itself struck again", () => {
+    // The same line twice: one head would sit on the other.
+    const s = inCMinor(G_BAR.map((x) => (x.lane === 72 ? { ...x, lane: 71 } : x)));
+    expect(s.gap).toBe(0.25);
+  });
+
+  it("keeps two spaces beside a rest", () => {
+    // A sixteenth rest, then the C: the rest needs its own room.
+    const s = inCMinor([
+      n(67, 0, 0.5),
+      n(72, 0.75, 0.25),
+      n(74, 1, 0.5),
+      n(67, 1.5, 0.5),
+      n(67, 2, 1),
+      n(67, 3, 1),
+    ]);
+    expect(s.rests.map((r) => r.beat)).toEqual([0.5]);
+    expect(s.gap).toBe(0.25);
   });
 });
 

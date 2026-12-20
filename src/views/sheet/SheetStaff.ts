@@ -50,7 +50,6 @@ import {
   ledgerSteps,
   sheetPxPerBeat,
   signatureMarks,
-  smallestGap,
   spell,
   type Clef,
   type DegreeSetting,
@@ -465,11 +464,11 @@ export class SheetStaff implements LaneRenderer {
     const ribbon = f.chords.length > 0 ? RIBBON_H : 0;
     const fieldH = H - ribbon;
 
-    // Zoom: the roll's five bars unless the lesson's closest pair would
-    // collide at that scale, in which case zoom in until it clears (§1.7).
+    // Zoom: the roll's five bars unless the score's closest pair would
+    // collide at that scale, in which case zoom in until it clears (§1.7) —
+    // a quick note passing through asking for less room than the rest.
     const rollPx = pxPerBeat(trackW, f.beatsPerBar);
-    const gap = smallestGap(f.score?.beats ?? []);
-    const beatPx = sheetPxPerBeat(gap, rollPx);
+    const beatPx = sheetPxPerBeat(f.score?.gap ?? 0, rollPx);
 
     const sys = this.system(f, fieldH, f.score ? this.reach(f.score, beatPx) : null);
 

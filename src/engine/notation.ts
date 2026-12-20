@@ -1125,26 +1125,50 @@ export function barlineLead(ideal: number, ink: number, room: number): number {
  * bars where 1.29 showed five, and 2.4 would show three and a third. A
  * scrolling trainer has to keep something on screen to read ahead into, so it
  * takes the bottom of what print considers normal and not the middle.
+ *
+ * Two spaces is for the pace the music moves at. A quicker note only passing
+ * through is set closer (`QUICK_NOTE_GAP_PX`).
  */
 export const MIN_NOTE_GAP_PX = 34;
 
 /**
- * Pixels per beat that keep the closest pair in a lesson legible.
+ * The closest a **quick note passing through** stands to its neighbour —
+ * **1.2 staff spaces**, as close as the same printed transcription ever sets
+ * two noteheads: a chord's second, head beside head with the stem between
+ * them. A note followed a step away by another, both stems on the side they
+ * share, is that same picture, so this is the least room in which two heads
+ * and a stem do not run into each other.
+ *
+ * Two spaces used to go to whatever pair was closest, so one sixteenth
+ * passing through a bar of quavers set the zoom for the whole lesson. The
+ * practice version of El Día de Mi Suerte has 108 of them, and every step
+ * with one in it was drawn twice as wide as the same music without — the
+ * user saw it beside their own songs and asked for it as compact as the rest
+ * (20 Dec 2026). A printed page does the same with such a note: sets it
+ * closer, and leaves the quavers where they were. **One space was tried**,
+ * which would have kept those bars exactly as wide as a quaver lesson's:
+ * each passing note's stem then ran through the head beside it.
+ */
+export const QUICK_NOTE_GAP_PX = (1.2 / 2) * MIN_NOTE_GAP_PX;
+
+/**
+ * Pixels per beat that keep a lesson's staff legible: the gap its score asks
+ * to have two staff spaces (`Score.gap`) gets them.
  *
  * §1.7 leaves this open: "the fix is zooming the view in, not shrinking
  * noteheads — a decision the app has to make, since it changes how much of the
  * run is visible". Rather than pick one number for every lesson, derive it —
- * a lesson of quarters keeps the roll's five bars, and one with sixteenths
- * zooms in until they clear. Nothing is ever drawn colliding, and nothing
- * zooms further than it has to.
+ * a lesson of quarters keeps the roll's five bars, and one moving in
+ * sixteenths zooms in until they clear. Nothing is ever drawn colliding, and
+ * nothing zooms further than it has to.
  */
-export function sheetPxPerBeat(smallestGapBeats: number, rollPxPerBeat: number): number {
-  if (!Number.isFinite(smallestGapBeats) || smallestGapBeats <= 0) return rollPxPerBeat;
-  const needed = MIN_NOTE_GAP_PX / smallestGapBeats;
+export function sheetPxPerBeat(gapBeats: number, rollPxPerBeat: number): number {
+  if (!Number.isFinite(gapBeats) || gapBeats <= 0) return rollPxPerBeat;
+  const needed = MIN_NOTE_GAP_PX / gapBeats;
   return Math.max(rollPxPerBeat, needed);
 }
 
-/** The closest two onsets in a set of beats — what the zoom has to clear. */
+/** The closest two onsets in a set of beats. */
 export function smallestGap(beats: readonly number[]): number {
   const sorted = [...new Set(beats)].sort((a, b) => a - b);
   let min = Infinity;
