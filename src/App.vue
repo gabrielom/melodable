@@ -2147,8 +2147,12 @@ watch(
 .keychip.open .caret { color: var(--active-txt); }
 .keychip .caret { font-size: 6.5px; font-style: normal; color: var(--txt3); opacity: 1; }
 .keychip:focus-visible { outline: 1px solid var(--head); outline-offset: 1px; }
-/* The dropdown hangs off the chip, so the wrapper must not clip it. */
-.keychip-wrap { position: relative; display: inline-flex; }
+/* The dropdown hangs off the chip, so the wrapper must not clip it. And it
+   must not shrink: it is the bar's flex item, not the chip, so it gave way
+   beside a title too long to fit and the chip, which cannot, ran 11px over
+   `NOTE` — every song file's step has such a title. The title gives way
+   alone. */
+.keychip-wrap { position: relative; display: inline-flex; flex: none; }
 
 .tempo {
   gap: 5px;
