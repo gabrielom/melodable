@@ -2059,15 +2059,32 @@ wanted, it needs a reason to exist first.
 **Focus and motion.** `styles.css` now carries one global `:focus-visible` rule,
 because per-component rings meant the dialogs' buttons had none. `useFocusTrap`
 keeps Tab inside a modal — `aria-modal` marks the page behind inert for a
-screen reader and does *nothing* to the Tab key. Both dialogs take focus on open
-and hand it back on close. Reduced motion is one global `* { animation: none
+screen reader and does *nothing* to the Tab key. **It takes Tab over whole**,
+moving to the next control in the order the dialog is written in, rather than
+cycling at the ends and leaving the middle to the browser: WebKit skips
+buttons on Tab unless the Mac's Keyboard navigation is on, so a dialog of
+buttons gave the browser nothing to stop on and Tab went straight out (Option-
+Tab, WebKit's Tab-to-everything, is the same Tab here). From the panel, from
+nothing, or from behind the scrim, Tab comes in at either end. Every modal
+takes focus on open and hands it back on close through `useFocusOnOpen` — the
+import and calibration dialogs to their panel, which carries the dialog's
+name. Reduced motion is one global `* { animation: none
 !important; transition: none !important; }`; don't repeat it per component.
 **A segment says whether it is the one chosen**: every button of a segmented
 control carries `aria-pressed`, and a menu's either-or rows are
 `menuitemradio` with `aria-checked`. Only the `on` class said it before, which
-is a colour. **Not done**: the run summary and the song picker are
-`aria-modal` dialogs that neither take focus nor trap it — Space has to go on
-starting a run from both, and that wants deciding with care, not in passing.
+is a colour. **The run summary and the song picker take focus too** (handoff
+16g, the user's yes of 23 Dec 2026), and on **the button that does what Space
+did there before anything had focus**: `RUN AGAIN` in the summary, `PLAY` and
+the suggested section in the picker. A focused button takes Space for itself
+(`spaceIsTransport` leaves a button alone), so that is what keeps Space
+starting a run from both — Space and the button are one action, pressed once.
+`RUN AGAIN` **even where `NEXT` is the main button**, the user's answer to the
+frame's third question: Space plays the section again. The ring is the app's
+one focus rule, shown as `:focus-visible` decides (after a key, not after a
+click); how focus looks on these buttons and rows was asked (question 1) and
+not answered. **Escape is left as it was** — whether it closes them like
+`✕ LESSONS` was question 2, also not answered.
 
 **Packaging.** `docs/packaging.md` is the reference. Signing credentials come
 from environment/secrets only, never a checked-in file, and the release workflow
