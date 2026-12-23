@@ -808,13 +808,27 @@ function onMidiMessage(m: MidiMessage) {
       void noteOn(m.note, m.velocity, "hardware", hitTime);
     }
     watchForEdgeGesture(m, hitTime);
+    hardwareHeld.add(m.note);
   } else if (m.kind === "noteoff") {
     // Graded at the timestamp midir stamped it with, like a strike — a hold
     // measured at "whenever the handler ran" would inherit every delivery
     // hiccup between the controller and here.
     noteOff(m.note, hardwareHitTime(m.timestampMicros));
     edges.up(m.note, m.channel);
+    hardwareHeld.delete(m.note);
   }
+}
+
+/**
+ * Notes the device has down. A device that goes with keys held never sends
+ * their note-offs (handoff 16d), so they are let go when it goes, as keys
+ * of the computer's are when the window loses the keyboard: left alone they
+ * stayed lit, and a hold stayed open in the scorer.
+ */
+const hardwareHeld = new Set<number>();
+function releaseHardware() {
+  for (const note of hardwareHeld) noteOff(note);
+  hardwareHeld.clear();
 }
 
 // --------------------------------------------------- four-corner gesture
@@ -860,6 +874,7 @@ const {
   ports,
   connectedIndex,
   connectedName,
+  gone: midiGone,
   error: midiError,
   busy: midiBusy,
   refreshPorts,
@@ -867,9 +882,13 @@ const {
   disconnect,
 } = useMidi(onMidiMessage, pushNotice);
 
-// A device opened or dropped: nothing of the last one is still held, and the
-// new one's width starts from what its name says.
-watch(connectedName, (name) => edges.reset(name));
+// A device opened, dropped or gone: nothing of the last one is still held —
+// its note-offs will not come through a port that is closed — and the new
+// one's width starts from what its name says.
+watch(connectedName, (name) => {
+  edges.reset(name);
+  releaseHardware();
+});
 
 /**
  * Pick a device from the menu: open it and remember it by name, so the next
@@ -891,18 +910,36 @@ async function dropDevice(): Promise<void> {
  * Reopen the remembered device, or on first run take the controller that is
  * plugged in (`portToOpen`). Runs once the settings are in and then every few
  * seconds while nothing is open, which is what catches a controller plugged
- * in after launch. It stops asking the moment a port is open.
+ * in after launch.
+ *
+ * With a device open it goes on looking, for one thing: whether the device
+ * is still in the list (handoff 16d). Gone, it is waited for by name and
+ * reopened the moment it is back, with nothing else opened in its place.
+ * Not during a run: a scan asks the OS for its ports on the app's main
+ * thread, which carries the notes in too, and a run is the one time a few
+ * milliseconds there could be felt. The run keeps going if the device goes
+ * (the computer keyboard still plays), and the first scan after it says so.
  */
 let autoConnecting = false;
 async function autoConnect(): Promise<void> {
   // Its own guard rather than `midiBusy`: the menu's scan on mount sets that,
   // and backing off for it made launch wait a whole scan interval.
-  if (autoConnecting || !settings.hydrated || connectedIndex.value !== null) return;
+  if (autoConnecting || !settings.hydrated) return;
+  if (connectedIndex.value !== null) {
+    if (playing.value) return;
+    autoConnecting = true;
+    try {
+      await refreshPorts(true);
+    } finally {
+      autoConnecting = false;
+    }
+    return;
+  }
   if (settings.midiDevice === null) return;
   autoConnecting = true;
   try {
     await refreshPorts(true);
-    const i = portToOpen(ports.value, settings.midiDevice);
+    const i = portToOpen(ports.value, settings.midiDevice, midiGone.value || null);
     if (i !== null && connectedIndex.value === null) await connect(i);
   } finally {
     autoConnecting = false;
@@ -1652,6 +1689,7 @@ watch(
         :ports="ports"
         :connected-index="connectedIndex"
         :connected-name="connectedName"
+        :gone="midiGone"
         :busy="midiBusy"
         :error="midiError"
         @refresh="refreshPorts()"

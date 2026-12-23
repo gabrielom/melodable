@@ -1767,9 +1767,30 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   it, and the failure is only logged. Type-checked against stubbed
   `midir`/Tauri signatures — this container cannot build the Tauri crate —
   and not yet run on the user's hardware.
-  **Not handled**: a device unplugged *while* open — midir reports nothing,
-  the connection stays in `MidiState` looking alive, and re-plugging needs a
-  pick from the menu.
+  **A device unplugged while open is noticed, and reopened when it is back**
+  (handoff 16d, the user's yes of 23 Dec 2026). midir reports nothing when a
+  port goes, so the connection used to stay in `MidiState` looking alive, the
+  chip went on saying connected, and re-plugging needed a pick from the menu.
+  What does say it is the port list: Core MIDI leaves an offline device's
+  endpoints out of it. So `autoConnect` goes on scanning with a device open,
+  and a scan that finds it gone (`useMidi`'s `lose`) closes both connections,
+  lets go of every note the device had down (`releaseHardware`, as on any
+  change of device — their note-offs will never come, and the keys stayed
+  lit), and keeps its name in
+  `gone`. **While a device is gone it is the only one opened by itself**
+  (`portToOpen`'s third argument): another device plugged in meanwhile is
+  not taken in its place, wherever the gone one was picked from. Picking a
+  device, or Disconnect, ends the wait. **No scan during a run**: it asks the
+  OS for its ports on the main thread, which carries the notes in too, so a
+  run is left alone — it keeps going on the computer keyboard (the second
+  half of the user's yes) and the first scan after it notices; a key held on
+  the device stays lit until then. **The chip keeps the name with its light
+  off**, and its menu says the device was unplugged and will reconnect by
+  itself, where it said "No devices found"; there is no Disconnect row, there
+  being nothing connected. That was the handoff's own first suggestion, not a
+  drawing (its question 1), and it wants drawing; whether the trainer says
+  anything when the device goes mid-run (question 2) was not answered, so it
+  says nothing. The monitor logs `device gone` and `device back` notices.
 - **The controller is a transport button: the four-corner gesture.** Hold
   the **two lowest and two highest keys**, or the **four corner pads**, and a
   run that is going stops (holding its frame, as `stop` does) while one that
