@@ -41,6 +41,7 @@ import { HAND_TITLE, describeStep, type StepHand } from "@/engine/hands";
 import { lessonRepeats } from "@/engine/scoring";
 import { lessonKey, type LessonEdit } from "@/engine/lesson-edit";
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
+import { linkTip } from "@/engine/link-status";
 import { EdgeWatcher } from "@/engine/edge-gesture";
 import { isTauri } from "@/composables/useMidi";
 import { otherKind, type LogRow } from "@/components/midi-log";
@@ -371,6 +372,8 @@ const {
   available: linkAvailable,
   enabled: linkOn,
   peers: linkPeers,
+  refused: linkRefused,
+  status: linkStatus,
   probe: probeLink,
   setEnabled: setLinkEnabled,
   proposeTempo: proposeLinkTempo,
@@ -379,6 +382,24 @@ const {
 function toggleLink() {
   void setLinkEnabled(!linkOn.value, linkQuantum.value, bpm.value);
 }
+
+/**
+ * What the toggle says, and when it says it unasked (handoff 16b): a join
+ * that was refused, and a session that has stayed empty, raise the toggle's
+ * own tip for a few seconds — the explanation lives in the bar's tooltips,
+ * and a tooltip nobody points at would never be read. Only where the toggle
+ * is: it is on the home bar alone, and a session left on during a run is
+ * not interrupted.
+ */
+const linkTipText = computed(() => linkTip(linkStatus.value, linkPeers.value, linkRefused.value));
+const linkButton = ref<HTMLElement | null>(null);
+const barTips = ref<InstanceType<typeof BarTooltip> | null>(null);
+watch(linkStatus, (s, was) => {
+  if (s === was || (s !== "alone" && s !== "refused")) return;
+  void nextTick(() => {
+    if (linkButton.value) barTips.value?.announce(linkButton.value);
+  });
+});
 
 // A lesson in another time signature means another bar length — re-agree it.
 watch(linkQuantum, (q) => {
@@ -1585,14 +1606,13 @@ watch(
            *linked* instead of *two pills*. -->
       <button
         v-if="linkAvailable && view === 'home'"
+        ref="linkButton"
         class="ico link"
-        :class="{ on: linkOn }"
+        :class="{ on: linkOn, [`link-${linkStatus}`]: true }"
         :aria-pressed="linkOn"
-        :data-tip="
-          linkOn
-            ? `Ableton Link on — ${linkPeers} peer(s). Tempo and downbeat follow the session.`
-            : 'Ableton Link — lock tempo and downbeat to Ableton'
-        "
+        aria-label="Ableton Link"
+        :aria-description="linkStatus === 'alone' || linkStatus === 'refused' ? linkTipText : undefined"
+        :data-tip="linkTipText"
         @click="toggleLink"
       >
         <svg
@@ -1610,7 +1630,11 @@ watch(
           <path d="M9 5.2h2.7a2.8 2.8 0 0 1 0 5.6H9" />
           <path d="M5.6 8h4.8" />
         </svg>
+        <!-- The peer count, and in its place "!" for a join that was refused
+             (16b). Amber, the bar's chrome accent, where something wants a
+             look: refused, or on with nobody else there past the wait. -->
         <i v-if="linkOn" class="peerbadge num">{{ linkPeers }}</i>
+        <i v-else-if="linkStatus === 'refused'" class="peerbadge num" aria-hidden="true">!</i>
       </button>
 
       <!-- Home-only, with the instrument switch, Link and import: what is
@@ -1987,7 +2011,7 @@ watch(
 
     <!-- Last, and outside the bar, so it is clipped by nothing and painted
          over everything. It finds its own targets by `data-tip`. -->
-    <BarTooltip :suppressed="openMenu !== null" />
+    <BarTooltip ref="barTips" :suppressed="openMenu !== null" />
   </div>
 </template>
 
@@ -2410,6 +2434,10 @@ watch(
    made it disappear exactly when Link was running. Light keeps
    `--active-txt` from `.ico.on`. */
 :root[data-theme="dark"] .link.on { color: var(--head); }
+/* Refused, or alone past the wait (16b): the badge turns the bar's chrome
+   accent, which says "look here" and is no rating. */
+.link.link-refused .peerbadge,
+.link.link-alone .peerbadge { background: var(--led1); color: var(--on-led1); }
 .peerbadge {
   position: absolute;
   top: -4px;

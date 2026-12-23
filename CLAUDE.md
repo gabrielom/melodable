@@ -1928,6 +1928,25 @@ parity, so the other bars of a longer set were unreachable however the press was
 timed. Don't put the quantum back to `loopBeats`, and don't add a bars-per-cycle
 setting without asking — that was offered and declined in favour of this.
 
+**The toggle says when a join was refused, and when nobody else is there**
+(handoff 16b, both the user's yes of 23 Dec 2026; `engine/link-status.ts`).
+A refused join leaves the toggle off, as before, but with a `!` where the
+peer count sits and a tip giving the reason and "Click to try again". A
+session on with nobody else in it is `joining` for `ALONE_AFTER_MS` (5s — a
+peer on a working network turns up within a second or two) and then
+`alone`: the badge's `0` turns amber and the tip names the two usual
+causes, Link switched off in Ableton (its control bar's own switch, which it
+shows by default — the Settings tab's name was not trusted to a web fetch)
+and Local Network access under macOS Privacy & Security. Both states **raise
+the toggle's tip by themselves** for nine seconds (`BarTooltip.announce`),
+since an explanation nobody points at is never read, and only on home, where
+the toggle is: a session left on during a run is never interrupted. The tip
+follows its control's text while up, so the moment someone joins it says so.
+The amber is `--led1`, the bar's chrome accent and no rating. **Not drawn**:
+how a 20px toggle shows either state and where the words live were the
+frame's three questions to the designer, unanswered; this is the existing
+badge and tooltip, and wants drawing.
+
 The **trainer redesign** has landed across several handoffs. **Handoff 05 (turn
 11) is the current design** and supersedes everything before it where they
 disagree; 02 (turn 10) still governs anything 05 does not mention, and its own
