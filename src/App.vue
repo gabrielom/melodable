@@ -31,12 +31,12 @@ import { clampLatency } from "@/engine/calibration";
 import { keyName } from "@/engine/notation";
 import { chordName, diatonicTriad, romanOf } from "@/engine/harmony";
 import RunSummary from "@/components/RunSummary.vue";
-import SongLightbox from "@/components/SongLightbox.vue";
+import StepsColumn from "@/components/StepsColumn.vue";
 import KeyMenu from "@/components/KeyMenu.vue";
 import { songState } from "@/engine/course";
-import { HAND_TITLE, describeStep, type StepHand } from "@/engine/hands";
-import { lessonRepeats } from "@/engine/scoring";
-import { lessonKey, type LessonEdit } from "@/engine/lesson-edit";
+import { HAND_TITLE, type StepHand } from "@/engine/hands";
+import { type LessonEdit } from "@/engine/lesson-edit";
+import { barsWords, cardIndex, learnAside, playedWords, stepCards } from "@/components/steps";
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
 import { EdgeWatcher } from "@/engine/edge-gesture";
 import { isTauri } from "@/composables/useMidi";
@@ -59,22 +59,42 @@ const view = ref<"home" | "trainer">("home");
 
 function openLesson(index: number) {
   lessons.selectIndex(index);
+  onSteps.value = false;
   view.value = "trainer";
 }
 
 const courses = useCourses();
 
 /**
- * The song whose section picker is up, if any. Opening a song puts it up
- * first (the user's rule): the trainer loads the suggested section behind it,
- * and the picker is where any section is chosen from.
+ * A song's steps screen (turn 14, 14a–14c): the column of its steps down the
+ * right, the step on screen written out beside it to learn before a run.
+ * Opening a song puts it up; a run hides it; ✕, Esc or the end of the run
+ * bring it back. Only ever up for a step of a song — a plain lesson has no
+ * steps to show.
  */
-const songMenu = ref<string | null>(null);
+const onSteps = ref(false);
 
-const songMenuState = computed(() => {
-  const c = courses.courses.find((x) => x.id === songMenu.value);
+/** The song the lesson on screen is a step of, if it is one. */
+const song = computed(() => courses.courseOf(lessons.current.id));
+/** Where the song stands: its steps, which are passed, which it suggests. */
+const songNow = computed(() => {
+  const c = song.value;
   return c ? songState(c, courses.progressOf(c.id), lessons.stepHandsOf) : null;
 });
+/** Every step a card, in the order the song is learned. */
+const cards = computed(() =>
+  songNow.value ? stepCards(songNow.value, (id) => lessons.lessons.find((l) => l.id === id)) : [],
+);
+/** The card of the step on screen. */
+const selectedCard = computed(() => cardIndex(cards.value, lessons.current.id, lessons.hand));
+
+const stepsShown = computed(() => view.value === "trainer" && onSteps.value && song.value !== null);
+
+/** Choose a step: it is written out beside the column, ready to learn and to start. */
+function selectStep(lessonId: string, hand: StepHand) {
+  lessons.selectId(lessonId, hand);
+  onSteps.value = true;
+}
 /** How many sections of each song are complete — edit mode names it on the card. */
 const songsComplete = computed<Record<string, number>>(() =>
   Object.fromEntries(
@@ -86,54 +106,18 @@ const songsComplete = computed<Record<string, number>>(() =>
 );
 
 /**
- * Each section's run length and tempo, for the picker's rows and meta line,
- * and what each of its steps plays, for the step cards.
+ * Open a song on its steps screen, at the step it suggests: the first part
+ * not yet complete at its first step not yet passed, or the full song once
+ * all is.
  */
-const songMenuSections = computed(() => {
-  const c = courses.courses.find((x) => x.id === songMenu.value);
-  const st = songMenuState.value;
-  if (!c || !st) return [];
-  return c.lessonIds.map((id, i) => {
-    const l = lessons.lessons.find((x) => x.id === id);
-    if (!l) return { bars: 0, bpm: 0 };
-    const last = i === c.lessonIds.length - 1;
-    const completes = last ? "the song" : st.steps[i].title;
-    // The steps the song itself gives the part — the same list its rows and
-    // cards are drawn from, so a card always has its description.
-    const hands: StepHand[] = st.steps[i].hands.map((h) => h.hand);
-    return {
-      bars: l.bars * lessonRepeats(l),
-      bpm: l.bpm,
-      describe: Object.fromEntries(
-        hands.map((h) => [h, describeStep(l.notes, h, completes, lessonKey(l))]),
-      ),
-    };
-  });
-});
-
 function openSong(courseId: string) {
   const c = courses.courses.find((x) => x.id === courseId);
   if (!c) return;
-  // The suggested step, loaded behind the picker: the first part not yet
-  // complete at its first step not yet passed, or the full song once all is.
   const st = songState(c, courses.progressOf(c.id), lessons.stepHandsOf);
   const at = st.suggested ?? c.lessonIds.length - 1;
   lessons.selectId(c.lessonIds[at], st.suggestedHand ?? "BOTH");
+  onSteps.value = true;
   view.value = "trainer";
-  songMenu.value = courseId;
-}
-
-/**
- * A step of the song — a part, with one hand or both — played straight away,
- * from the picker or from the summary. The lesson-change watcher resets the
- * trainer for it first, so the run starts only after that has happened.
- */
-async function playStep(lessonId: string, hand: StepHand = "BOTH") {
-  songMenu.value = null;
-  if (lessonId === lessons.current.id && hand === lessons.hand) return onPlay();
-  lessons.selectId(lessonId, hand);
-  await nextTick();
-  await onPlay();
 }
 
 /**
@@ -172,11 +156,9 @@ function editSong(courseId: string, edit: LessonEdit) {
   }
 }
 
-// Editing is a home-screen mode; leaving home ends it — and leaving the
-// trainer takes a song's section picker with it.
+// Editing is a home-screen mode; leaving home ends it.
 watch(view, (v) => {
   if (v !== "home") editing.value = false;
-  if (v !== "trainer") songMenu.value = null;
 });
 
 /** What the home grid shows: a song counts once, and its steps not at all. */
@@ -191,7 +173,25 @@ function goHome() {
   // so re-opening a lesson shows what you are about to play rather than where
   // you left off last sitting.
   park();
+  onSteps.value = false;
   view.value = "home";
+}
+
+/**
+ * The bar's ✕: back one level (turn 14, 14b). A plain lesson goes back to the
+ * lessons. A step of a song goes back to its steps — from a run, stopping it;
+ * from a held or parked lane — and from the steps, to the lessons. With the
+ * results of a run up beside the steps, ✕ puts them away first.
+ */
+function back() {
+  if (!song.value) return goHome();
+  if (stepsShown.value) {
+    if (runComplete.value) return park();
+    return goHome();
+  }
+  if (playing.value) stop();
+  park();
+  onSteps.value = true;
 }
 
 // ------------------------------------------------------------- MIDI import
@@ -285,7 +285,6 @@ const {
   totalLoops,
   linkQuantum,
   sheetAvailable,
-  sheetOn,
   pageOn,
   notationOn,
   keyFifths,
@@ -313,13 +312,132 @@ const {
   setChordOverride,
   hardwareHitTime,
   rawHitTime,
-} = useTrainer(audio, laneCanvas, overviewCanvas);
+  twoHands,
+  learnInsets,
+  listening,
+  listenKeys,
+  setListening,
+  noteByNote,
+  setNoteByNote,
+  walkIndex,
+  onsets,
+  cuedKeys,
+  scrollLearn,
+} = useTrainer(audio, laneCanvas, overviewCanvas, stepsShown);
 
-// A run started any other way — Space, or START behind the picker — plays the
-// section that is loaded, and the picker has nothing left to offer over it.
+// A run hides the steps — it is the step for real, and the lane takes the
+// screen — and the end of one brings them back, with its results beside them.
 watch(playing, (on) => {
-  if (on) songMenu.value = null;
+  if (on) onSteps.value = false;
 });
+watch(runComplete, (done) => {
+  if (done && song.value) onSteps.value = true;
+});
+
+/** A song's run has ended and its results stand beside the steps. */
+const resultsShown = computed(() => stepsShown.value && runComplete.value && runResult.value !== null);
+
+/** The columns down the right of the stage, as the body's grid lays them out. */
+const SIDE_W = 340;
+const bodyColumns = computed(() =>
+  [
+    "minmax(0, 1fr)",
+    resultsShown.value ? `${SIDE_W}px` : null,
+    stepsShown.value ? `${SIDE_W}px` : null,
+    settings.monitorOpen && view.value === "trainer" ? "268px" : null,
+  ]
+    .filter(Boolean)
+    .join(" "),
+);
+
+// ------------------------------------------------------------- learn view
+/**
+ * The step written out, on the steps screen: captions over it, LISTEN and
+ * NOTE BY NOTE under it (turn 14, 14a and 14c). Piano only; a pads step keeps
+ * the lane parked, as it always was.
+ */
+const learnShown = computed(() => stepsShown.value && isPiano.value);
+const learnCard = computed(() => cards.value[selectedCard.value] ?? null);
+/** "G LEFT HAND · ONE BAR, PLAYED 13 TIMES" — and "IN THE RUN" where there is room. */
+const learnCaption = computed(() => {
+  const c = learnCard.value;
+  if (!c) return "";
+  return `${c.title.toUpperCase()} · ${barsWords(lesson.value.bars)}${playedWords(totalLoops.value)}`;
+});
+const learnAsideText = computed(() =>
+  learnAside({
+    hand: hand.value,
+    twoHands: twoHands.value,
+    listening: listening.value,
+    noteByNote: noteByNote.value,
+    bpm: bpm.value,
+  }),
+);
+/** The stage is pages, two on a desk with no keyboard — not when a step is being learned. */
+const pageStage = computed(() => pageOn.value && !learnShown.value);
+
+/** What the bar's ✕ does from where you are. */
+const backLabel = computed(() => {
+  if (!song.value) return "Back to lessons";
+  if (!stepsShown.value) return "Back to the steps";
+  return resultsShown.value ? "Back to the step" : "Back to lessons";
+});
+
+/** The card whose step the run just passed, while its results are up: `JUST PASSED`. */
+const justPassedCard = computed(() => {
+  const st = runResult.value?.step;
+  if (!resultsShown.value || !st?.justPassed) return null;
+  const i = cardIndex(cards.value, st.steps[st.index].lessonId, st.hand);
+  return i >= 0 ? i : null;
+});
+
+/** The keys lit on the keyboard: those held down, and those LISTEN is sounding. */
+const keysLit = computed(() => {
+  if (listenKeys.value.length === 0) return activeNotes.value;
+  const m = new Map(activeNotes.value);
+  for (const k of listenKeys.value) if (!m.has(k)) m.set(k, 100);
+  return m;
+});
+
+/**
+ * The captions and the tools are laid over the canvas, and the music is set
+ * in the room between them: the trainer is told how much each takes.
+ */
+const learnHead = ref<HTMLElement | null>(null);
+const learnTools = ref<HTMLElement | null>(null);
+const insetObserver =
+  typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver(() => {
+        learnInsets.top = learnHead.value?.offsetHeight ?? 0;
+        learnInsets.bottom = learnTools.value?.offsetHeight ?? 0;
+      })
+    : null;
+watch([learnHead, learnTools], ([head, tools], [oldHead, oldTools]) => {
+  if (oldHead) insetObserver?.unobserve(oldHead);
+  if (oldTools) insetObserver?.unobserve(oldTools);
+  if (head) insetObserver?.observe(head);
+  if (tools) insetObserver?.observe(tools);
+  learnInsets.top = head?.offsetHeight ?? 0;
+  learnInsets.bottom = tools?.offsetHeight ?? 0;
+});
+
+async function toggleListen() {
+  await ensureAudio();
+  setListening(!listening.value);
+}
+
+/** The wheel over the learn view scrolls a long step; lines are a row of type. */
+function onLaneWheel(e: WheelEvent) {
+  if (!learnShown.value) return;
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  scrollLearn(e.deltaX * k, e.deltaY * k);
+}
+
+/** Up and down the column, one card at a time. */
+function stepBy(delta: number) {
+  const next = cards.value[selectedCard.value + delta];
+  if (next) selectStep(next.lessonId, next.hand);
+}
 
 // ------------------------------------------------------------- calibration
 // A before-a-run decision, like the instrument switch and Link, so it lives on
@@ -932,6 +1050,32 @@ function onKeyDown(e: KeyboardEvent) {
     stop();
     return;
   }
+  // In a song, with nothing playing, Escape is the bar's ✕ (14b) — once
+  // LISTEN and NOTE BY NOTE, the innermost things on the steps screen, are
+  // put away. Not while the import sheet is up: it has its own.
+  if (e.key === "Escape" && view.value === "trainer" && song.value && !importOpen.value) {
+    if (listening.value) setListening(false);
+    else if (noteByNote.value) setNoteByNote(false);
+    else back();
+    return;
+  }
+  // Up and down the column of steps — unless something focused uses the
+  // arrows itself (the tempo readout steps the tempo with them).
+  if (
+    (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+    stepsShown.value &&
+    !e.defaultPrevented &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !openMenu.value &&
+    !importOpen.value &&
+    !typingInto(e)
+  ) {
+    e.preventDefault();
+    stepBy(e.key === "ArrowUp" ? -1 : 1);
+    return;
+  }
   // Space starts and stops the run. Held down it must still swallow the key,
   // or the page scrolls under the lane — but it only toggles on the first
   // press. Not while the import sheet is up: it owns the screen.
@@ -1013,8 +1157,14 @@ function onWindowBlur() {
  * make — handoff 11 leaves it open.
  */
 const keyLabel = computed(() => keyName(keyFifths.value));
-/** What the NOTE | DEGREE pair shows as chosen: a page names notes by letter only, for now. */
-const noteLabelShown = computed(() => (pageOn.value ? "note" : settings.noteLabel));
+/**
+ * Notes named by letter whatever the pair says: on a page, where degrees are
+ * drawn (turn 12f) and not yet agreed, and on a song's step written out to
+ * learn, which is engraved as a page's lines are.
+ */
+const lettersOnly = computed(() => pageOn.value || (learnShown.value && notationOn.value));
+/** What the NOTE | DEGREE pair shows as chosen. */
+const noteLabelShown = computed(() => (lettersOnly.value ? "note" : settings.noteLabel));
 /**
  * The three states, and the icon each one samples (handoff 12 §2).
  *
@@ -1227,7 +1377,9 @@ watch(
       data-tauri-drag-region="deep"
     >
       <template v-if="view === 'trainer'">
-        <button class="ico" data-tip="Back to lessons" aria-label="Back to lessons" @click="goHome">
+        <!-- Back one level: from a song's run to its steps, from the steps to
+             the lessons (turn 14, 14b). -->
+        <button class="ico" :data-tip="backLabel" :aria-label="backLabel" @click="back">
           ✕
         </button>
 
@@ -1279,12 +1431,17 @@ watch(
            and the mini strip is where it is then moved and resized. Its
            on-state is the amber the home screen rings a chosen card with,
            which is the same colour the region is edged in. -->
+      <!-- Not on a song's steps screen, where there is no strip to drag it
+           on and no run to loop: start the step, and it is there. -->
       <button
         v-if="view === 'trainer'"
         class="seg-i solo loop"
         :class="{ on: loopOn }"
         :aria-pressed="loopOn"
-        data-tip="Loop a stretch of the run to practise it — drag it on the strip above"
+        :disabled="stepsShown"
+        :data-tip="stepsShown
+          ? 'Loop a stretch of the run, once the step is started'
+          : 'Loop a stretch of the run to practise it — drag it on the strip above'"
         @click="setLoop(!loopOn)"
       >
         LOOP
@@ -1336,10 +1493,12 @@ watch(
             class="seg-i"
             :class="{ on: noteLabelShown === 'degree' }"
             :aria-pressed="noteLabelShown === 'degree'"
-            :disabled="pageOn"
+            :disabled="lettersOnly"
             :data-tip="pageOn
               ? 'Degrees are not on pages yet'
-              : 'Name notes by their degree in the key'"
+              : lettersOnly
+                ? 'Degrees are not on the step written out yet'
+                : 'Name notes by their degree in the key'"
             @click="settings.noteLabel = 'degree'"
           >
             DEGREE
@@ -1803,7 +1962,7 @@ watch(
     </header>
 
     <!-- ============================= body ============================= -->
-    <main class="body" :class="{ 'with-monitor': settings.monitorOpen && view === 'trainer' }">
+    <main class="body" :style="{ gridTemplateColumns: bodyColumns }">
       <HomeScreen
         v-if="view === 'home'"
         :lessons="lessons.lessons"
@@ -1822,7 +1981,9 @@ watch(
       />
 
       <section v-else class="stage">
+        <!-- The strip is the run's map; the steps screen has no run on it. -->
         <canvas
+          v-show="!stepsShown"
           ref="overviewCanvas"
           class="overview"
           :class="{ loopable: loopOn, [`grab-${loopCursor}`]: loopOn && loopCursor !== null }"
@@ -1844,23 +2005,73 @@ watch(
              so every semitone row still lines up with its own key. -->
         <!-- Pages have no keyboard: they are read like a part on a stand,
              and the desk takes the whole stage (turn 12). -->
+        <!-- A step written out to learn keeps the keyboard under it in PAGE
+             as well: it is there to be played. -->
         <div
           v-else
           class="piano-stage"
-          :class="pageOn ? 'horizontal sheet page' : sheetOn ? 'horizontal sheet' : settings.laneOrientation"
+          :class="pageStage ? 'horizontal sheet page' : notationOn ? 'horizontal sheet' : settings.laneOrientation"
         >
-          <canvas ref="laneCanvas" class="lane-canvas piano-canvas" @pointerdown="onLanePointer" />
+          <div class="lane-box" :class="{ learn: learnShown }">
+            <canvas
+              ref="laneCanvas"
+              class="lane-canvas piano-canvas"
+              @pointerdown="onLanePointer"
+              @wheel.passive="onLaneWheel"
+            />
+            <!-- The steps screen's captions and tools, over the canvas; the
+                 music is set in the room between them (turn 14, 14a, 14c). -->
+            <template v-if="learnShown">
+              <div ref="learnHead" class="learn-head">
+                <span class="ttl">{{ learnCaption }}<span v-if="totalLoops > 1" class="wide"> IN THE RUN</span></span>
+                <span v-if="learnAsideText" class="ttl aside">{{ learnAsideText }}</span>
+              </div>
+              <div ref="learnTools" class="learn-tools">
+                <button class="act" :class="{ on: listening }" :aria-pressed="listening" @click="toggleListen">
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M1.6 6.2h2.1L7 3.4v9.2L3.7 9.8H1.6z" fill="currentColor" />
+                    <path d="M9.5 6.1a2.7 2.7 0 0 1 0 3.8" />
+                    <path d="M11.7 4.2a5.6 5.6 0 0 1 0 7.6" />
+                  </svg>
+                  <span>{{ listening ? "STOP LISTENING" : "LISTEN" }}</span>
+                </button>
+                <button
+                  class="act"
+                  :class="{ on: noteByNote }"
+                  :aria-pressed="noteByNote"
+                  @click="setNoteByNote(!noteByNote)"
+                >
+                  NOTE BY NOTE
+                </button>
+                <span v-if="noteByNote && onsets.length" class="pill">NOTE {{ walkIndex + 1 }} OF {{ onsets.length }}</span>
+                <span v-if="noteByNote" class="hint">Waiting for the ringed note. Play it to move on; a wrong key lights and the ring waits.</span>
+                <span v-else-if="listening" class="hint">The step plays once at its own tempo. The keys light as their notes sound.</span>
+                <span v-else class="hint">Try the keys here as much as you like: they light and sound, and <b>nothing is graded until you start</b>.</span>
+              </div>
+            </template>
+          </div>
           <PianoKeyboard
-            v-if="!pageOn"
-            :rotated="!sheetOn && settings.laneOrientation === 'horizontal'"
+            v-if="!pageStage"
+            :rotated="!notationOn && settings.laneOrientation === 'horizontal'"
             :degrees="settings.noteLabel === 'degree'"
             :key-fifths="keyFifths"
-            :active="activeNotes"
+            :active="keysLit"
             :low-note="pianoRange[0]"
             :high-note="pianoRange[1]"
             :used="lessonPitches"
             :names="pitchNames"
             :pops="pops"
+            :cued="cuedKeys"
             @note-on="(n, v) => noteOn(n, v, 'click')"
             @note-off="noteOff"
           />
@@ -1900,22 +2111,53 @@ watch(
         </div>
       </section>
 
+      <!-- A song's run: its results, glued to the steps column's left. -->
+      <RunSummary
+        v-if="resultsShown && runResult"
+        layout="column"
+        :lesson-name="lesson.name"
+        :instrument="lesson.instrument"
+        :bpm="bpmLabel"
+        :bars="lesson.bars"
+        :repeats="totalLoops"
+        :note-count="gradedCount"
+        :accuracy="runResult.accuracy"
+        :best-combo="runResult.bestCombo"
+        :previous-best="runResult.previousBest"
+        :tally="runResult.tally"
+        :holds="runResult.holds"
+        :wrong="runResult.wrong"
+        :attempts="runResult.attempts"
+        :step="runResult.step"
+        :lanes="runResult.lanes"
+        :pitch-names="pitchNames"
+        :base-bpm="lesson.bpm"
+        @again="onPlay"
+        @step="selectStep"
+        @close="park"
+      />
+
+      <StepsColumn
+        v-if="stepsShown && songNow"
+        :label="songNow.named ? 'STEPS' : 'PARTS'"
+        :passed="songNow.passedCount"
+        :total="songNow.steps.length"
+        :cards="cards"
+        :selected="selectedCard"
+        :just-passed="justPassedCard"
+        :back="resultsShown ? '✕ BACK TO THE STEP' : '✕ LESSONS'"
+        @select="(i: number) => selectStep(cards[i].lessonId, cards[i].hand)"
+        @start="onPlay"
+      />
+
       <aside v-if="settings.monitorOpen && view === 'trainer'" class="monitor">
         <MidiMonitor :rows="log" @clear="log = []" @collapse="settings.monitorOpen = false" />
       </aside>
     </main>
 
-    <SongLightbox
-      v-if="songMenuState && view === 'trainer' && !runComplete"
-      :song="songMenuState"
-      :instrument="lesson.instrument"
-      :sections="songMenuSections"
-      @step="playStep"
-      @lessons="goHome"
-    />
-
+    <!-- A plain lesson's run: the summary sheet over the lane. -->
     <RunSummary
-      v-if="runComplete && runResult && view === 'trainer'"
+      v-if="runComplete && runResult && view === 'trainer' && !song"
       :lesson-name="lesson.name"
       :instrument="lesson.instrument"
       :bpm="bpmLabel"
@@ -1934,8 +2176,7 @@ watch(
       :pitch-names="pitchNames"
       :base-bpm="lesson.bpm"
       @again="onPlay"
-      @step="playStep"
-      @lessons="goHome"
+      @close="goHome"
     />
 
     <CalibrationDialog
@@ -2475,7 +2716,8 @@ watch(
 /* ================================ body ================================ */
 
 /* The monitor is a real column, so the lane area reflows into what is left
-   rather than being covered. Nothing else moves. */
+   rather than being covered — and so are a song's steps and a run's results
+   beside them (`bodyColumns`). Nothing else moves. */
 .body {
   flex: 1;
   min-height: 0;
@@ -2484,7 +2726,6 @@ watch(
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
-.body.with-monitor { grid-template-columns: minmax(0, 1fr) 268px; }
 
 .stage {
   flex: 1;
@@ -2531,7 +2772,88 @@ watch(
 .piano-stage.sheet :deep(.keyboard) { flex: none; height: 108px; }
 /* Pages have no keyboard under them, so the desk takes the whole stage. */
 .piano-stage.page { gap: 0; }
-.piano-canvas { flex: 1; min-height: 0; min-width: 0; }
+/* The canvas's place in the stage, and what is laid over it. */
+.lane-box { position: relative; flex: 1; min-height: 0; min-width: 0; }
+
+/* ----------------------------------------------- a step written out to learn */
+/* The captions along the top and the tools along the bottom are laid over the
+   canvas — the roll's rows have to stay level with the keyboard's keys — and
+   the music is set in the room between (`learnInsets`). As turn 14 draws them;
+   past a narrow pane the asides go, the buttons stay. */
+.lane-box.learn { container-type: inline-size; }
+.learn-head,
+.learn-tools {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: 12px;
+  pointer-events: none;
+}
+.learn-head { top: 0; align-items: baseline; padding: 14px 18px 8px; }
+.learn-head .ttl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 1.1px;
+  color: var(--txt3);
+}
+.learn-head .aside { margin-left: auto; flex: none; }
+.learn-tools { bottom: 0; align-items: center; gap: 8px; padding: 8px 18px 14px; }
+.learn-tools .act {
+  pointer-events: auto;
+  height: 26px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--r-field);
+  background: var(--lane);
+  color: var(--txt2);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 1.1px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.learn-tools .act:hover { background: var(--hover); color: var(--txt); }
+.learn-tools .act.on,
+.learn-tools .act.on:hover { background: var(--active); color: var(--active-txt); box-shadow: none; }
+.learn-tools .pill {
+  flex: none;
+  padding: 0 2px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 1.1px;
+  color: var(--txt);
+}
+.learn-tools .hint {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  color: var(--txt3);
+}
+.learn-tools .hint b { font-weight: 500; color: var(--txt2); }
+@container (max-width: 760px) {
+  .learn-tools .hint { display: none; }
+  .learn-head .aside { display: none; }
+}
+@container (max-width: 560px) {
+  .learn-head .wide { display: none; }
+}
 
 .toast {
   position: absolute;

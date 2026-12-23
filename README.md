@@ -29,7 +29,7 @@ The plan's whole roadmap, **M0–M7, is done**: scaffold, native MIDI input, the
 - **A lesson is a finite run, not an endless loop.** Every built-in is 16 bars; it plays through, ends, and is scored as a whole. The summary shows the score, the tally, your run history for that lesson and your weakest lanes with the way each one leans. One run of 90% or better, at the lesson's own tempo or faster, clears a lesson and moves on to the next. Tempo is yours to set — the readout you drag, never an algorithm.
 - **`LOOP`** plants an eight-bar region at the playhead to drill; move and resize it on the overview strip. It never ends and is not scored as a run.
 - **Run overview:** the whole run above the lane, a dot per note, with a rectangle marking the slice on screen.
-- **Songs.** In edit mode, pick lessons in the order they are learned and combine them into a song: each is a part, the last one picked is the full song. A piano part is learned right hand, left hand, then both — the other hand is played back for you and drawn faint. 80% at the lesson's tempo marks a step complete; nothing is locked. Edit mode is also where a card's name, description, tempo and key are changed.
+- **Songs.** In edit mode, pick lessons in the order they are learned and combine them into a song: each is a part, the last one picked is the full song. A piano part is learned right hand, left hand, then both — the other hand is played back for you and drawn faint. 80% at the lesson's tempo marks a step complete; nothing is locked. A song opens on its steps: a column of them down the right, and beside it the chosen step written out, to listen to (**LISTEN**) and play through a note at a time (**NOTE BY NOTE**) before starting it; a run's results stand beside the steps when it ends, and ✕ goes back a level at a time. Edit mode is also where a card's name, description, tempo and key are changed.
 - **Ableton clip import:** a `.mid` clip becomes a lesson at its own tempo. Drums go to pads and melodic clips to piano (you can overrule it), each drum note can be put on the pad you want, played timing is put back on a grid, and a clip that kept its hands on two tracks or channels keeps them — otherwise the hands are read off the music.
 - **Built-in songs:** *El Día de Mi Suerte* in two versions, practice (the transcription on an exact grid) and performance (the recording's own note lengths and looser timing, at a steady tempo), each learned in 19 steps: the Cm and G bars hand by hand, with and without the octaves, then the sections, then the whole song up to 198 BPM. A song is written as a song file in [`src/data/songs/`](./src/data/songs/): one `.mid` (base64, in the `.json`) and a list of exercises, each some of its bars played one way, at a tempo of its own; the format is at the top of [`src/engine/song-file.ts`](./src/engine/song-file.ts). The songs are transcriptions of recordings, there for practice; the licence covers the code, not them.
 - **Ableton Link:** lock tempo and bar lines to a live set, from the Link button on the home bar. With `SYNTH | DAW` on `DAW`, Melodable is silent and only grades — see [`docs/ableton-playalong.md`](./docs/ableton-playalong.md).
@@ -132,6 +132,7 @@ src/
 │  ├─ advance.ts      # which run clears a lesson
 │  ├─ loop-region.ts  # a LOOP region as a pattern of its own
 │  ├─ course.ts       # songs: steps, hands, passing, the suggestion
+│  ├─ learn.ts        # a song's step written out: NOTE BY NOTE, LISTEN's keys, its size on the pane
 │  ├─ lesson-edit.ts  # edit mode's rules, and the one answer to "what key is this in"
 │  ├─ library.ts      # checks on everything read back from the store
 │  ├─ midi-file.ts    # SMF parser, .mid → Lesson
@@ -153,7 +154,7 @@ src/
 ├─ composables/   # useTrainer (the session loop), useMidi and useLink (Rust bridges),
 │                 # useCalibration, useNotationFont, useFocusTrap, useSheetFit
 ├─ stores/        # Pinia: settings, lessons, history, courses, chords — over persist.ts (Tauri store)
-├─ components/    # HomeScreen, RunSummary, SongLightbox, SongProgress, ImportDialog,
+├─ components/    # HomeScreen, RunSummary, RunFigure, StepsColumn, ImportDialog,
 │                 # CalibrationDialog, DeviceMenu, KeyMenu, MidiMonitor, BarTooltip
 ├─ data/lessons/  # built-in lessons, JSON
 ├─ data/songs/    # built-in songs, as song files
@@ -164,7 +165,8 @@ src/
    ├─ Overview.ts      # the run-at-a-glance strip
    ├─ pads/            # PadLanes.ts
    ├─ piano/           # PianoRoll.ts, PianoKeyboard.vue
-   └─ sheet/           # SheetStaff.ts — draws the score, decides nothing about it
+   └─ sheet/           # SheetStaff.ts — draws the score, decides nothing about it;
+                       # PageView.ts and LearnSheet.ts set its lines as pages and as a step written out
 
 src-tauri/src/
 ├─ main.rs        # Tauri builder, state, command registration
