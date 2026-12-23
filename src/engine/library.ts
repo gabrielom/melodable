@@ -13,6 +13,7 @@
 
 import type { Lesson, NoteEvent } from "@/engine/types";
 import { GRIDS } from "@/engine/quantize";
+import { isStepKeyOf } from "@/engine/course";
 
 function isNote(n: unknown): n is NoteEvent {
   if (!n || typeof n !== "object") return false;
@@ -80,6 +81,37 @@ export function usableImports(saved: unknown, knownIds: Iterable<string>): Lesso
     if (!isUsableLesson(entry) || seen.has(entry.id)) continue;
     seen.add(entry.id);
     out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * Whether a lesson can be deleted (handoff 16a, from edit mode): an imported
+ * clip, and only while no song is made of it.
+ *
+ * A built-in comes from the code and would be back on the next launch, and
+ * keeping every one of them is also what keeps the library from ever being
+ * empty, a screen nobody has drawn. A song's section is not deleted from
+ * under its song, which would be left with a step it cannot play: the song is
+ * split first, and then its parts are lessons like any other.
+ */
+export function isDeletable(
+  lesson: Pick<Lesson, "id" | "source">,
+  songs: readonly { readonly lessonIds: readonly string[] }[],
+): boolean {
+  return lesson.source === "midi-import" && !songs.some((c) => c.lessonIds.includes(lesson.id));
+}
+
+/**
+ * A record kept by lesson, without one lesson's entries: the lesson's own id,
+ * and for a record kept by step (run history, `stepKey`) its one-hand steps
+ * too. A deleted clip's id is never used again, so whatever was kept under it
+ * would only be weight in the store.
+ */
+export function withoutLesson<T>(record: Readonly<Record<string, T>>, lessonId: string): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!isStepKeyOf(key, lessonId)) out[key] = value;
   }
   return out;
 }

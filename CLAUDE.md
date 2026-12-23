@@ -290,6 +290,24 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   right while it is held: the designer's suggested feedback (handoff 14's
   open question 2), not a drawn frame. Space or Enter held on the focused
   button is the same hold.
+- **An imported clip can be deleted, in edit mode, by the same hold**
+  (handoff 16a, the user's yes of 23 Dec 2026). `DELETE` sits under the
+  footer with its caption beside it — the corner is the pick slot's, and
+  the two must not be mistaken for each other — and fills with the same
+  amber as `SPLIT` (their pick over the device menu's red): one language
+  for "hold to confirm". **Only an import no song is made of**
+  (`isDeletable`, `engine/library.ts`): a built-in would come back from the
+  code on the next launch, and keeping them all is what keeps the library
+  from ever being empty, a screen nobody has drawn; a song's card keeps
+  `SPLIT` and has no `DELETE` — split it, then delete the parts. **Its run
+  history (every `stepKey` of it) and its named chords go with it**: kept
+  under an id nothing will use again, they would only be weight in the
+  store. That was proposed (16a-p4) and not answered, and is built because
+  the alternative keeps data nothing can reach. No undo; the hold is the
+  confirmation. The lesson the player is on stays theirs; if it was the
+  clip, the library's first lesson is. Where it stands on the card and its
+  caption (`HOLD 1 S`, short so a 282px card holds it whole) are ours: the
+  frame's question 1 went unanswered, so it wants drawing.
 - **LOOP is practice, and a region is played as a pattern of its own.**
   Pressing it plants an eight-bar region (`LOOP_BARS`) at the playhead — where
   you are when you press it is where it starts, which is why it needs no

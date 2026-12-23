@@ -81,6 +81,15 @@ export function stepKey(lessonId: string, hand: StepHand): string {
   return hand === "BOTH" ? lessonId : `${lessonId}#${hand}`;
 }
 
+/**
+ * Whether `key` is one of `stepKey`'s for this lesson: its own id, or the id
+ * with a hand. Exactly that, and not "begins with the id" — `import-1-2` is
+ * a different lesson from `import-1-23`.
+ */
+export function isStepKeyOf(key: string, lessonId: string): boolean {
+  return key === lessonId || key.startsWith(`${lessonId}#`);
+}
+
 /** Complete, or still to do. There is no locked state: any step can be played. */
 export type StepState = "passed" | "todo";
 

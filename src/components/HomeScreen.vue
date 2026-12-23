@@ -10,6 +10,7 @@ import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
 import { noteToPad, PADS } from "@/engine/gm";
 import { lessonRepeats } from "@/engine/scoring";
 import { type Course, stepLabel } from "@/engine/course";
+import { isDeletable } from "@/engine/library";
 import { keyName, noteNameIn } from "@/engine/notation";
 import {
   authoredKey,
@@ -44,6 +45,8 @@ const emit = defineEmits<{
   /** A song's name and description are its own; its tempo and key are its sections'. */
   (e: "edit-song", courseId: string, edit: LessonEdit): void;
   (e: "split", courseId: string): void;
+  /** An imported clip, deleted with its run history and named chords (16a). */
+  (e: "delete", lessonId: string): void;
   (e: "done"): void;
 }>();
 
@@ -178,6 +181,15 @@ const pickedInstrument = computed(
   () => byId.value.get(picked.value[0] ?? "")?.instrument ?? null,
 );
 
+/** Take a lesson out of the picks, as unpicking its card does. */
+function unpick(id: string): void {
+  if (!picked.value.includes(id)) return;
+  picked.value = picked.value.filter((p) => p !== id);
+  if (!nameTouched.value) {
+    name.value = byId.value.get(picked.value[picked.value.length - 1] ?? "")?.name ?? "";
+  }
+}
+
 function togglePick(l: Lesson): void {
   const at = picked.value.indexOf(l.id);
   if (at >= 0) picked.value = picked.value.filter((id) => id !== l.id);
@@ -271,7 +283,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener("pointerdown", onDocPointer);
   window.removeEventListener("keydown", onDocKey);
-  cancelSplit();
+  cancelHold();
 });
 watch(() => props.editing, () => (keyOpen.value = null));
 
@@ -281,30 +293,51 @@ watch(() => props.editing, () => (keyOpen.value = null));
  * no confirmation dialog — the hold is the confirmation. While it is held the
  * button fills with the amber, left to right, over that second, which is the
  * designer's suggestion for the feedback the frame leaves undrawn.
+ *
+ * DELETE on an imported clip is the same hold (handoff 16a, the user's yes),
+ * in the same amber (their pick over the device menu's red): one language for
+ * "hold to confirm". Neither can be undone. One hold at a time, so one timer;
+ * `holding` names what is being held, `split:<song>` or `delete:<lesson>`.
  */
-const SPLIT_HOLD_MS = 1000;
-const splitting = ref<string | null>(null);
-let splitTimer: ReturnType<typeof setTimeout> | null = null;
-function startSplit(courseId: string): void {
-  cancelSplit();
-  splitting.value = courseId;
-  splitTimer = setTimeout(() => {
-    splitTimer = null;
-    splitting.value = null;
-    emit("split", courseId);
-  }, SPLIT_HOLD_MS);
+const HOLD_MS = 1000;
+const holding = ref<string | null>(null);
+let holdTimer: ReturnType<typeof setTimeout> | null = null;
+function startHold(what: string, done: () => void): void {
+  cancelHold();
+  holding.value = what;
+  holdTimer = setTimeout(() => {
+    holdTimer = null;
+    holding.value = null;
+    done();
+  }, HOLD_MS);
 }
-function cancelSplit(): void {
-  if (splitTimer) clearTimeout(splitTimer);
-  splitTimer = null;
-  splitting.value = null;
+function cancelHold(): void {
+  if (holdTimer) clearTimeout(holdTimer);
+  holdTimer = null;
+  holding.value = null;
 }
 /** Space or Enter held on the focused button is the same hold, for the keyboard. */
-function splitKey(courseId: string, e: KeyboardEvent): void {
+function holdKey(e: KeyboardEvent, what: string, done: () => void): void {
   if (e.key !== " " && e.key !== "Enter") return;
   e.preventDefault();
-  if (!e.repeat) startSplit(courseId);
+  if (!e.repeat) startHold(what, done);
 }
+
+const splitting = (courseId: string) => `split:${courseId}`;
+const split = (courseId: string) => () => emit("split", courseId);
+
+/** Whether a card offers DELETE: an imported clip no song is made of (16a). */
+const deletable = (l: Lesson) => isDeletable(l, props.courses);
+const deleting = (lessonId: string) => `delete:${lessonId}`;
+/**
+ * The clip goes from the picks first, so a song cannot be combined from a
+ * lesson that is no longer there, and its key menu closes with it.
+ */
+const remove = (lessonId: string) => () => {
+  unpick(lessonId);
+  if (keyOpen.value === lessonId) keyOpen.value = null;
+  emit("delete", lessonId);
+};
 
 /**
  * An edit, sent to the card's owner: a lesson edits itself; a song keeps its
@@ -450,16 +483,16 @@ function onCard(row: Row): void {
             </span>
             <button
               v-if="row.kind === 'song' && row.course && !row.builtin"
-              class="split"
-              :class="{ holding: splitting === row.course }"
+              class="hold split"
+              :class="{ holding: holding === splitting(row.course) }"
               aria-label="Split the song back into its sections — hold for one second"
-              @pointerdown="startSplit(row.course)"
-              @pointerup="cancelSplit"
-              @pointerleave="cancelSplit"
-              @pointercancel="cancelSplit"
-              @keydown="splitKey(row.course, $event)"
-              @keyup="cancelSplit"
-              @blur="cancelSplit"
+              @pointerdown="startHold(splitting(row.course), split(row.course))"
+              @pointerup="cancelHold"
+              @pointerleave="cancelHold"
+              @pointercancel="cancelHold"
+              @keydown="holdKey($event, splitting(row.course), split(row.course))"
+              @keyup="cancelHold"
+              @blur="cancelHold"
             >
               <span>⤢ SPLIT</span>
             </button>
@@ -513,6 +546,27 @@ function onCard(row: Row): void {
           </span>
           <span v-if="row.kind === 'song' && !row.builtin" class="caption">
             HOLD ⤢ SPLIT FOR 1 S — RELEASING EARLY CANCELS
+          </span>
+          <!-- An imported clip can be deleted (16a): along the foot, as far
+               from the corner's pick slot as the card allows, so the two are
+               not mistaken for each other. A built-in has no DELETE, and a
+               song none either: it is split first. -->
+          <span v-else-if="row.kind === 'lesson' && deletable(row.lesson)" class="e-del">
+            <button
+              class="hold del"
+              :class="{ holding: holding === deleting(row.lesson.id) }"
+              :aria-label="`Delete ${row.name}, with its run history — hold for one second`"
+              @pointerdown="startHold(deleting(row.lesson.id), remove(row.lesson.id))"
+              @pointerup="cancelHold"
+              @pointerleave="cancelHold"
+              @pointercancel="cancelHold"
+              @keydown="holdKey($event, deleting(row.lesson.id), remove(row.lesson.id))"
+              @keyup="cancelHold"
+              @blur="cancelHold"
+            >
+              <span>DELETE</span>
+            </button>
+            <span class="caption">HOLD 1 S — RELEASING EARLY CANCELS</span>
           </span>
 
           <!-- In the body, not the card: a greyed card's opacity would dim a
@@ -677,13 +731,10 @@ function onCard(row: Row): void {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* SPLIT takes the stamp's corner. Held for a second it fires; the amber
-   fills it left to right while it is held. */
-.split {
-  position: absolute;
-  right: -2px;
-  top: 0;
-  height: 26px;
+/* The hold-to-confirm buttons, SPLIT and DELETE. Held for a second they
+   fire; the amber fills them left to right while they are held. */
+.hold {
+  position: relative;
   display: flex;
   align-items: center;
   padding: 0 8px;
@@ -703,9 +754,9 @@ function onCard(row: Row): void {
   -webkit-user-select: none;
   touch-action: none;
 }
-.split:hover { color: var(--txt); }
-.split span { position: relative; }
-.split::before {
+.hold:hover { color: var(--txt); }
+.hold span { position: relative; }
+.hold::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -713,8 +764,27 @@ function onCard(row: Row): void {
   transform: scaleX(0);
   transform-origin: left;
 }
-.split.holding { color: var(--on-led1); }
-.split.holding::before { transform: scaleX(1); transition: transform 1s linear; }
+.hold.holding { color: var(--on-led1); }
+.hold.holding::before { transform: scaleX(1); transition: transform 1s linear; }
+/* SPLIT takes the stamp's corner. */
+.split {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  height: 26px;
+}
+/* DELETE stands at the foot, under the key and tempo, its caption beside it. */
+.e-del { display: flex; align-items: center; gap: 8px; margin-top: 1px; }
+.del { flex: none; height: 20px; }
+/* A card is never narrower than 282px, where the caption still fits whole;
+   if it ever did not, it would lose its end rather than wrap the row. */
+.e-del .caption {
+  min-width: 0;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Fields are outline only, so edit mode reads calmer than a form; in light
    the hairline is the only thing that makes them read as fields at all. */

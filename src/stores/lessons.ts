@@ -102,6 +102,27 @@ export const useLessons = defineStore("lessons", () => {
   }
 
   /**
+   * Delete an imported clip (handoff 16a). Only an import: a built-in would
+   * be back from the code on the next launch. Whether a song is made of it is
+   * for the caller to ask (`isDeletable`), the songs being kept elsewhere.
+   * Says whether anything was deleted.
+   *
+   * The lesson the player is on stays the one they are on, its index moving
+   * down if the clip stood before it. If the clip *was* that lesson, the
+   * library's first lesson is, as on a first launch.
+   */
+  function removeLesson(id: string): boolean {
+    const i = lessons.value.findIndex((l) => l.id === id);
+    if (i < 0 || lessons.value[i].source !== "midi-import") return false;
+    const was = currentIndex.value;
+    lessons.value = lessons.value.filter((_, j) => j !== i);
+    if (i < was) currentIndex.value = was - 1;
+    else if (i === was) selectIndex(0);
+    void persistSet("importedLessons", imported.value);
+    return true;
+  }
+
+  /**
    * Edits made to built-in lessons. A built-in comes from the code rather than
    * the store, so what the player changed about it is kept apart and laid
    * over it on every launch. An import is simply saved as edited.
@@ -168,6 +189,7 @@ export const useLessons = defineStore("lessons", () => {
     advance,
     stepHandsOf,
     addLesson,
+    removeLesson,
     editLesson,
   };
 });

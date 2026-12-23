@@ -24,6 +24,9 @@ import DeviceMenu from "@/components/DeviceMenu.vue";
 import MidiMonitor from "@/components/MidiMonitor.vue";
 import HomeScreen from "@/components/HomeScreen.vue";
 import { useCourses } from "@/stores/courses";
+import { useHistory } from "@/stores/history";
+import { useChords } from "@/stores/chords";
+import { isDeletable } from "@/engine/library";
 import ImportDialog from "@/components/ImportDialog.vue";
 import CalibrationDialog from "@/components/CalibrationDialog.vue";
 import { useCalibration } from "@/composables/useCalibration";
@@ -150,6 +153,23 @@ function combineSong(name: string, lessonIds: string[]) {
 
 function editLesson(lessonId: string, edit: LessonEdit) {
   lessons.editLesson(lessonId, edit);
+}
+
+/**
+ * Delete an imported clip (handoff 16a), held for a second on its card in
+ * edit mode. Only one no song is made of (`isDeletable`): a song is split
+ * first. Its run history and the chords named on it go with it — kept under
+ * an id nothing will ever use again, they would only be weight in the store.
+ * There is no undo; the hold is the confirmation.
+ */
+const runHistory = useHistory();
+const namedChords = useChords();
+function deleteLesson(lessonId: string) {
+  const l = lessons.lessons.find((x) => x.id === lessonId);
+  if (!l || !isDeletable(l, courses.courses)) return;
+  if (!lessons.removeLesson(lessonId)) return;
+  runHistory.forget(lessonId);
+  namedChords.forget(lessonId);
 }
 
 /**
@@ -1817,6 +1837,7 @@ watch(
         @edit-lesson="editLesson"
         @edit-song="editSong"
         @split="courses.split"
+        @delete="deleteLesson"
         @done="editing = false"
         @import="openImport"
       />
