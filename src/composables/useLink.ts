@@ -14,10 +14,10 @@
  * else that fails is logged and nothing more.
  */
 
-import { computed, ref, onUnmounted } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 import type { LinkState } from "@/engine/types";
 import { ALONE_AFTER_MS, linkStatus } from "@/engine/link-status";
-import { isTauri } from "@/composables/useMidi";
+import { invoke, isTauri, useNativeEvent } from "./tauri";
 
 export function useLink(onState?: (s: LinkState) => void) {
   const available = ref(false);
@@ -44,22 +44,23 @@ export function useLink(onState?: (s: LinkState) => void) {
     }),
   );
 
-  let unlisten: (() => void) | null = null;
-
-  /** Lazily import the Tauri API so browser-only dev doesn't hard-crash. */
-  async function api() {
-    const [{ invoke }, { listen }] = await Promise.all([
-      import("@tauri-apps/api/core"),
-      import("@tauri-apps/api/event"),
-    ]);
-    return { invoke, listen };
-  }
+  // Only while joined. Rust queues snapshots as it polls, and one already on
+  // its way when Link was left said `enabled`: applied, it switched the toggle
+  // back on with Link off, and five seconds later the bar said nobody else
+  // was in the session. The cost is a snapshot that arrives before the join's
+  // own answer, which is dropped; the answer carries the same state and the
+  // next poll is 33ms behind it.
+  const subscribe = useNativeEvent<LinkState>("link://state", (state) => {
+    if (enabled.value) apply(state);
+  });
 
   function apply(s: LinkState): void {
     enabled.value = s.enabled;
     peers.value = s.peers;
     watchAlone();
-    if (s.enabled) onState?.(s);
+    // A leave is passed on as well as a join, so that whoever follows the
+    // session lets go of it (`followLink` drops its grid; the two are a pair).
+    onState?.(s);
   }
 
   /** Start the wait when the session empties, and end it when it fills or is left. */
@@ -82,7 +83,6 @@ export function useLink(onState?: (s: LinkState) => void) {
   async function probe(): Promise<void> {
     if (!isTauri()) return;
     try {
-      const { invoke } = await api();
       available.value = await invoke<boolean>("link_available");
     } catch (e) {
       console.warn("link: could not ask whether this build has Link", e);
@@ -99,18 +99,18 @@ export function useLink(onState?: (s: LinkState) => void) {
     if (!isTauri()) return;
     refused.value = null;
     try {
-      const { invoke, listen } = await api();
-      if (on && !unlisten) {
-        unlisten = await listen<LinkState>("link://state", (e) => apply(e.payload));
-      }
+      if (on && !(await subscribe())) return;
       const s = await invoke<LinkState>("link_enable", { enabled: on, quantum, bpm });
       apply(s);
       if (on && !s.enabled) refused.value = "Link did not switch on";
     } catch (e) {
       console.warn(`link: could not ${on ? "join" : "leave"} the session`, e);
-      enabled.value = false;
-      watchAlone();
-      if (on) refused.value = e instanceof Error ? e.message : String(e);
+      // `enabled` is left as Rust last said it was. A join refused from off is
+      // off, and says why. A leave, or a new bar length, refused while joined
+      // changed nothing in Rust, so the toggle stays on: switched off here it
+      // would stay off for good, every later snapshot being one that arrives
+      // while off (the gate on `subscribe`), with Melodable still a peer.
+      if (on && !enabled.value) refused.value = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -118,16 +118,13 @@ export function useLink(onState?: (s: LinkState) => void) {
   async function proposeTempo(bpm: number): Promise<void> {
     if (!isTauri() || !enabled.value) return;
     try {
-      const { invoke } = await api();
       await invoke("link_set_tempo", { bpm });
     } catch (e) {
       console.warn("link: could not set the session's tempo", e);
     }
   }
 
-  onUnmounted(() => {
-    if (unlisten) unlisten();
-    unlisten = null;
+  onScopeDispose(() => {
     if (aloneTimer) clearTimeout(aloneTimer);
     aloneTimer = null;
   });

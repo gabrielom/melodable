@@ -1291,6 +1291,13 @@ export function useTrainer(
    * cares which instrument is on screen.
    */
   function followLink(s: LinkState): void {
+    // Link was left, or never switched on: there is no session to follow.
+    // The state Rust answers with then is all zeroes; followed like any
+    // other it would put beat 0 at the moment it arrived. And the grid goes
+    // with the session rather than being left to grow old: before the first
+    // sound of a sitting the audio clock reads 0, so a grid's age never came
+    // to anything and the next Start was pinned to a session already left.
+    // (`useLink` passes a leave on for exactly this; the two are a pair.)
     if (!s.enabled) {
       linkGrid = null;
       return;

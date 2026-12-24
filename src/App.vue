@@ -42,7 +42,7 @@ import { barsWords, cardIndex, learnAside, playedWords, stepCards } from "@/comp
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
 import { linkTip } from "@/engine/link-status";
 import { EdgeWatcher } from "@/engine/edge-gesture";
-import { isTauri } from "@/composables/useMidi";
+import { isTauri } from "@/composables/tauri";
 import { otherKind, type LogRow } from "@/components/midi-log";
 import PianoKeyboard from "@/views/piano/PianoKeyboard.vue";
 import BarTooltip from "@/components/BarTooltip.vue";

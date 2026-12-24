@@ -12,7 +12,7 @@
  * rather than crashing.
  */
 
-import { isTauri } from "@/composables/useMidi";
+import { isTauri } from "@/composables/tauri";
 
 interface StoreLike {
   get<T>(key: string): Promise<T | undefined>;

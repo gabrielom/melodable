@@ -5,7 +5,7 @@ import { useTrainer } from "../src/composables/useTrainer";
 import { useLessons } from "../src/stores/lessons";
 import { useHistory } from "../src/stores/history";
 import { AudioEngine } from "../src/engine/audio";
-import { START_DELAY } from "../src/engine/transport";
+import { START_DELAY, Transport } from "../src/engine/transport";
 import { BUILTIN_SONGS } from "../src/data/songs";
 
 vi.mock("vue", async (importOriginal) => ({
@@ -104,6 +104,37 @@ describe("trainer lifecycle", () => {
     expect(trainer.playing.value).toBe(true);
     expect(trainer.runResult.value).toBeNull();
     expect(useHistory().byLesson).toEqual({});
+  });
+
+  it("starts on Link's grid while joined, and on none once Link has been left", async () => {
+    const starts = vi.spyOn(Transport.prototype, "start");
+    const joined = { enabled: true, available: true, tempo: 88, phase: 2.5, peers: 1, clockMicros: 1_000_000 };
+    const left = { enabled: false, available: true, tempo: 0, phase: 0, peers: 0, clockMicros: 0 };
+
+    let { trainer } = await start();
+    trainer.followLink(joined);
+    trainer.play();
+    expect(starts.mock.lastCall?.[2]).toMatchObject({ beat: 2.5 });
+    session.stop();
+
+    // Left again: the grid is dropped there and then, not left to grow old.
+    // Before the first sound of a sitting the audio clock still reads 0, and
+    // a grid's age never comes to anything.
+    ({ trainer } = await start());
+    trainer.followLink(joined);
+    trainer.followLink(left);
+    trainer.play();
+    expect(starts.mock.lastCall?.[2]).toBeUndefined();
+    session.stop();
+
+    // And the state Rust answers with when Link is off is all zeroes, which
+    // is no grid to start on: followed like any other, it would put beat 0
+    // at the moment it arrived.
+    ({ trainer } = await start());
+    trainer.followLink(left);
+    trainer.play();
+    expect(starts.mock.lastCall?.[2]).toBeUndefined();
+    starts.mockRestore();
   });
 
   it("starts a second run without a stale result", async () => {

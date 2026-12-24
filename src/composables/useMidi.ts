@@ -6,13 +6,10 @@
  * from Rust as `midi://message` events.
  */
 
-import { ref, onUnmounted } from "vue";
+import { ref } from "vue";
 import type { MidiMessage } from "@/engine/types";
 import { dawCompanion } from "@/engine/midi-port";
-
-/** True when running inside the Tauri shell (rather than a plain browser tab). */
-export const isTauri = (): boolean =>
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+import { invoke, isTauri, useNativeEvent } from "./tauri";
 
 /**
  * `onNotice` hears what became of the DAW port, in words, for the MIDI
@@ -35,16 +32,7 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
    */
   const gone = ref<string>("");
 
-  let unlisten: (() => void) | null = null;
-
-  /** Lazily import the Tauri API so browser-only dev doesn't hard-crash. */
-  async function api() {
-    const [{ invoke }, { listen }] = await Promise.all([
-      import("@tauri-apps/api/core"),
-      import("@tauri-apps/api/event"),
-    ]);
-    return { invoke, listen };
-  }
+  const subscribe = useNativeEvent<MidiMessage>("midi://message", onMessage);
 
   /**
    * `quiet` is the background scan that waits for a device to be plugged in:
@@ -60,7 +48,6 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     }
     try {
       if (!quiet) busy.value = true;
-      const { invoke } = await api();
       const next = await invoke<string[]>("list_midi_ports");
       // Same list, same array: nothing downstream re-renders for a scan
       // that found what was already there.
@@ -95,7 +82,6 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     gone.value = name;
     onNotice(`device gone · ${name} · waiting for it to come back`);
     try {
-      const { invoke } = await api();
       await invoke("close_midi_port");
     } catch (e) {
       console.warn("midi: could not close a port that has gone", e);
@@ -107,7 +93,9 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     if (!isTauri()) return;
     try {
       busy.value = true;
-      const { invoke, listen } = await api();
+      // Listening before the port is opened: opened first, as it was, a port
+      // could send its first messages to nobody.
+      if (!(await subscribe())) return;
       const name = await invoke<string>("open_midi_port", { index });
       connectedIndex.value = index;
       connectedName.value = name;
@@ -126,10 +114,6 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
       } else {
         onNotice(`no DAW port beside ${name}`);
       }
-
-      if (!unlisten) {
-        unlisten = await listen<MidiMessage>("midi://message", (e) => onMessage(e.payload));
-      }
     } catch (e) {
       error.value = String(e);
       connectedIndex.value = null;
@@ -143,7 +127,6 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     gone.value = "";
     if (!isTauri()) return;
     try {
-      const { invoke } = await api();
       await invoke("close_midi_port");
     } catch (e) {
       error.value = String(e);
@@ -151,11 +134,6 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     connectedIndex.value = null;
     connectedName.value = "";
   }
-
-  onUnmounted(() => {
-    if (unlisten) unlisten();
-    unlisten = null;
-  });
 
   return {
     ports,
