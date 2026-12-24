@@ -197,11 +197,12 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   song (`stepsShown`): a plain lesson has no steps to show.
   **The column** (`StepsColumn`, `components/steps.ts` for what it says) is
   one card a step in the order the song is learned — a song file's
-  exercises a card each ("G left hand"), a piano part combined by hand three
-  (`Part B · right hand`, `· left hand`, `· both hands`, a gap before each
-  part), a pads part one, named after its lesson. A card: the name, the best
-  run, what to listen for (a song file's or a pads lesson's hint; for a clip
-  combined by hand, `describeStep`, what that hand plays), hand · tempo ·
+  exercises a card each ("G left hand"), a piano part whose file states no
+  hand three (`Part B · right hand`, `· left hand`, `· both hands`, a gap
+  before each part), a pads part one, named after its lesson. A card: the
+  name, the best run, what to listen for (a named step's or a pads lesson's
+  hint; for a step its file leaves unnamed, `describeStep`, what that hand
+  plays), hand · tempo ·
   length, the best bar with the amber tick at `PASS_PERCENT`, and a status.
   The selected card is centred, larger and full ink; the rest dimmed; the
   suggestion keeps the `--led1` ring. Its head says **`PASSED n / N`: parts
