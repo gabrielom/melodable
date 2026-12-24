@@ -316,12 +316,11 @@ export function stepReport(
 ): StepReport | null {
   const index = course.lessonIds.indexOf(lessonId);
   if (index < 0) return null;
-  const was = stepsOf(course, before, handsOf);
   const now = songState(course, after, handsOf);
   const part = now.steps[index];
   const at = part.hands.findIndex((h) => h.hand === hand);
   if (at < 0) return null;
-  const wasPassed = was[index].hands[at].state === "passed";
+  const wasPassed = passes(before[part.hands[at].key] ?? 0);
   const passed = part.hands[at].state === "passed";
   const nextHand = part.hands[at + 1];
   const nextPart = now.steps[index + 1];

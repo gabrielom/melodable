@@ -12,14 +12,19 @@
  * is worth in pixels.
  */
 
-/** The note shapes the font gives us, longest first. */
-export type Figure =
-  | "whole"
-  | "half"
-  | "quarter"
-  | "eighth"
-  | "sixteenth"
-  | "thirtysecond";
+/**
+ * The note shapes the font gives us, longest first — which is the order the
+ * greedy rest fill has to try them in, and the one a length is spelled in.
+ */
+export const FIGURES = [
+  "whole",
+  "half",
+  "quarter",
+  "eighth",
+  "sixteenth",
+  "thirtysecond",
+] as const;
+export type Figure = (typeof FIGURES)[number];
 
 /** Beats each figure is worth, undotted, in 4/4 where a quarter is 1. */
 export const FIGURE_BEATS: Record<Figure, number> = {
@@ -151,15 +156,6 @@ export interface Rest {
   figure: Figure;
 }
 
-/** Longest first, which is the order the greedy fill has to try them in. */
-const REST_FIGURES: readonly Figure[] = [
-  "whole",
-  "half",
-  "quarter",
-  "eighth",
-  "sixteenth",
-  "thirtysecond",
-];
 const REST_EPS = 1e-6;
 
 /**
@@ -202,7 +198,7 @@ function fillBar(from: number, to: number, out: Rest[]): void {
   let t = from;
   while (t < to - REST_EPS) {
     const left = to - t;
-    const figure = REST_FIGURES.find(
+    const figure = FIGURES.find(
       (f) => FIGURE_BEATS[f] <= left + REST_EPS && alignedTo(t, FIGURE_BEATS[f]),
     );
     // Nothing fits only for a length no undotted figure can spell — a tuplet.
@@ -295,15 +291,6 @@ export interface Engraved {
   dotted: boolean;
 }
 
-const LONGEST_FIRST: Figure[] = [
-  "whole",
-  "half",
-  "quarter",
-  "eighth",
-  "sixteenth",
-  "thirtysecond",
-];
-
 /**
  * The figure that best represents `beats`.
  *
@@ -321,7 +308,7 @@ export function figureFor(beats: number): Engraved {
 
   let best: Engraved = { figure: "thirtysecond", dotted: false };
   let bestErr = Infinity;
-  for (const figure of LONGEST_FIRST) {
+  for (const figure of FIGURES) {
     for (const dotted of [false, true]) {
       const value = FIGURE_BEATS[figure] * (dotted ? 1.5 : 1);
       // Relative error, so a whole note is not favoured just for being large.

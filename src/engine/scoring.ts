@@ -86,6 +86,38 @@ export interface NoteInstance {
 }
 
 /**
+ * One note of the pattern on one pass, not yet played. A run's instances and
+ * the parked preview's are the same note with the same blank state, on two
+ * clocks — so the caller says when it is due and when it ends, and nothing
+ * else is written twice.
+ */
+function instance(
+  t: TargetNote,
+  index: number,
+  loopIndex: number,
+  time: number,
+  endTime: number,
+): NoteInstance {
+  return {
+    id: `${loopIndex}:${index}`,
+    index,
+    lane: t.lane,
+    beat: t.beat,
+    loopIndex,
+    time,
+    resolved: false,
+    rating: null,
+    accompaniment: t.accompaniment === true,
+    ...(t.hand ? { hand: t.hand } : {}),
+    duration: t.duration,
+    endTime,
+    heldFrom: null,
+    releasedAt: null,
+    hold: null,
+  };
+}
+
+/**
  * What a strike turned out to be: a note of the lesson, graded; or nothing at
  * all, which is its own kind of answer and not the absence of one.
  */
@@ -433,23 +465,15 @@ export class Scorer {
     this.spawned.add(loopIndex);
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
-      this.all.push({
-        id: `${loopIndex}:${i}`,
-        index: i,
-        lane: t.lane,
-        beat: t.beat,
-        loopIndex,
-        time: timeOf(loopIndex, t.beat),
-        resolved: false,
-        rating: null,
-        accompaniment: t.accompaniment === true,
-        ...(t.hand ? { hand: t.hand } : {}),
-        duration: t.duration,
-        endTime: timeOf(loopIndex, t.beat + t.duration),
-        heldFrom: null,
-        releasedAt: null,
-        hold: null,
-      });
+      this.all.push(
+        instance(
+          t,
+          i,
+          loopIndex,
+          timeOf(loopIndex, t.beat),
+          timeOf(loopIndex, t.beat + t.duration),
+        ),
+      );
     }
   }
 
@@ -476,31 +500,33 @@ export class Scorer {
   hit(lane: number, time: number): HitResult {
     let best: NoteInstance | null = null;
     let bestDt = Infinity;
+    // What the strike was near on this lane, should it turn out to hit
+    // nothing: a note of the other hand's, or one of the player's own.
+    let along = false;
+    let near = false;
     for (const inst of this.all) {
-      if (inst.lane !== lane || inst.resolved || inst.accompaniment) continue;
+      if (inst.lane !== lane) continue;
       const dt = Math.abs(inst.time - time);
-      if (dt < bestDt) {
+      if (inst.accompaniment) {
+        if (dt <= WRONG_GRACE) along = true;
+        continue;
+      }
+      // Near a target of this lane — resolved or not — and so an attempt at
+      // it, however bad. `resolved` is deliberately not consulted: by the time
+      // a late strike lands, the note it was aimed at has usually already been
+      // swept as a miss, and that is exactly the case this must not charge.
+      if (dt <= WRONG_GRACE) near = true;
+      if (!inst.resolved && dt < bestDt) {
         bestDt = dt;
         best = inst;
       }
     }
     if (!best || bestDt > TIMING_WINDOWS.loose) {
       // Playing along with the other hand during a one-hand step: not the
-      // hand being learned, and not a mistake either.
-      for (const inst of this.all) {
-        if (inst.accompaniment && inst.lane === lane && Math.abs(inst.time - time) <= WRONG_GRACE) {
-          return { kind: "along" };
-        }
-      }
-      // Near a target of this lane — resolved or not — and so an attempt at
-      // it, however bad. `resolved` is deliberately not consulted: by the time
-      // a late strike lands, the note it was aimed at has usually already been
-      // swept as a miss, and that is exactly the case this must not charge.
-      for (const inst of this.all) {
-        if (!inst.accompaniment && inst.lane === lane && Math.abs(inst.time - time) <= WRONG_GRACE) {
-          return { kind: "ignored" };
-        }
-      }
+      // hand being learned, and not a mistake either. Asked before the
+      // player's own near miss, as it always was.
+      if (along) return { kind: "along" };
+      if (near) return { kind: "ignored" };
       this.wrong += 1;
       this.total += 1;
       this.combo = 0;
@@ -541,21 +567,12 @@ export class Scorer {
     return this.closeHold(lane, time);
   }
 
-  /**
-   * Close any hold on `lane` and judge it. The one path that ever writes a
-   * `hold` result, so the combo rule lives here too: letting go of over half
-   * the note keeps the run alive, dropping it does not.
-   */
+  /** Close any hold on `lane` at `time` and judge it (`closeHoldAt`). */
   private closeHold(lane: number, time: number): NoteInstance | null {
     const inst = this.open.get(lane);
     if (!inst) return null;
     this.open.delete(lane);
-    inst.releasedAt = time;
-    inst.hold = gradeHold(heldFraction(inst, time));
-    this.holdCounts[inst.hold] += 1;
-    // A short hold survives; a dropped one is a note you did not really play.
-    if (inst.hold === "dropped") this.combo = 0;
-    return inst;
+    return this.closeHoldAt(inst, time);
   }
 
   /**
@@ -579,11 +596,18 @@ export class Scorer {
     return closed;
   }
 
-  /** `closeHold` for an instance already taken out of the open table. */
+  /**
+   * Judge a hold already taken out of the open table, as let go at `time`.
+   * The one path that ever writes a `hold` result — a release, a hold that
+   * ran to its written end and the end of the run all come through here — so
+   * the combo rule lives here too: letting go of over half the note keeps the
+   * run alive, dropping it does not.
+   */
   private closeHoldAt(inst: NoteInstance, time: number): NoteInstance {
     inst.releasedAt = time;
     inst.hold = gradeHold(heldFraction(inst, time));
     this.holdCounts[inst.hold] += 1;
+    // A short hold survives; a dropped one is a note you did not really play.
     if (inst.hold === "dropped") this.combo = 0;
     return inst;
   }
@@ -702,23 +726,10 @@ export function previewInstances(
     for (let i = 0; i < targets.length; i++) {
       const beat = l * lb + targets[i].beat;
       if (beat > ahead) continue;
-      out.push({
-        id: `${l}:${i}`,
-        index: i,
-        lane: targets[i].lane,
-        beat: targets[i].beat,
-        loopIndex: l,
-        time: now + beat * secPerBeat,
-        resolved: false,
-        rating: null,
-        accompaniment: targets[i].accompaniment === true,
-        ...(targets[i].hand ? { hand: targets[i].hand } : {}),
-        duration: targets[i].duration,
-        endTime: now + (beat + targets[i].duration) * secPerBeat,
-        heldFrom: null,
-        releasedAt: null,
-        hold: null,
-      });
+      const t = targets[i];
+      out.push(
+        instance(t, i, l, now + beat * secPerBeat, now + (beat + t.duration) * secPerBeat),
+      );
     }
   }
   return out;

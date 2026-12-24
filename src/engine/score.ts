@@ -31,6 +31,7 @@
 import { staffOf, type Hand, type StaffPlan } from "./hands";
 import {
   CLEF_STEP_OFFSET,
+  FIGURES,
   FIGURE_BEAMS,
   FIGURE_BEATS,
   MIN_NOTE_GAP_PX,
@@ -215,12 +216,11 @@ const EPS = 1e-6;
 // ------------------------------------------------------------- lengths
 
 /** Every value a length can be spelled in — each figure, dotted and plain — longest first. */
-const VALUES: readonly { figure: Figure; dotted: boolean; beats: number; base: number }[] = (
-  ["whole", "half", "quarter", "eighth", "sixteenth", "thirtysecond"] as const
-).flatMap((figure) => [
-  { figure, dotted: true, beats: FIGURE_BEATS[figure] * 1.5, base: FIGURE_BEATS[figure] },
-  { figure, dotted: false, beats: FIGURE_BEATS[figure], base: FIGURE_BEATS[figure] },
-]);
+const VALUES: readonly { figure: Figure; dotted: boolean; beats: number; base: number }[] =
+  FIGURES.flatMap((figure) => [
+    { figure, dotted: true, beats: FIGURE_BEATS[figure] * 1.5, base: FIGURE_BEATS[figure] },
+    { figure, dotted: false, beats: FIGURE_BEATS[figure], base: FIGURE_BEATS[figure] },
+  ]);
 
 const multipleOf = (t: number, v: number): boolean => Math.abs(t / v - Math.round(t / v)) < EPS;
 

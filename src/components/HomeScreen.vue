@@ -11,6 +11,7 @@ import { noteToPad, PADS } from "@/engine/gm";
 import { lessonRepeats } from "@/engine/scoring";
 import type { Course } from "@/engine/course";
 import { isDeletable } from "@/engine/library";
+import { pitchBounds } from "@/engine/pitch";
 import { keyName, noteNameIn } from "@/engine/notation";
 import {
   authoredKey,
@@ -50,10 +51,10 @@ const emit = defineEmits<{
 /** What the lesson asks you to play — pads by name, piano by key range. */
 function summary(lesson: Lesson): string {
   if (lesson.instrument === "piano") {
-    const pitches = lesson.notes.map((n) => n.pitch);
-    if (!pitches.length) return "";
+    if (!lesson.notes.length) return "";
+    const { low, high } = pitchBounds(lesson.notes);
     const key = lessonKey(lesson);
-    return `${noteNameIn(Math.min(...pitches), key)} – ${noteNameIn(Math.max(...pitches), key)}`;
+    return `${noteNameIn(low, key)} – ${noteNameIn(high, key)}`;
   }
   const names = new Set<string>();
   for (const n of lesson.notes) {
