@@ -2078,6 +2078,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   strike of a sitting waits for the audio to start, so a note let go while it
   waited was lit after its own release and stayed lit. The key is lit first
   now; the sound and the strike still follow the audio.
+  **The audio is asked whether it is running on every strike and Start**
+  (`ensureAudio`, the external audit of Dec 2026), and started again if it is
+  not. It used to be asked until it first ran and then never again (a flag,
+  `audioReady`). An audio context can leave "running" by itself — the system
+  suspends it — and then its clock stands still, and with it the transport,
+  the grading and every scheduled sound: nothing asked for it back, and the
+  app sat frozen until it was reloaded. Tried against a real context in
+  Chromium, suspended after it had run: with the flag a strike and a Start
+  both left it suspended (no `resume` call, the clock at 0.33s for good); now
+  the strike resumes it and the clock goes on. **A strike waits for that
+  resume**, and should: sent on at once it is graded against a clock that is
+  not moving. The cost is one case nobody has seen happen: a resume that
+  never settles holds the strikes behind it. Not tried in WKWebView, which
+  has a state of its own (`interrupted`) that this does not resume from.
 - **Bar tooltips are `data-tip`, never `title`.** WKWebView's native tooltip is not dependable in the titlebar — late, often absent, sometimes a flash — so `BarTooltip.vue` draws them from one delegated listener. A control opts in by carrying the attribute. **Do not leave `title` on the same element**: the platform would draw its own on top, which is the thing being replaced. `data-tip` is a tooltip and not a name, so a glyph-only button still needs its own `aria-label`. Dialogs and the monitor keep plain `title` — they are ordinary page content and behave normally.
 - Don't add code for a future milestone "while you're there". If something is unused today, it doesn't belong in the tree.
 
@@ -2371,11 +2385,15 @@ that passed whether or not the rule they were named for was there (a second
 run's repeat count, what `park()` clears, a store writing in the gap, a track
 shorter than it says) — each now fails with its rule taken out, tried one
 rule at a time — and a setting changed on a first launch that was never
-saved, the same before the audit. **Two of the audit's own changes
-were undone**: the audio start is asked for until it is running and never
-again, as before (`ensureAudio`; the audit asked the engine on every strike,
-which makes a strike wait on a context suspended since), and the `ready`
-promise it gave two stores, which only tests read, is gone.
+saved, the same before the audit. **One of the audit's own changes was
+undone**: the `ready` promise it gave two stores, which only tests read, is
+gone. **One was undone and then put back, on evidence**: asking the audio
+engine on every strike (`ensureAudio`) reads as the removal of a flag
+nothing read, and its review flagged it as a change in behaviour nobody had
+stated — a strike made to wait on a resume. The flag went back in; then the
+second reader tried both against a real audio context, and the audit's
+version is the only one that brings suspended audio back (its entry is with
+the keys', above). A finding is a question until it has been tried.
 
 ### The intermittent input delay: closed
 

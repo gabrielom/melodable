@@ -524,15 +524,16 @@ const MAX_LOG = 60;
 // ---------------------------------------------------------------- audio init
 
 /**
- * Browsers require a gesture before audio can start. Asked until the audio
- * is running and never again: a strike is not made to wait on a context
- * that has since been suspended.
+ * Browsers require a gesture before audio can start. Asked of the engine
+ * each time, and not remembered here: audio that has stopped running since
+ * (the system can suspend it) is started again by the next strike or Start.
+ * A flag set on the first start never asked again, and the audio clock, and
+ * with it the run, stood still until the app was reloaded. A strike waits
+ * for the audio: sent on at once, it would be graded against a clock that
+ * is not moving.
  */
-let audioStarted = false;
 async function ensureAudio() {
-  if (audioStarted) return;
-  await audio.init();
-  audioStarted = audio.ready;
+  if (!audio.ready) await audio.init();
 }
 
 async function onPlay() {
