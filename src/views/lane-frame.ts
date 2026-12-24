@@ -189,6 +189,13 @@ export interface LearnFrame {
   /** What the DOM lays over the canvas, in CSS pixels: the captions above, the tools below. */
   top: number;
   bottom: number;
+  /**
+   * Set as printed (turn 13): the step written out in PAGE while the page's
+   * spacing is `AS PRINTED`, as the run's pages will be. Otherwise by time —
+   * and always by time in SHEET, which cannot be printed yet, and in the
+   * roll, which has nothing to print.
+   */
+  printed: boolean;
 }
 
 /**

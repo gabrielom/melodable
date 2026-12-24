@@ -400,6 +400,25 @@ export interface PrintBarline {
   plainHead: number;
 }
 
+/**
+ * A score's columns, as the engraver measures them at their pattern beats
+ * (`SheetStaff.pageColumns`), sorted into the pattern's bars: each bar's
+ * own, counted from the bar's first beat. What `setPrintedLines` asks for,
+ * for the page and for a step written out to learn alike.
+ */
+export function barColumns(
+  columns: readonly { beat: number; head: number; accidental: number; right: number }[],
+  beatsPerBar: number,
+  bars: number,
+): PrintColumn[][] {
+  const out: PrintColumn[][] = Array.from({ length: Math.max(1, bars) }, () => []);
+  for (const c of columns) {
+    const bar = Math.max(0, Math.min(out.length - 1, Math.floor(c.beat / beatsPerBar + EPS)));
+    out[bar].push({ at: c.beat - bar * beatsPerBar, head: c.head, accidental: c.accidental, right: c.right });
+  }
+  return out;
+}
+
 /** A note's room, in page units, at a stretch of 1. */
 export function printedRoom(length: number, pace: number): number {
   const doublings = Math.log2(Math.max(EPS, length) / Math.max(EPS, pace));
@@ -423,6 +442,10 @@ export interface PrintedBar {
 /**
  * Set one bar as printed. `stretch` scales the rooms notes ask for and never
  * the clearances ink asks for, which is how a line is justified.
+ *
+ * `closeInk` is ink standing before the bar's closing barline, as far left of
+ * its centre as that: an end repeat's dots, where a step is written out once
+ * to learn. The bar's last note keeps clear of it as it does of the line.
  */
 export function printedBar(
   columns: readonly PrintColumn[],
@@ -430,6 +453,7 @@ export function printedBar(
   pace: number,
   stretch: number,
   barline: PrintBarline,
+  closeInk = 0,
 ): PrintedBar {
   const room = (length: number) => printedRoom(length, pace) * stretch;
   const opening = (c: Pick<PrintColumn, "head" | "accidental">) =>
@@ -460,21 +484,27 @@ export function printedBar(
   const last = all[all.length - 1];
   const close = Math.max(
     room(beatsPerBar - last.at) * PRINT_BEFORE_BARLINE,
-    last.right + PRINT_BARLINE_AIR * PRINT_SPACE + barline.width / 2,
+    last.right + PRINT_BARLINE_AIR * PRINT_SPACE + Math.max(barline.width / 2, closeInk),
   );
   return { width: x[x.length - 1] + close, at, x };
 }
 
-/** How wide some bars are as printed, end to end, at a stretch. */
+/**
+ * How wide some bars are as printed, end to end, at a stretch. `endInk` is
+ * ink before the last one's closing barline (`printedBar`'s `closeInk`).
+ */
 export function printedWidth(
   bars: readonly (readonly PrintColumn[])[],
   beatsPerBar: number,
   pace: number,
   stretch: number,
   barline: PrintBarline,
+  endInk = 0,
 ): number {
   let w = 0;
-  for (const cols of bars) w += printedBar(cols, beatsPerBar, pace, stretch, barline).width;
+  bars.forEach((cols, i) => {
+    w += printedBar(cols, beatsPerBar, pace, stretch, barline, i === bars.length - 1 ? endInk : 0).width;
+  });
   return w;
 }
 
@@ -489,8 +519,9 @@ export function printedStretch(
   pace: number,
   room: number,
   barline: PrintBarline,
+  endInk = 0,
 ): number {
-  const width = (k: number) => printedWidth(bars, beatsPerBar, pace, k, barline);
+  const width = (k: number) => printedWidth(bars, beatsPerBar, pace, k, barline, endInk);
   if (width(0) >= room) return 0;
   let lo = 0;
   let hi = 1;
@@ -537,18 +568,25 @@ export function setPrintedLines(o: {
   columns: (runBar: number) => readonly PrintColumn[];
   barline: PrintBarline;
   contentW?: number;
+  /**
+   * Ink before the last line's closing barline, as far left of its centre as
+   * this: an end repeat's dots, where a step is written out once to learn.
+   * A page has none.
+   */
+  endInk?: number;
 }): PrintedLine[] {
   const contentW = o.contentW ?? PAGE_CONTENT_W;
   const bpb = o.beatsPerBar;
   const roomOf = (header: number) => contentW - LINE_END_BARLINE_W / 2 - (header - LINE_START_INSET);
   const barsOf = (l: LineSet) => Array.from({ length: l.bars }, (_, j) => o.columns(l.firstBar + j));
+  const endInkOf = (i: number) => (i === o.lines.length - 1 ? (o.endInk ?? 0) : 0);
   // Every line but the last holds a full line's bars. A lesson of one line
   // is a full one unless spacing by time left it ragged, short of the bars a
   // line holds.
   const isFull = (l: LineSet) => (o.lines.length > 1 ? l.bars === o.lines[0].bars : !l.ragged);
 
-  const stretches = o.lines.map((l) =>
-    isFull(l) ? printedStretch(barsOf(l), bpb, o.pace, roomOf(l.header), o.barline) : -1,
+  const stretches = o.lines.map((l, i) =>
+    isFull(l) ? printedStretch(barsOf(l), bpb, o.pace, roomOf(l.header), o.barline, endInkOf(i)) : -1,
   );
   const full = stretches.filter((k) => k >= 0).sort((a, b) => a - b);
   const typical = full.length > 0 ? full[Math.floor((full.length - 1) / 2)] : -1;
@@ -556,19 +594,20 @@ export function setPrintedLines(o: {
   return o.lines.map((l, i) => {
     const bars = barsOf(l);
     const room = roomOf(l.header);
+    const endInk = endInkOf(i);
     let k = stretches[i];
     if (k < 0) {
-      if (typical >= 0 && printedWidth(bars, bpb, o.pace, typical, o.barline) <= room + EPS) k = typical;
+      if (typical >= 0 && printedWidth(bars, bpb, o.pace, typical, o.barline, endInk) <= room + EPS) k = typical;
       else {
         const wide = typical >= 0 ? room : Math.min(room, l.bars * bpb * l.beatPx);
-        k = printedStretch(bars, bpb, o.pace, wide, o.barline);
+        k = printedStretch(bars, bpb, o.pace, wide, o.barline, endInk);
       }
     }
     const start = l.firstBar * bpb;
     const barX = [l.header - LINE_START_INSET];
     const knots: { beat: number; x: number }[] = [];
     bars.forEach((cols, j) => {
-      const bar = printedBar(cols, bpb, o.pace, k, o.barline);
+      const bar = printedBar(cols, bpb, o.pace, k, o.barline, j === bars.length - 1 ? endInk : 0);
       bar.at.forEach((at, c) => knots.push({ beat: start + j * bpb + at, x: barX[j] + bar.x[c] }));
       barX.push(barX[j] + bar.width);
     });

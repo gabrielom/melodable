@@ -11,13 +11,27 @@
  * what moves over it: LISTEN's playhead and the rings under the notes it is
  * on, or the notes NOTE BY NOTE waits for.
  *
+ * Spaced by time, a beat the same width along a line, or — in PAGE with the
+ * page's spacing `AS PRINTED` — as printed (turn 13), as the run's pages will
+ * be: the same lines at the same size, the notes moved along each
+ * (`learnPrintedLines`), and LISTEN's playhead keeping pace with them as the
+ * page's does (`learnPlayheadX`).
+ *
  * Each line is engraved once into a plate and drawn from that: nothing on it
  * changes colour, since nothing is graded here. Driven by the trainer's single
  * rAF loop like every renderer (invariant 6).
  */
 
-import { LINE_START_INSET } from "@/engine/page-layout";
-import { learnLines, learnScale, scrollToShow, squeezed, type LearnLine } from "@/engine/learn";
+import { LINE_START_INSET, barColumns, type PrintColumn, type PrintedLine } from "@/engine/page-layout";
+import {
+  learnLines,
+  learnPlayheadX,
+  learnPrintedLines,
+  learnScale,
+  scrollToShow,
+  squeezed,
+  type LearnLine,
+} from "@/engine/learn";
 import { MIN_NOTE_GAP_PX } from "@/engine/notation";
 import type { NoteInstance } from "@/engine/scoring";
 import type { Score } from "@/engine/score";
@@ -180,7 +194,7 @@ export class LearnSheet implements LaneRenderer {
       ctx.setTransform(dpr * S, 0, 0, dpr * S, dpr * lx, dpr * ly);
       const waiting = learn.waiting;
       this.engraver.paintPageRings(ctx, frame, cur, learn.playhead, waiting ? 1e-3 : 0.25);
-      const x = Math.min(cur.endX, cur.x0 + (learn.playhead - cur.start) * cur.beatPx);
+      const x = learnPlayheadX(cur, learn.playhead);
       const px = Math.round((lx + x * S) * dpr) / dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = f.palette.head;
@@ -215,7 +229,17 @@ export class LearnSheet implements LaneRenderer {
    * `engine/learn.ts` decides.
    */
   private layoutFor(f: LaneFrame, learn: LearnFrame, score: Score, width: number, roomH: number): Layout {
-    const key = [score, learn.targets, learn.repeats, f.beatsPerBar, f.keyFifths, f.staves, width, roomH];
+    const key = [
+      score,
+      learn.targets,
+      learn.repeats,
+      f.beatsPerBar,
+      f.keyFifths,
+      f.staves,
+      width,
+      roomH,
+      learn.printed,
+    ];
     const c = this.layout;
     if (c && key.every((k, i) => k === c.key[i])) return c;
 
@@ -245,11 +269,40 @@ export class LearnSheet implements LaneRenderer {
       sets.set(scale, set);
       return set;
     };
+    // As printed: the lines spacing by time set, at the size they were chosen
+    // for, and the notes moved along them — measured once, set per size.
+    let columns: PrintColumn[][] | null = null;
+    const printedAt = (scale: number): PrintedLine[] | null => {
+      if (!learn.printed) return null;
+      columns ??= barColumns(this.engraver.pageColumns(score), bpb, bars);
+      const cols = columns;
+      return learnPrintedLines({
+        lines: setAt(scale),
+        beatsPerBar: bpb,
+        pace: score.gap > 0 ? score.gap : 1,
+        columns: (bar) => cols[bar] ?? [],
+        barline: this.engraver.pageBarline(),
+        contentW: width / scale,
+        // The step is written once and closed with a repeat sign: its dots
+        // stand before the final barline, and the last note clears them.
+        endInk: repeat ? this.engraver.pageRepeatInk() : 0,
+      });
+    };
     const stacks = new Map<number, { lines: Line[]; height: number }>();
     const stackAt = (scale: number) => {
       const held = stacks.get(scale);
       if (held) return held;
-      const lines = this.linesOf(frame, score, setAt(scale), bpb, bars, systemH, numbered, repeat);
+      const lines = this.linesOf(
+        frame,
+        score,
+        setAt(scale),
+        printedAt(scale),
+        bpb,
+        bars,
+        systemH,
+        numbered,
+        repeat,
+      );
       const last = lines[lines.length - 1];
       const out = { lines, height: last ? last.boxBottom : 0 };
       stacks.set(scale, out);
@@ -282,6 +335,7 @@ export class LearnSheet implements LaneRenderer {
     frame: LaneFrame,
     score: Score,
     set: readonly LearnLine[],
+    printed: readonly PrintedLine[] | null,
     bpb: number,
     bars: number,
     systemH: number,
@@ -294,10 +348,22 @@ export class LearnSheet implements LaneRenderer {
     return set.map((l, i) => {
       const start = l.firstBar * bpb;
       const end = (l.firstBar + l.bars) * bpb;
-      const leads = this.engraver.pageLeads(frame, score, start, end, l.beatPx);
       const musicX = l.header;
-      const x0 = musicX - LINE_START_INSET + leads.start;
-      const endX = x0 + (end - start) * l.beatPx - leads.end;
+      let x0: number;
+      let endX: number;
+      let beatPx = l.beatPx;
+      const print = printed?.[i];
+      if (print) {
+        // As on a printed page: what the line keeps of these is its first
+        // note and the pace it averages, for whoever asks without knowing.
+        endX = print.barX[print.barX.length - 1];
+        x0 = print.knots[0]?.x ?? musicX;
+        beatPx = (endX - x0) / Math.max(1e-6, end - start);
+      } else {
+        const leads = this.engraver.pageLeads(frame, score, start, end, l.beatPx);
+        x0 = musicX - LINE_START_INSET + leads.start;
+        endX = x0 + (end - start) * l.beatPx - leads.end;
+      }
       const final = l.firstBar + l.bars >= bars;
       let above = 0;
       let below = 0;
@@ -318,10 +384,11 @@ export class LearnSheet implements LaneRenderer {
       return {
         start,
         end,
-        beatPx: l.beatPx,
+        beatPx,
         x0,
         musicX,
         endX,
+        printed: print,
         top,
         metre: i === 0,
         final,

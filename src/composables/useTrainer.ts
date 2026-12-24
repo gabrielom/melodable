@@ -791,6 +791,9 @@ export function useTrainer(
       waiting: waiting ? waiting.notes : null,
       top: learnInsets.top,
       bottom: learnInsets.bottom,
+      // The step is written as the run's pages will be: the page's own
+      // spacing, in PAGE. The sheet is spaced by time until it can be printed.
+      printed: pageOn.value && settings.pageSpacing === "printed",
     };
   }
 

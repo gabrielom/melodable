@@ -7,6 +7,8 @@ import {
   LIT_MIN_BEATS,
   NoteByNote,
   learnLines,
+  learnPlayheadX,
+  learnPrintedLines,
   learnScale,
   onsetsOf,
   scrollToShow,
@@ -14,7 +16,15 @@ import {
   squeezed,
   stillSpacing,
 } from "../src/engine/learn";
-import { LINE_END_BARLINE_W, LINE_START_INSET } from "../src/engine/page-layout";
+import {
+  LINE_END_BARLINE_W,
+  LINE_START_INSET,
+  PRINT_SPACE,
+  printedPlayheadX,
+  setPrintedLines,
+  type PrintBarline,
+  type PrintColumn,
+} from "../src/engine/page-layout";
 import type { TargetNote } from "../src/engine/scoring";
 
 const note = (lane: number, beat: number, written = 0.5, extra: Partial<TargetNote> = {}): TargetNote => ({
@@ -178,6 +188,165 @@ describe("how a step is set on its pane", () => {
 
   it("keeps the large size off a pane too narrow for it, though it would fit the height", () => {
     expect(learnScale({ ...step(300, 1.1), room: 500 })).toEqual({ scale: 1, scrolls: false });
+  });
+});
+
+/**
+ * A step written out in PAGE with the page's spacing AS PRINTED: the lines
+ * `learnLines` set, the notes moved along them as a page moves them.
+ */
+describe("a step set as printed", () => {
+  const HEAD = 9.876;
+  const BARLINE: PrintBarline = {
+    width: 1.8,
+    headClear: 1.23 * PRINT_SPACE,
+    accidentalClear: 0.34 * PRINT_SPACE,
+    plainHead: HEAD,
+  };
+  const plain = (at: number): PrintColumn => ({ at, head: HEAD, accidental: 0, right: HEAD });
+  /** Quaver, crotchet, quaver, then four quavers: the montuno's own figure. */
+  const montuno = [0, 0.5, 1.5, 2, 2.5, 3, 3.5].map(plain);
+  const leads = () => ({ start: 29.8, end: 29.8 });
+  const base = { beatsPerBar: 4, natural: 68, headerFirst: 181, header: 157, leads };
+  const print = { beatsPerBar: 4, pace: 0.5, columns: () => montuno, barline: BARLINE };
+  /** Where a line spaced by time closes: its first beat, its beats, less the lead before the next bar. */
+  const closeByTime = (l: { header: number; bars: number; beatPx: number }) =>
+    l.header - LINE_START_INSET + 29.8 + l.bars * 4 * l.beatPx - 29.8;
+
+  it("keeps the lines spacing by time set: the same bars on each", () => {
+    const lines = learnLines({ ...base, bars: 10, contentW: 1100 });
+    const printed = learnPrintedLines({ ...print, lines, contentW: 1100 });
+    expect(printed.map((l) => [l.start, l.end])).toEqual(
+      lines.map((l) => [l.firstBar * 4, (l.firstBar + l.bars) * 4]),
+    );
+  });
+
+  it("fills the pane on every full line, and leaves a short last one ragged", () => {
+    const lines = learnLines({ ...base, bars: 10, contentW: 1100 });
+    expect(lines.map((l) => l.bars)).toEqual([3, 3, 3, 1]);
+    const printed = learnPrintedLines({ ...print, lines, contentW: 1100 });
+    for (const [i, l] of printed.slice(0, 3).entries()) {
+      expect(l.barX[0]).toBeCloseTo(lines[i].header - LINE_START_INSET, 9);
+      expect(l.barX[l.barX.length - 1]).toBeCloseTo(1100 - LINE_END_BARLINE_W / 2, 4);
+    }
+    const last = printed[3];
+    expect(last.stretch).toBeCloseTo(printed[1].stretch, 9);
+    expect(last.barX[1]).toBeLessThan(1100 / 2);
+  });
+
+  it("closes a step of one line where spacing by time closes it", () => {
+    const lines = learnLines({ ...base, bars: 1, contentW: 900 });
+    const [only] = learnPrintedLines({ ...print, lines, contentW: 900 });
+    expect(only.barX[1]).toBeCloseTo(closeByTime(lines[0]), 4);
+    expect(only.barX[1]).toBeCloseTo(900 - LINE_END_BARLINE_W / 2, 4);
+  });
+
+  it("keeps a short step held at its widest spacing as wide as it was, and where it was", () => {
+    // Past the widest spacing the line stops growing and stands centred; set
+    // as printed it is the same width, so the same indent still centres it.
+    const lines = learnLines({ ...base, bars: 1, contentW: 2000 });
+    expect(lines[0].indent).toBeGreaterThan(0);
+    const [only] = learnPrintedLines({ ...print, lines, contentW: 2000 });
+    expect(only.barX[0]).toBeCloseTo(181 - LINE_START_INSET, 9);
+    expect(only.barX[1]).toBeCloseTo(closeByTime(lines[0]), 4);
+  });
+
+  it("gives the crotchet less than twice a quaver's room, where time gives it twice", () => {
+    const lines = learnLines({ ...base, bars: 1, contentW: 900 });
+    const [only] = learnPrintedLines({ ...print, lines, contentW: 900 });
+    const x = only.knots.map((k) => k.x);
+    const quaver = x[1] - x[0];
+    const crotchet = x[2] - x[1];
+    expect(crotchet / quaver).toBeCloseTo(1.5, 6);
+  });
+
+  it("keeps the last note clear of the repeat sign's dots", () => {
+    // A step usually ends on a short line, set at the full lines' own
+    // stretch: there the last quaver's own room does not reach past the dots.
+    const lines = learnLines({ ...base, bars: 10, contentW: 1100 });
+    const DOTS = 13.1;
+    const need = HEAD + 0.45 * PRINT_SPACE + DOTS;
+    const tail = (set: ReturnType<typeof learnPrintedLines>) => {
+      const last = set[set.length - 1];
+      return last.barX[last.barX.length - 1] - last.knots[last.knots.length - 1].x;
+    };
+    expect(tail(learnPrintedLines({ ...print, lines, contentW: 1100 }))).toBeLessThan(need);
+    expect(tail(learnPrintedLines({ ...print, lines, contentW: 1100, endInk: DOTS }))).toBeGreaterThanOrEqual(
+      need - 1e-9,
+    );
+  });
+
+  it("closes a line up to the pane's edge where its ink alone is wider than the pane", () => {
+    // An accidental before every quaver: by time each note is on its beat
+    // whatever it carries, so the bar fits; printed, the ink alone overruns.
+    const sharp = (at: number): PrintColumn => ({ at, head: HEAD, accidental: 23.4, right: HEAD });
+    const crowded = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map(sharp);
+    const o = { ...print, columns: () => crowded };
+    const lines = learnLines({ ...base, bars: 2, contentW: 460 });
+    expect(lines.map((l) => l.bars)).toEqual([1, 1]);
+    const edge = 460 - LINE_END_BARLINE_W / 2;
+    // The page's own setting runs past it, at no stretch at all.
+    const page = setPrintedLines({ ...o, lines, contentW: 460 });
+    expect(page[0].stretch).toBe(0);
+    expect(page[0].barX[1]).toBeGreaterThan(edge + 20);
+
+    const set = learnPrintedLines({ ...o, lines, contentW: 460, endInk: 13.1 });
+    for (const [i, l] of set.entries()) {
+      expect(l.barX[0]).toBeCloseTo(lines[i].header - LINE_START_INSET, 9);
+      expect(l.barX[1]).toBeCloseTo(edge, 9);
+      // Still the line as printed: every place nearer the first barline by one share.
+      const share = (l.barX[1] - l.barX[0]) / (page[i].barX[1] - page[i].barX[0]);
+      if (i === 0) {
+        expect(share).toBeLessThan(1);
+        l.knots.forEach((k, j) =>
+          expect(k.x - l.barX[0]).toBeCloseTo((page[i].knots[j].x - page[i].barX[0]) * share, 9),
+        );
+      }
+      for (let j = 1; j < l.knots.length; j++) expect(l.knots[j].x).toBeGreaterThan(l.knots[j - 1].x);
+      // And the playhead ends on the barline that is drawn.
+      expect(printedPlayheadX(l, l.end)).toBeCloseTo(edge, 9);
+    }
+  });
+
+  it("leaves a line that fits exactly as the page sets it", () => {
+    const lines = learnLines({ ...base, bars: 10, contentW: 1100 });
+    expect(learnPrintedLines({ ...print, lines, contentW: 1100 })).toEqual(
+      setPrintedLines({ ...print, lines, contentW: 1100 }),
+    );
+  });
+});
+
+/** LISTEN's playhead, and where NOTE BY NOTE's stands on the onset it waits for. */
+describe("the playhead on a step written out", () => {
+  it("runs at a steady speed along a line spaced by time, and stops at its closing barline", () => {
+    const line = { start: 8, x0: 200, beatPx: 50, endX: 590 };
+    expect(learnPlayheadX(line, 8)).toBe(200);
+    expect(learnPlayheadX(line, 10)).toBe(300);
+    expect(learnPlayheadX(line, 12) - learnPlayheadX(line, 10)).toBe(learnPlayheadX(line, 10) - learnPlayheadX(line, 8));
+    // The line's eight beats end at 600; the barline before the next bar's note is at 590.
+    expect(learnPlayheadX(line, 16)).toBe(590);
+  });
+
+  it("keeps pace with the notes on a line set as printed: on each as it is due", () => {
+    const printed = {
+      start: 8,
+      end: 12,
+      stretch: 1,
+      barX: [180, 420],
+      knots: [
+        { beat: 8, x: 210 },
+        { beat: 8.5, x: 250 },
+        { beat: 9.5, x: 310 },
+        { beat: 10, x: 350 },
+      ],
+    };
+    // What the line says of time is ignored: the notes are not where their beats are.
+    const line = { start: 8, x0: 210, beatPx: 52.5, endX: 420, printed };
+    for (const k of printed.knots) expect(learnPlayheadX(line, k.beat)).toBeCloseTo(k.x, 9);
+    expect(learnPlayheadX(line, 9.5)).not.toBeCloseTo(210 + 1.5 * 52.5, 0);
+    // Waiting on the first note before it is due, resting on the barline after the last.
+    expect(learnPlayheadX(line, 7)).toBe(210);
+    expect(learnPlayheadX(line, 12)).toBe(420);
   });
 });
 

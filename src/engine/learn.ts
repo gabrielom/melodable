@@ -10,7 +10,16 @@
  * barlines stand — is handed in by the renderer, as for the page view.
  */
 
-import { LINE_END_BARLINE_W, LINE_START_INSET, justify, setLines, type LineSet } from "./page-layout";
+import {
+  LINE_END_BARLINE_W,
+  LINE_START_INSET,
+  justify,
+  printedPlayheadX,
+  setLines,
+  setPrintedLines,
+  type LineSet,
+  type PrintedLine,
+} from "./page-layout";
 import type { TargetNote } from "./scoring";
 
 const EPS = 1e-6;
@@ -164,6 +173,68 @@ export function learnLines(
   const { start, end } = leads(max);
   const used = start + beats * max - end;
   return [{ ...l, beatPx: max, ragged: false, indent: Math.max(0, (room - used) / 2) }];
+}
+
+/**
+ * A step's lines set **as printed** (turn 13), which is how a step is written
+ * out in PAGE while the page's spacing is `AS PRINTED`: what the run's pages
+ * will look like is what is learned from.
+ *
+ * The page's own rule, and its own function (`setPrintedLines`): the lines
+ * `learnLines` set are kept, at the size they were chosen for, and only the
+ * notes move along each one — so switching spacing never moves a bar to
+ * another line, nor changes the size the step is written at. A step of one
+ * line held at `LEARN_MAX_BEAT` keeps the width that gave it, and its place
+ * in the middle of the pane (`indent`); every other line is the pane's width,
+ * a short last one ragged at the full lines' own stretch.
+ *
+ * **No line ends past the pane** (`closedUp`). A page lets a line whose ink
+ * alone is wider than its room run into the paper's margin; a pane has the
+ * canvas's edge there, and the size was chosen for the lines spaced by time,
+ * which place a note on its beat whatever ink it carries and so always fit.
+ */
+export function learnPrintedLines(
+  o: Omit<Parameters<typeof setPrintedLines>[0], "lines" | "contentW"> & {
+    lines: readonly LearnLine[];
+    contentW: number;
+  },
+): PrintedLine[] {
+  const indent = o.lines.length === 1 ? o.lines[0].indent : 0;
+  const contentW = o.contentW - 2 * indent;
+  const edge = contentW - LINE_END_BARLINE_W / 2;
+  return setPrintedLines({ ...o, contentW }).map((l) => closedUp(l, edge));
+}
+
+/**
+ * A printed line closed up to the pane's edge, where its ink alone is wider
+ * than the pane: every place on it brought nearer its first barline by the
+ * one share, so it is still the line as printed, only tighter — what an
+ * engraver does with a crowded line, and what spacing by time does with a
+ * bar too wide for its line (`squeezed`). A line that fits is left as it is.
+ */
+function closedUp(line: PrintedLine, edge: number): PrintedLine {
+  const from = line.barX[0];
+  const to = line.barX[line.barX.length - 1];
+  if (to <= edge + EPS || to <= from) return line;
+  const share = Math.max(0, edge - from) / (to - from);
+  const at = (x: number) => from + (x - from) * share;
+  return { ...line, knots: line.knots.map((k) => ({ beat: k.beat, x: at(k.x) })), barX: line.barX.map(at) };
+}
+
+/**
+ * Where the playhead stands on a line of a step written out, at a beat:
+ * LISTEN's as it plays, and NOTE BY NOTE's on the onset it waits for.
+ * Spaced by time, at a steady speed along the line and no further than its
+ * closing barline. As printed, keeping pace with the notes as a page's does
+ * (`printedPlayheadX`): on each as it is due.
+ */
+export function learnPlayheadX(
+  line: { start: number; x0: number; beatPx: number; endX: number; printed?: PrintedLine },
+  beat: number,
+): number {
+  return line.printed
+    ? printedPlayheadX(line.printed, beat)
+    : Math.min(line.endX, line.x0 + (beat - line.start) * line.beatPx);
 }
 
 /**

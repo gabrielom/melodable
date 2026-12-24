@@ -745,6 +745,15 @@ export class SheetStaff implements LaneRenderer {
   }
 
   /**
+   * How far before the final barline an end repeat's dots reach, for a step
+   * set as printed: the last note keeps clear of them (`setPrintedLines`'s
+   * `endInk`).
+   */
+  pageRepeatInk(): number {
+    return REPEAT_DOT_X + REPEAT_DOT_R;
+  }
+
+  /**
    * Where a bar's own rest stands on a printed line: half way between the
    * bar's barlines, as it does between the beats either end of a bar spaced
    * by time. A bar off the line (drawn to be clipped) is placed by time.

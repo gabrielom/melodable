@@ -34,8 +34,8 @@ import {
   PAGE_MARGIN_X,
   PAGE_TITLE_BLOCK,
   PAGE_W,
-  type PrintColumn,
   type PrintedLine,
+  barColumns,
   fitSpread,
   indexAt,
   lineTops,
@@ -443,11 +443,7 @@ export class PageView implements LaneRenderer {
     patternBars: number,
     set: ReturnType<typeof setLines>,
   ): PrintedLine[] {
-    const bars: PrintColumn[][] = Array.from({ length: patternBars }, () => []);
-    for (const c of this.engraver.pageColumns(score)) {
-      const bar = Math.max(0, Math.min(patternBars - 1, Math.floor(c.beat / bpb + 1e-6)));
-      bars[bar].push({ at: c.beat - bar * bpb, head: c.head, accidental: c.accidental, right: c.right });
-    }
+    const bars = barColumns(this.engraver.pageColumns(score), bpb, patternBars);
     return setPrintedLines({
       lines: set,
       beatsPerBar: bpb,

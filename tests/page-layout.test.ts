@@ -15,6 +15,7 @@ import {
   type PrintBarline,
   type PrintColumn,
   type PrintedLine,
+  barColumns,
   barsPerLine,
   breakLines,
   fitSpread,
@@ -317,6 +318,32 @@ describe("a bar, as printed", () => {
     expect(b.x[0]).toBeCloseTo(a.x[0], 9);
     expect(b.x[1] - b.x[0]).toBeCloseTo(1.25 * (a.x[1] - a.x[0]), 9);
   });
+
+  it("keeps its last note clear of an end repeat's dots, which stand before the barline", () => {
+    // The dots reach 13 before the line's centre. Set tight, the last quaver
+    // would stand 18.4 before it and its head run into them.
+    const DOTS = 13;
+    const last = (bar: { width: number; x: number[] }) => bar.width - bar.x[bar.x.length - 1];
+    const tight = printedBar(quavers, 4, 0.5, 0, BARLINE, DOTS);
+    expect(last(tight)).toBeCloseTo(HEAD + 0.45 * PRINT_SPACE + DOTS, 9);
+    // Where the note's own room already clears them, nothing moves.
+    const loose = printedBar(quavers, 4, 0.5, 3, BARLINE, DOTS);
+    expect(last(loose)).toBeCloseTo(last(printedBar(quavers, 4, 0.5, 3, BARLINE)), 9);
+    // And a bar with no dots is as it was.
+    expect(last(printedBar(quavers, 4, 0.5, 0, BARLINE))).toBeCloseTo(HEAD + 0.45 * PRINT_SPACE + 0.9, 9);
+  });
+
+  it("sorts a score's columns into its bars, each counted from the bar's first beat", () => {
+    const col = (beat: number) => ({ beat, head: HEAD, accidental: 0, right: HEAD });
+    const bars = barColumns([col(0), col(0.5), col(4), col(7.5)], 4, 2);
+    expect(bars.map((b) => b.map((c) => c.at))).toEqual([
+      [0, 0.5],
+      [0, 3.5],
+    ]);
+    // A bar with nothing drawn in it is still a bar, and nothing falls off the end.
+    expect(barColumns([col(8)], 4, 3).map((b) => b.length)).toEqual([0, 0, 1]);
+    expect(barColumns([col(12)], 4, 3)[2][0].at).toBe(4);
+  });
 });
 
 describe("a line, as printed", () => {
@@ -389,6 +416,63 @@ describe("a line, as printed", () => {
       barline: BARLINE,
     });
     expect(one.barX[2] - one.barX[0]).toBeCloseTo(2 * 4 * 68, 4);
+  });
+
+  it("clears an end repeat's dots on the last line only, and still fills a full one", () => {
+    const full = set.slice(0, 2);
+    const o = { lines: full, beatsPerBar: 4, pace: 0.5, columns: () => quavers, barline: BARLINE };
+    const plainLines = setPrintedLines(o);
+    const dotted = setPrintedLines({ ...o, endInk: 60 });
+    // The line before the last is untouched.
+    expect(dotted[0]).toEqual(plainLines[0]);
+    // The last still ends at the page's edge, its last note further from the line.
+    const tail = (l: PrintedLine) => l.barX[l.barX.length - 1] - l.knots[l.knots.length - 1].x;
+    expect(dotted[1].barX[4]).toBeCloseTo(PAGE_CONTENT_W - 0.9, 4);
+    expect(tail(dotted[1])).toBeGreaterThanOrEqual(HEAD + 0.45 * PRINT_SPACE + 60 - 1e-9);
+    expect(tail(plainLines[1])).toBeLessThan(HEAD + 0.45 * PRINT_SPACE + 60);
+  });
+
+  // A step usually ends on a short line, and the dots stand on that one.
+  const DOTS = 13.09;
+  const tailOf = (l: PrintedLine) => l.barX[l.barX.length - 1] - l.knots[l.knots.length - 1].x;
+  const fullLine = { firstBar: 0, bars: 2, header: 181, metre: true, beatPx: 68, ragged: false };
+
+  it("counts the dots where a short last line is too crowded for the full lines' stretch", () => {
+    const whole = [plain(0)];
+    const semiquavers = Array.from({ length: 16 }, (_, i) => plain(i / 4));
+    const [full, last] = setPrintedLines({
+      lines: [fullLine, { firstBar: 2, bars: 1, header: 160, metre: false, beatPx: 68, ragged: true }],
+      beatsPerBar: 4,
+      pace: 0.5,
+      columns: (bar) => (bar < 2 ? whole : semiquavers),
+      barline: BARLINE,
+      contentW: 800,
+      endInk: DOTS,
+    });
+    // Two whole notes stretch a long way to fill a line; sixteen semiquavers cannot follow them.
+    expect(last.stretch).toBeLessThan(full.stretch);
+    expect(last.barX[1]).toBeCloseTo(800 - 0.9, 4);
+    expect(tailOf(last)).toBeGreaterThanOrEqual(HEAD + 0.45 * PRINT_SPACE + DOTS - 1e-9);
+  });
+
+  it("does not give a short last line the full lines' stretch where the dots alone make it overrun", () => {
+    const o = { beatsPerBar: 4, pace: 0.5, columns: () => quavers, barline: BARLINE, contentW: 800 };
+    const [alone] = setPrintedLines({ ...o, lines: [fullLine] });
+    const bare = printedWidth([quavers], 4, 0.5, alone.stretch, BARLINE);
+    const dotted = printedWidth([quavers], 4, 0.5, alone.stretch, BARLINE, DOTS);
+    expect(dotted).toBeGreaterThan(bare + 1);
+    // A last line with room for its bar at that stretch, and not for its bar and the dots.
+    const room = (bare + dotted) / 2;
+    const header = 800 - 0.9 - room + 2;
+    const [full, last] = setPrintedLines({
+      ...o,
+      lines: [fullLine, { firstBar: 2, bars: 1, header, metre: false, beatPx: 68, ragged: true }],
+      endInk: DOTS,
+    });
+    expect(full.stretch).toBeCloseTo(alone.stretch, 9);
+    expect(last.stretch).toBeLessThan(full.stretch);
+    expect(last.barX[1]).toBeLessThanOrEqual(800 - 0.9 + 1e-6);
+    expect(tailOf(last)).toBeGreaterThanOrEqual(HEAD + 0.45 * PRINT_SPACE + DOTS - 1e-9);
   });
 });
 

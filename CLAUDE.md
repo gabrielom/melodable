@@ -229,6 +229,55 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   floor the music has under 300px, and the first build closed a bar of
   eight quavers into 55px on top of its own clefs. Margins shrink with the
   pane too (`MARGIN_X_SHARE`, `STILL_MARGIN_SHARE`).
+  **In PAGE the step is written in the page's own spacing** (24 Dec 2026):
+  `BY TIME`, or `AS PRINTED` as the run's pages will be. It was spaced by
+  time whatever the menu said, so with `AS PRINTED` chosen the step beside
+  the steps and the pages of its run were two different settings of one
+  music — the gap the user was told of after PR 6 and 7 merged, and asked
+  about. **The page's own rule and its own function** (`learnPrintedLines`
+  hands `learnLines`'s answer to `setPrintedLines`): the same lines at the
+  same size, so switching spacing never moves a bar to another line nor
+  changes the size the step is written at, and only the notes move along
+  each. The size and the lines are still chosen from the by-time set
+  (`learnScale`, `squeezed`); a one-line step held at `LEARN_MAX_BEAT` keeps
+  its width and its place in the middle of the pane. LISTEN's playhead keeps
+  pace with the notes as the page's does (`learnPlayheadX`, which is the
+  page's `printedPlayheadX` on a printed line and the steady one otherwise),
+  and NOTE BY NOTE's stands on the onset it waits for. **No line ends past
+  the pane** (`closedUp`): where a line's ink alone is wider than its room
+  the page lets it run into the paper's margin, and a pane has the canvas's
+  edge there. Such a line is closed up to the pane's edge, every place on it
+  nearer its first barline by one share, so it is still the line as printed,
+  only tighter — what an engraver does with a crowded line. The review of
+  this change found it, two readers apart: the performance El Día's Mambo
+  at 1160×760 ran its sixth line 60px past the column with no closing
+  barline, the whole song four lines of 85 at 1452×900, and the one-bar
+  steps by the width of the dots alone on a narrow pane (seen in the browser
+  before, gone after). **Not** set by time instead, which would leave one
+  line in the other spacing and, for the one-bar steps, quietly do nothing;
+  and **not** written smaller, which was tried in review: the size jumps
+  (1.00 to 0.60 at one width) and some lines still overran. That Mambo line
+  closes up by under a tenth, which the air between two columns' ink
+  (`PRINT_INK_AIR`) still covers; on the narrowest panes the review's sweep
+  found lines further over, where ink may touch, and nothing yet says what
+  then. **The repeat sign's dots are ink
+  before the closing barline**, which a page never has: `setPrintedLines`
+  takes `endInk` (the engraver's `pageRepeatInk`) for the last line's last
+  bar, so the last note keeps clear of them, and a page passes none.
+  `barColumns` sorts the engraver's columns into bars for the page and the
+  step alike. **SHEET and ROLL stay by time**, with `AS PRINTED` still the
+  page's setting: the sheet is spaced by time until it can be printed too,
+  and a roll has nothing to print (`learnFrame`'s `printed` is `pageOn` and
+  the setting). The run's page in both spacings, the sheet, the roll and
+  the steps screen in `ROLL`, `SHEET` and `PAGE` by time were drawn against
+  `main` and are identical (254 screens, a dozen or so of them off by 2
+  levels at most in the DOM keyboard's labels, which `main` drawn twice
+  shows too) — the steps screen in `SHEET` with `AS PRINTED` still the
+  page's choice among them, which is the one state the `pageOn` half of
+  that rule decides.
+  **Not drawn**:
+  it applies turn 13's agreed spacing to turn 14's agreed screen, and no
+  frame shows the two together.
   **Nothing on it is graded.** A key played there lights and sounds and
   never reaches the scorer (`strike` with no run going is `practise`).
   **LISTEN** plays the step once at the lesson's tempo, both hands in the
@@ -887,7 +936,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   are pixel-identical**: parked, at 1440×900 in light at scale 1 and dark at
   scale 2, and at the 1050×620 floor, every frame identical but for ten
   pixels of the DOM keyboard's label row at the floor, off by 2 levels at
-  most and in no canvas. **Not built**: the sheet as printed (13e), which
+  most and in no canvas. **The two spacings are the user's two options, in
+  their words** (24 Dec 2026): "like printed, where the playhead adjusts
+  dynamically" is `AS PRINTED`, and "we adjust each figure to a position
+  where the playhead can move along evenly without moving fast and slow" is
+  `BY TIME`. Measured in the app along one line of El Día's Section C at 100
+  BPM: by time the playhead covers the same distance every eighth of a beat,
+  to the half pixel it is snapped to; as printed it runs between 0.74 and
+  1.64 times its average speed over half a beat. **A step written out beside
+  a song's steps follows the same setting** (the learn view's entry).
+  **Not built**: the sheet as printed (13e), which
   the user put after trying the page; its recommendation (13e row 2) is that
   the paper scrolls steadily and the playhead sways to meet each note.
 - **The staff is drawn from a score, and the score is written once**
