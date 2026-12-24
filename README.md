@@ -151,11 +151,11 @@ src/
 │  ├─ calibration.ts  # the tap test's arithmetic
 │  ├─ audio.ts        # Web Audio: drum kit, piano voice, click, the three buses
 │  └─ theme.ts        # the palette as data, for the canvases
-├─ composables/   # useTrainer (the session loop), useMidi and useLink (Rust bridges),
-│                 # useCalibration, useNotationFont, useFocusTrap, useSheetFit
+├─ composables/   # useTrainer (the session loop), useMidi and useLink (Rust bridges, over
+│                 # tauri.ts), useCalibration, useNotationFont, useFocusTrap, useSheetFit
 ├─ stores/        # Pinia: settings, lessons, history, courses, chords — over persist.ts (Tauri store)
-├─ components/    # HomeScreen, RunSummary, RunFigure, StepsColumn, ImportDialog,
-│                 # CalibrationDialog, DeviceMenu, KeyMenu, MidiMonitor, BarTooltip
+├─ components/    # HomeScreen, RunSummary, RunFigure, StepsColumn, ModalDialog (the shell of
+│                 # ImportDialog and CalibrationDialog), DeviceMenu, KeyMenu, MidiMonitor, BarTooltip
 ├─ data/lessons/  # built-in lessons, JSON
 ├─ data/songs/    # built-in songs, as song files
 ├─ assets/fonts/  # Geist, Geist Mono, Noto Music (vendored)
@@ -173,7 +173,8 @@ src-tauri/src/
 ├─ midi.rs        # midir input → `midi://message` events
 └─ link.rs        # Ableton Link → `link://state` events (feature-gated)
 
-tests/            # vitest, one file per engine module and a few for the rules above it
+tests/            # vitest, one file per engine module and a few for the rules above it:
+                  # the trainer's run loop, the stores before the store answers, the two bridges
 scripts/          # render-icons.mjs
 reference-prototype.jsx   # the React prototype the plan calls PadTrainer.jsx — a behaviour
                           # reference from before M2, not built and not imported
