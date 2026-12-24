@@ -62,7 +62,7 @@ describe("the steps of a song file", () => {
   });
 });
 
-describe("a piano song combined by hand", () => {
+describe("a piano song whose file names no step and no hand", () => {
   // Two parts and the full song, each with a left-hand chord under a
   // right-hand tune, the hands stated as a two-track clip states them.
   const notes = (root: number): NoteEvent[] => [
