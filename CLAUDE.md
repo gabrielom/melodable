@@ -2388,7 +2388,8 @@ Reduced motion is one global `* { animation: none
 **A segment says whether it is the one chosen**: every button of a segmented
 control carries `aria-pressed`, and a menu's either-or rows are
 `menuitemradio` with `aria-checked`. Only the `on` class said it before, which
-is a colour. **The run summary takes focus too** (handoff 16g, the user's yes
+is a colour. (Three had been missed and say it now: the import dialog's
+`Pads | Piano`, the device menu's rows, and the monitor's toggle.) **The run summary takes focus too** (handoff 16g, the user's yes
 of 23 Dec 2026), on **the button that does what Space did there before
 anything had focus**: `RUN AGAIN`, both in the sheet over a plain lesson's lane
 and in the results column beside a song's steps. A focused button takes Space
@@ -2475,6 +2476,56 @@ stated — a strike made to wait on a resume. The flag went back in; then the
 second reader tried both against a real audio context, and the audit's
 version is the only one that brings suspended audio back (its entry is with
 the keys', above). A finding is a question until it has been tried.
+
+### The review of `main` after PRs 6 to 9, 24 December 2026
+
+The four were each reviewed alone and then merged within a day; the user
+asked for the review of them **together**, on `main` at `36d4c4e`. Ten areas
+were laid out. Six were read by reviewers, each in its own copy of the tree
+(the merge seams, the run loop, saved data, the screens' wiring, the two
+bridges, and the app driven in a browser); components, leftovers and the
+docs were read after them, in turn. **The notation renderers were checked
+where the merges met and by drawing them, not read line by line**, and the
+printed-page layout was left to the work then going on in it. Every finding
+was tried again before anything was changed, and every fix has a test that
+fails with the fix taken out, where a test can see it at all.
+
+**What it found is in the entries it changed**, each marked by what was
+shown: the results column's tally bar and hairline, `AUTO` on a built-in's
+key, the results' tempo, LISTEN after a covered window, a loop region's
+strikes in one, a clip deleted and a setting moved back before the store
+answers, the MIDI bridge doing one thing at a time, a clock a connection,
+the notices' dot, and the overlays kept on their stage. Most of them sit
+where two of the four met: the steps screen (7) beside the VIEW menu (6),
+the device's own reopening (8) under the bridges' one listener (9), a
+deleted clip (8) in the stores' gap (9).
+
+**Tests that could not fail.** `link-sync.test.ts` pins the arithmetic of
+following a session on its own copy of the decision, so it passes whatever
+the trainer's follower does; `tests/trainer-link.test.ts` drives the real
+one. Nothing made the Link toggle say `alone` in a test: the timer could be
+taken out with every test passing (`tests/link-alone.test.ts`). Of 111
+small changes made to the code of the four PRs, 30 went unnoticed by the
+tests; 17 are noticed now. **Left, and why**: eight rules of the printed
+page's layout (`page-layout.ts`; handed to the work on its spacing); what
+`park()` clears on the strip and the gate on a miss's flash, which only a
+canvas shows; `App.vue`'s wiring of a delete to the history and the chords,
+since no test mounts the app; three that change nothing a player could
+meet; and one in code since taken out.
+
+**Asked of the user, not decided here.** A run that clears a plain lesson
+never shows its summary: clearing moves the library on, the lesson change
+parks the run, and only the toast is left — older than these four PRs, and
+found by three reviewers apart. A song card's tempo field sets all nineteen
+steps to one tempo, over the song file's own ladder from 80 to 198, by the
+rule written when songs were lessons combined by hand. And whether the
+monitor should give way when the results and the steps are both up at the
+window's floor, where the stage is 102px.
+
+**How a review of this size is run here**: reviewers in parallel use a
+whole usage window in minutes and return nothing if cut off. What worked
+was a reviewer an area, each writing its notes to a file as it went, a few
+at a time; then one reader, in turn, trying each finding and fixing it.
 
 ### The intermittent input delay: closed
 

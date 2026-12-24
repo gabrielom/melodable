@@ -2082,6 +2082,7 @@ for (const { key, bus } of MIXER) {
       <button
         class="ico mon"
         :class="{ on: settings.monitorOpen }"
+        :aria-pressed="settings.monitorOpen"
         data-tip="Show or hide the MIDI monitor"
         aria-label="Toggle MIDI monitor"
         @click="settings.monitorOpen = !settings.monitorOpen"
