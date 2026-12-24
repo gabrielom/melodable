@@ -76,6 +76,7 @@ import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame"
 import type { NoteInstance } from "@/engine/scoring";
 import type { Score, ScoreBeam, ScoreChord, ScoreHead } from "@/engine/score";
 import { staffOf } from "@/engine/hands";
+import { printedX, type PrintBarline, type PrintedLine } from "@/engine/page-layout";
 
 /** Distance between two staff lines — every other measurement scales off it. */
 const SPACE = 17;
@@ -306,6 +307,13 @@ const METRE_INSET = 24;
  * bar's own small type, standing above the clef as a printed part has it.
  */
 const BAR_NUMBER_FONT = `500 22px ${MONO}`;
+/**
+ * An end repeat's dots, before the final barline's thin line: the design's
+ * (turn 14), a little over half a space in from the line and a fifth of a
+ * space across, the size of a printed repeat dot.
+ */
+const REPEAT_DOT_X = SPACE * 0.56;
+const REPEAT_DOT_R = SPACE * 0.21;
 const BAR_NUMBER_RISE = 34;
 /** After the metre on a page's first line, before its music. */
 const PAGE_METRE_TAIL = 7;
@@ -416,8 +424,23 @@ export interface PageLine {
   metre: boolean;
   /** The run's last line, which closes with the final barline. */
   final: boolean;
-  /** The number of its first bar, counted from 1. */
-  barNumber: number;
+  /** The number of its first bar, counted from 1, or null for none. */
+  barNumber: number | null;
+  /** The bar number's size in line units, where a page's is 22. */
+  barNumberPx?: number;
+  /**
+   * The final barline as an end repeat, two dots in the middle spaces of each
+   * staff before it: the learn view writes a step once and says how many
+   * times the run plays it.
+   */
+  repeatEnd?: boolean;
+  /**
+   * Set as printed (turn 13): where each of its beats stands, through its
+   * notes' own places, and its barlines. Absent on a line spaced by time,
+   * where a beat is `x0 + (beat - start) * beatPx` and every barline stands
+   * its lead before its bar's first note.
+   */
+  printed?: PrintedLine;
 }
 
 /** How far above and below its staves a page's line may draw before it is clipped. */
@@ -573,24 +596,45 @@ export class SheetStaff implements LaneRenderer {
       for (const st of sys.staves) this.staffLines(ctx, ruleX, right - ruleX, st.top, p.txt3);
       this.header(f, marks, sys, line.metre ? this.gutter - METRE_INSET : null);
 
-      ctx.font = BAR_NUMBER_FONT;
-      ctx.fillStyle = p.txt3;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "alphabetic";
-      ctx.fillText(String(line.barNumber), this.braceW + CLEF_X, line.top - BAR_NUMBER_RISE);
+      if (line.barNumber !== null) {
+        ctx.font = line.barNumberPx ? `500 ${line.barNumberPx}px ${MONO}` : BAR_NUMBER_FONT;
+        ctx.fillStyle = p.txt3;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(String(line.barNumber), this.braceW + CLEF_X, line.top - BAR_NUMBER_RISE);
+      }
 
-      const xOfBeat = (b: number) => line.x0 + (b - line.start) * line.beatPx;
-      const edges = score ? this.barEdges(score, f.beatsPerBar, line.beatPx) : null;
+      const printed = line.printed;
+      const xOfBeat = printed
+        ? (b: number) => printedX(printed, b)
+        : (b: number) => line.x0 + (b - line.start) * line.beatPx;
       const rule = (x: number, w: number) =>
         ctx.fillRect(x - w / 2, sys.top, w, sys.bottom - sys.top + LINE_W / 2);
       ctx.fillStyle = p.txt3;
       // Every bar after the line's first opens with a barline; the first opens
-      // with the header instead.
-      for (let b = line.start + f.beatsPerBar; b < line.end - 1e-6; b += f.beatsPerBar) {
-        rule(xOfBeat(b) - this.leadOf(edges, b, f), BARLINE_W);
+      // with the header instead. Printed, the layout has placed them already.
+      if (printed) {
+        for (let i = 1; i < printed.barX.length - 1; i++) rule(printed.barX[i], BARLINE_W);
+      } else {
+        const edges = score ? this.barEdges(score, f.beatsPerBar, line.beatPx) : null;
+        for (let b = line.start + f.beatsPerBar; b < line.end - 1e-6; b += f.beatsPerBar) {
+          rule(xOfBeat(b) - this.leadOf(edges, b, f), BARLINE_W);
+        }
       }
       rule(line.endX, BARLINE_W);
       if (line.final) rule(line.endX + BARLINE_W / 2 + FINAL_BAR_GAP + FINAL_BAR_W / 2, FINAL_BAR_W);
+      if (line.final && line.repeatEnd) {
+        // An end repeat: a dot in the second and third spaces of each staff,
+        // before the thin line.
+        ctx.beginPath();
+        for (const st of sys.staves) {
+          for (const k of [1.5, 2.5]) {
+            ctx.moveTo(line.endX - REPEAT_DOT_X + REPEAT_DOT_R, st.top + k * SPACE);
+            ctx.arc(line.endX - REPEAT_DOT_X, st.top + k * SPACE, REPEAT_DOT_R, 0, Math.PI * 2);
+          }
+        }
+        ctx.fill();
+      }
 
       if (score) {
         ctx.save();
@@ -605,6 +649,7 @@ export class SheetStaff implements LaneRenderer {
           xOfBeat,
           sys,
           line.beatPx,
+          printed ? (b) => this.printedBarMiddle(printed, b, f.beatsPerBar, xOfBeat) : undefined,
         );
         ctx.restore();
       }
@@ -619,7 +664,13 @@ export class SheetStaff implements LaneRenderer {
    * line rather than into it, because it is the one part of a line that
    * moves with the playhead.
    */
-  paintPageRings(ctx: CanvasRenderingContext2D, f: LaneFrame, line: PageLine, runBeat: number): void {
+  paintPageRings(
+    ctx: CanvasRenderingContext2D,
+    f: LaneFrame,
+    line: PageLine,
+    runBeat: number,
+    near = 0.25,
+  ): void {
     const score = f.score;
     if (!score || score.loopBeats <= 0) return;
     const loop = score.loopBeats;
@@ -634,20 +685,79 @@ export class SheetStaff implements LaneRenderer {
       const hues = this.hueIndex(f.hueOrder);
       const sys = systemAt(f.staves.clefs, line.top, DEGREE_DROP);
       const origin = pass * loop;
-      // A quarter of a beat either side, as the scrolling staff's highlight.
-      const near = 0.25;
+      // A quarter of a beat either side by default, as the scrolling staff's
+      // highlight; NOTE BY NOTE rings the one beat it waits on.
       for (const chord of score.chords) {
         const beat = origin + chord.beat;
         if (beat < runBeat - near) continue;
         if (beat > runBeat + near) break;
         if (!chord.struck || beat < line.start || beat >= line.end) continue;
-        const placed = this.place(f, chord, line.x0 + (beat - line.start) * line.beatPx, sys, insts, hues, size);
+        const x = line.printed ? printedX(line.printed, beat) : line.x0 + (beat - line.start) * line.beatPx;
+        const placed = this.place(f, chord, x, sys, insts, hues, size);
         if (!placed) continue;
         for (const g of placed.heads) if (!g.inst.resolved && !g.inst.accompaniment) this.ring(g);
       }
     } finally {
       this.ctx = saved;
     }
+  }
+
+  /**
+   * What a page set as printed needs measured (turn 13): every beat of the
+   * score something is drawn at, with how far its ink reaches either side —
+   * the heads, the accidentals before them, and a dot, a flag or a head on
+   * the far side of the stem after. Pattern beats, ascending. A bar's own
+   * rest is not here: it stands in the middle of its bar, not on a beat.
+   */
+  pageColumns(score: Score): { beat: number; head: number; accidental: number; right: number }[] {
+    const size = SPACE / NOTEHEAD_EM_HEIGHT;
+    const byBeat = new Map<number, { beat: number; head: number; accidental: number; right: number }>();
+    const put = (beat: number, head: number, accidental: number, right: number) => {
+      const key = Math.round(beat * 1e6);
+      const c = byBeat.get(key);
+      if (!c) byBeat.set(key, { beat, head, accidental, right });
+      else {
+        c.head = Math.max(c.head, head);
+        c.accidental = Math.max(c.accidental, accidental);
+        c.right = Math.max(c.right, right);
+      }
+    };
+    for (const chord of score.chords) {
+      const ink = this.chordInk(chord, size);
+      put(chord.beat, ink.left, ink.accidental, Math.max(ink.right, this.flagReach(chord, size)));
+    }
+    for (const r of score.rests) {
+      if (r.wholeBar) continue;
+      const half = this.restHalf(r.figure, size);
+      put(r.beat, half, 0, half);
+    }
+    return [...byBeat.values()].sort((a, b) => a.beat - b.beat);
+  }
+
+  /** What a barline keeps clear of, for a page set as printed: the same as on the staff (`leadOf`). */
+  pageBarline(): PrintBarline {
+    return {
+      width: BARLINE_W,
+      headClear: BARLINE_HEAD_CLEAR,
+      accidentalClear: BARLINE_ACCIDENTAL_CLEAR,
+      plainHead: (SPACE / NOTEHEAD_EM_HEIGHT) * NOTEHEAD_EM_HALF_WIDTH,
+    };
+  }
+
+  /**
+   * Where a bar's own rest stands on a printed line: half way between the
+   * bar's barlines, as it does between the beats either end of a bar spaced
+   * by time. A bar off the line (drawn to be clipped) is placed by time.
+   */
+  private printedBarMiddle(
+    line: PrintedLine,
+    beat: number,
+    beatsPerBar: number,
+    xOfBeat: (b: number) => number,
+  ): number {
+    const j = Math.round((beat - line.start) / beatsPerBar);
+    if (j < 0 || j >= line.barX.length - 1) return xOfBeat(beat + beatsPerBar / 2);
+    return (line.barX[j] + line.barX[j + 1]) / 2;
   }
 
   /**
@@ -953,22 +1063,9 @@ export class SheetStaff implements LaneRenderer {
       }
       room[bar + 1] = Math.min(room[bar + 1], ((bar + 1) * beatsPerBar - beat) * beatPx - right);
     };
-    const bearing = ACCIDENTAL_EM_BEARING * size * ACCIDENTAL_SCALE;
     for (const chord of score.chords) {
-      const half = this.halfWidth(chord, size);
-      const aside = chord.shifted ? 2 * half : 0;
-      const second = chord.heads.some((h) => h.flipped) ? 2 * half : 0;
-      let acc = 0;
-      for (const h of chord.heads) {
-        if (!h.accidental) continue;
-        acc = Math.max(acc, this.accidentalReach(chord, half, h.accidentalColumn) - bearing);
-      }
-      visit(
-        chord.beat,
-        half - aside + (chord.up ? 0 : second),
-        acc,
-        chord.dotted ? this.dotReach(chord, half) + DOT_R : aside + half + (chord.up ? second : 0),
-      );
+      const ink = this.chordInk(chord, size);
+      visit(chord.beat, ink.left, ink.accidental, ink.right);
     }
     for (const r of score.rests) {
       // A bar's own rest sits in the middle of its bar, clear of both lines.
@@ -979,6 +1076,42 @@ export class SheetStaff implements LaneRenderer {
     const edges = { score, beatPx, bars, ink, accidental, room };
     this.edges.byPx.set(beatPx, edges);
     return edges;
+  }
+
+  /**
+   * How far a chord's ink reaches either side of its beat: its heads to the
+   * left (`left`) and its accidentals (`accidental`, 0 with none), and its
+   * heads or its dots to the right (`right`). One measure for where a
+   * barline stands (`barEdges`) and for a page set as printed (`pageColumns`).
+   */
+  private chordInk(chord: ScoreChord, size: number): { left: number; accidental: number; right: number } {
+    const half = this.halfWidth(chord, size);
+    const aside = chord.shifted ? 2 * half : 0;
+    const second = chord.heads.some((h) => h.flipped) ? 2 * half : 0;
+    const bearing = ACCIDENTAL_EM_BEARING * size * ACCIDENTAL_SCALE;
+    let accidental = 0;
+    for (const h of chord.heads) {
+      if (!h.accidental) continue;
+      accidental = Math.max(accidental, this.accidentalReach(chord, half, h.accidentalColumn) - bearing);
+    }
+    return {
+      left: half - aside + (chord.up ? 0 : second),
+      accidental,
+      right: chord.dotted ? this.dotReach(chord, half) + DOT_R : aside + half + (chord.up ? second : 0),
+    };
+  }
+
+  /**
+   * How far right of its beat a lone note's flag reaches, 0 for a note with
+   * none. A barline passes a flag high on its stem, so `barEdges` leaves it
+   * out; the next note on a printed line cannot.
+   */
+  private flagReach(chord: ScoreChord, size: number): number {
+    const flags = FIGURE_BEAMS[chord.figure];
+    if (chord.beam >= 0 || flags <= 0 || chord.figure === "whole") return 0;
+    const half = this.halfWidth(chord, size);
+    const stem = (chord.shifted ? 2 * half : 0) + (chord.up ? half : -half);
+    return stem + this.glyphInk(FLAG[flags], size).right;
   }
 
   /**
@@ -1272,6 +1405,7 @@ export class SheetStaff implements LaneRenderer {
     xOfBeat: (b: number) => number,
     sys: System,
     beatPx: number,
+    barMiddle?: (barBeat: number) => number,
   ): void {
     const loop = score.loopBeats;
     if (loop <= 0) return;
@@ -1314,7 +1448,7 @@ export class SheetStaff implements LaneRenderer {
           if (p.chord.beam >= 0) beams.add(p.chord.beam);
         }
         for (const b of beams) this.beam(score.beams[b], placed, size, sys);
-        this.rests(f, score, staff, origin, from, to, xOfBeat, size, sys);
+        this.rests(f, score, staff, origin, from, to, xOfBeat, size, sys, barMiddle);
       }
       if (insts && f.labelMode === "degree") {
         this.degreeRow(f, score, insts, origin, from, to, xOfBeat, hues, sys, beatPx);
@@ -1645,6 +1779,7 @@ export class SheetStaff implements LaneRenderer {
     xOfBeat: (b: number) => number,
     size: number,
     sys: System,
+    barMiddle?: (barBeat: number) => number,
   ): void {
     const ctx = this.ctx;
     ctx.font = `${size}px ${MUSIC}`;
@@ -1656,7 +1791,10 @@ export class SheetStaff implements LaneRenderer {
       ctx.fillStyle = r.accompaniment ? f.palette.otherHand : f.palette.txt;
       // A bar's rest sits in the middle of its bar, not on its first beat: it
       // says the whole bar is silent, and nothing happens on the downbeat.
-      const x = xOfBeat(r.wholeBar ? beat + f.beatsPerBar / 2 : beat);
+      // Spaced by time the middle beat is the middle; printed, it is not.
+      const x = r.wholeBar
+        ? (barMiddle?.(beat) ?? xOfBeat(beat + f.beatsPerBar / 2))
+        : xOfBeat(beat);
       ctx.fillText(
         REST_GLYPH[r.figure],
         x - seat.dx * size,

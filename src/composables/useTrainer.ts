@@ -42,11 +42,13 @@ import { clearsLesson } from "@/engine/advance";
 import { HostClock } from "@/engine/host-clock";
 import { noteToPad, PADS } from "@/engine/gm";
 import type { AudioEngine } from "@/engine/audio";
-import type { LaneRenderer, PageFrame } from "@/views/lane-frame";
+import type { LaneRenderer, LearnFrame, PageFrame } from "@/views/lane-frame";
 import { PadLanes } from "@/views/pads/PadLanes";
 import { PianoRoll } from "@/views/piano/PianoRoll";
 import { SheetStaff } from "@/views/sheet/SheetStaff";
 import { PageView } from "@/views/sheet/PageView";
+import { LearnSheet } from "@/views/sheet/LearnSheet";
+import { NoteByNote, onsetsOf, soundingAt } from "@/engine/learn";
 import { useNotationFont } from "@/composables/useNotationFont";
 import { noteNameIn } from "@/engine/notation";
 import { buildScore } from "@/engine/score";
@@ -100,6 +102,12 @@ interface Pattern {
 const LOOKAHEAD = 1.0;
 
 /**
+ * How long after LISTEN is pressed its first note sounds: enough for the
+ * first window of notes to be queued on the audio clock ahead of it.
+ */
+const LISTEN_LEAD = 0.12;
+
+/**
  * Phase error we tolerate before re-anchoring to Link. Below this the drift is
  * inaudible, and correcting it every poll (~30 Hz) would jitter the playhead
  * for nothing.
@@ -117,6 +125,12 @@ export function useTrainer(
   audio: AudioEngine,
   canvasEl: Ref<HTMLCanvasElement | null>,
   overviewEl?: Ref<HTMLCanvasElement | null>,
+  /**
+   * A song's steps screen is up (turn 14): parked, the lane shows the step
+   * written out to learn rather than the run's opening bars, and the strip
+   * above it has nothing to show. A run started from it is an ordinary run.
+   */
+  learnOn: Ref<boolean> = ref(false),
 ) {
   const settings = useSettings();
   const lessons = useLessons();
@@ -231,6 +245,11 @@ export function useTrainer(
    * staff's notes.
    */
   const noteHands = computed(() => (isPiano.value ? handsOf(lesson.value.notes) : undefined));
+  /** The music has notes in both hands at all — what the learn view's caption says of it. */
+  const twoHands = computed(() => {
+    const h = noteHands.value;
+    return !!h && h.includes("L") && h.includes("R");
+  });
 
   /**
    * The notes of the other hand, index for index with `lesson.notes`, during
@@ -640,17 +659,154 @@ export function useTrainer(
       : spellNotes(p.targets, keyFifths.value, lesson.value.beatsPerBar);
   });
 
+  // ------------------------------------------------------------- learn view
+
+  /**
+   * The steps screen's left pane (turn 14, 14a and 14c): the step written out
+   * once — on a staff in SHEET and PAGE, as a still roll page in ROLL — to be
+   * read, listened to and played through note by note before a run. Nothing
+   * in it reaches the scorer. Piano only: a pads step keeps the parked lane.
+   */
+  const learnView = computed(() => learnOn.value && isPiano.value);
+
+  /**
+   * What the DOM lays over the learn view's canvas — the captions along its
+   * top, the tools along its bottom — in CSS pixels, so the music is set in
+   * the room between. Written by the App as those overlays are laid out.
+   */
+  const learnInsets = { top: 0, bottom: 0 };
+
+  /** The notes NOTE BY NOTE waits for, onset by onset, in order. */
+  const onsets = computed(() => onsetsOf(targets.value));
+
+  /** LISTEN: the step played once at the bar's tempo, both hands sounding. */
+  const listening = ref(false);
+  /** When its first beat sounds, its tempo, and how far ahead it has been queued, in beats. */
+  let listen: { start: number; spb: number; queued: number } | null = null;
+  /** The keys sounding under LISTEN's playhead, for the keyboard to light. */
+  const listenKeys = ref<readonly number[]>([]);
+
+  /** NOTE BY NOTE: no clock, nothing graded — each onset waited for in turn. */
+  const noteByNote = ref(false);
+  let walk: NoteByNote | null = null;
+  /** The onset being waited for, counted from 0. */
+  const walkIndex = ref(0);
+  /** The keys it waits for, which the keyboard rings. */
+  const cuedKeys = computed<readonly number[]>(() =>
+    noteByNote.value ? (onsets.value[walkIndex.value]?.lanes ?? []) : [],
+  );
+
+  function setListening(on: boolean): void {
+    if (on === listening.value) return;
+    if (!on) return endListening(true);
+    if (playing.value || !learnView.value) return;
+    setNoteByNote(false);
+    listen = { start: audio.now + LISTEN_LEAD, spb: 60 / bpm.value, queued: 0 };
+    listening.value = true;
+  }
+
+  /**
+   * LISTEN is over. Stopped by hand it is silenced, as a run's stop is; played
+   * to its end it is not, so the last notes ring out.
+   */
+  function endListening(cut: boolean): void {
+    if (!listening.value) return;
+    listening.value = false;
+    listen = null;
+    listenKeys.value = [];
+    if (cut) audio.cancelScheduled("guide", "notes");
+  }
+
+  function setNoteByNote(on: boolean): void {
+    if (on === noteByNote.value) return;
+    if (on) {
+      if (playing.value || !learnView.value) return;
+      endListening(true);
+      walk = new NoteByNote(onsets.value);
+    } else {
+      walk = null;
+    }
+    walkIndex.value = 0;
+    noteByNote.value = on;
+  }
+
+  /** A key struck with no run going: NOTE BY NOTE's to hear, when it is on. */
+  function practise(lane: number): void {
+    if (walk?.strike(lane)) walkIndex.value = walk.index;
+  }
+
+  /**
+   * One frame of LISTEN: queue the notes coming up on the audio clock, light
+   * the keys sounding now, and stop once the step has played through.
+   */
+  function tickListen(now: number): void {
+    const l = listen;
+    if (!l) return;
+    const beats = loopBeats.value;
+    const beat = (now - l.start) / l.spb;
+    const to = Math.min(beats, beat + LOOKAHEAD / l.spb);
+    if (to > l.queued) {
+      for (const t of targets.value) {
+        if (t.beat >= l.queued && t.beat < to) accompanimentVoice(t.lane, l.start + t.beat * l.spb);
+      }
+      l.queued = to;
+    }
+    const keys = beat < 0 ? [] : soundingAt(targets.value, beat);
+    const was = listenKeys.value;
+    if (keys.length !== was.length || keys.some((k, i) => k !== was[i])) listenKeys.value = keys;
+    if (beat >= beats) endListening(false);
+  }
+
+  /**
+   * One time round the step, laid out from its first beat on a clock that
+   * starts at 0 — which is what lets a renderer draw it with the frame's
+   * clock and beat at 0 and nothing else changed.
+   */
+  let learnCache: { targets: readonly TargetNote[]; spb: number; list: NoteInstance[] } | null = null;
+  function learnInstances(): readonly NoteInstance[] {
+    const spb = transport.secPerBeat;
+    const t = targets.value;
+    if (!learnCache || learnCache.targets !== t || learnCache.spb !== spb) {
+      const lb = loopBeats.value;
+      learnCache = { targets: t, spb, list: previewInstances(t, lb, 1, spb, 0, lb) };
+    }
+    return learnCache.list;
+  }
+
+  /** The learn view's own half of the frame. */
+  function learnFrame(now: number): LearnFrame {
+    const waiting = noteByNote.value ? (onsets.value[walkIndex.value] ?? null) : null;
+    const heard = listen ? Math.min(loopBeats.value, Math.max(0, (now - listen.start) / listen.spb)) : null;
+    return {
+      score: notationOn.value ? score.value : null,
+      targets: targets.value,
+      beats: loopBeats.value,
+      repeats: totalLoops.value,
+      playhead: waiting ? waiting.beat : heard,
+      waiting: waiting ? waiting.notes : null,
+      top: learnInsets.top,
+      bottom: learnInsets.bottom,
+    };
+  }
+
+  /** The wheel, over the learn view: a long step scrolls. */
+  function scrollLearn(dx: number, dy: number): void {
+    if (learnView.value) renderer?.scrollLearn?.(dx, dy);
+  }
+
   /** Build the renderer matching the current lesson and view mode. */
   function buildRenderer(): void {
     const el = canvasEl.value;
     renderer = el
-      ? sheetOn.value && notationReady.value
-        ? new SheetStaff(el)
-        : pageOn.value && notationReady.value
-          ? new PageView(el)
-          : isPiano.value
-            ? new PianoRoll(el)
-            : new PadLanes(el)
+      ? learnView.value && notationOn.value && notationReady.value
+        ? new LearnSheet(el)
+        : sheetOn.value && notationReady.value
+          ? new SheetStaff(el)
+          : pageOn.value && notationReady.value
+            ? new PageView(el)
+            : isPiano.value
+              ? new PianoRoll(el)
+              : new PadLanes(el)
       : null;
     renderer?.resize();
 
@@ -749,17 +905,21 @@ export function useTrainer(
     return list;
   }
 
-  /** The frame handed to whichever renderer is active this tick. */
+  /**
+   * The frame handed to whichever renderer is active this tick. With `learn`,
+   * the steps screen's: one time round the step on a clock at 0, no run.
+   */
   function drawFrame(
     now: number,
     pos: { countIn: boolean; countInBeat: number; absBeat: number } | null,
+    learn: LearnFrame | null = null,
   ): void {
     if (!renderer) return;
     renderer.resize();
     renderer.draw({
-      now,
+      now: learn ? 0 : now,
       secPerBeat: transport.secPerBeat,
-      absBeat: pos?.absBeat ?? idleAbsBeat(),
+      absBeat: learn ? 0 : (pos?.absBeat ?? idleAbsBeat()),
       beatsPerBar: transport.beatsPerBar,
       lessonName: lesson.value.name,
       playing: pos !== null,
@@ -769,7 +929,7 @@ export function useTrainer(
       // Parked, the lane previews the run at its first beat, so opening a
       // lesson shows what you are about to play rather than an empty field.
       // The scorer is not involved until the transport runs.
-      instances: pos ? scorer.instances : previewFrame(now),
+      instances: learn ? learnInstances() : pos ? scorer.instances : previewFrame(now),
       reducedMotion,
       palette: palette.value,
       theme: settings.theme,
@@ -785,9 +945,11 @@ export function useTrainer(
       keyFifths: keyFifths.value,
       spelt: spelt.value,
       // Degrees on a page are drawn (12f) and not yet agreed, so a page
-      // names notes by letter whatever the bar's pair says.
-      labelMode: isPiano.value && !pageOn.value ? settings.noteLabel : "note",
-      chords: chords.value,
+      // names notes by letter whatever the bar's pair says — and so does a
+      // step written out to learn, which is engraved as a page's lines are.
+      labelMode: isPiano.value && !pageOn.value && !(learn && notationOn.value) ? settings.noteLabel : "note",
+      // The ribbon is a map of time going by; a still page has none.
+      chords: learn ? [] : chords.value,
       instrument: lesson.value.instrument,
       hueOrder: isPiano.value ? lessonPitches.value : lanes.value,
       staves: staves.value,
@@ -799,7 +961,8 @@ export function useTrainer(
       padLayout: settings.padLayout,
       lowNote: pianoRange.value[0],
       highNote: pianoRange.value[1],
-      page: pageOn.value && score.value ? pageFrame(pos) : null,
+      page: !learn && pageOn.value && score.value ? pageFrame(pos) : null,
+      learn,
     });
   }
 
@@ -824,6 +987,7 @@ export function useTrainer(
       loop: going && lane.sources ? { from: going.from, to: going.to, sources: lane.sources } : null,
       tint: tint ? { from: tint.from, to: tint.to } : null,
       title: lesson.value.name,
+      printed: settings.pageSpacing === "printed",
     };
   }
 
@@ -878,6 +1042,10 @@ export function useTrainer(
 
   /** Start a run. The caller must have initialized audio (user gesture). */
   function play(): void {
+    // A run is the step for real: LISTEN and NOTE BY NOTE are what comes
+    // before one, and neither carries on into it.
+    endListening(true);
+    setNoteByNote(false);
     // Start always returns to the top of the exercise, whatever was held.
     held = null;
     runComplete.value = false;
@@ -1029,6 +1197,11 @@ export function useTrainer(
   function park(): void {
     held = null;
     running.value = null;
+    // The summary is a finished run's last word, and it goes with the hold:
+    // left standing, re-opening the lesson — or going back to a song's steps
+    // from it — brought the old run's results back up.
+    runComplete.value = false;
+    runResult.value = null;
   }
 
   /**
@@ -1037,6 +1210,13 @@ export function useTrainer(
    * lanes, and HUD all reflect the new lesson before the next Play.
    */
   function resetForLesson(): void {
+    // Another step: LISTEN was playing the old one, and NOTE BY NOTE starts
+    // the new one from its first note.
+    endListening(true);
+    if (walk) {
+      walk = new NoteByNote(onsets.value);
+      walkIndex.value = 0;
+    }
     held = null;
     running.value = null;
     // A region is placed in *this* run's bars, so it means nothing in another
@@ -1170,7 +1350,12 @@ export function useTrainer(
    * enough a note to be an attempt at it. That last one still draws a dot.
    */
   function strike(lane: number, time?: number): Rating | "wrong" | null {
-    if (!playing.value) return null;
+    if (!playing.value) {
+      // Nothing is graded off a run; on the steps screen a key may still be
+      // what NOTE BY NOTE is waiting for.
+      practise(lane);
+      return null;
+    }
     const at = time ?? audio.now;
     // Nothing is judged in the count-in — which ends where the first note can
     // first be graded, not on the first beat (`inRun`).
@@ -1342,6 +1527,11 @@ export function useTrainer(
       // Never a count-in — `stop` refuses to hold one — so the strip always
       // has a beat to mark.
       drawOverview(runBeatFor(held.pos.absBeat));
+    } else if (learnView.value) {
+      // The steps screen: the step written out, and LISTEN or NOTE BY NOTE
+      // over it. The strip is not shown there.
+      if (listen) tickListen(now);
+      drawFrame(now, null, learnFrame(now));
     } else {
       // Parked one count-in before the run: the strip's rectangle is clamped
       // to the run, so it still covers exactly the slice of it the lane is
@@ -1565,9 +1755,19 @@ export function useTrainer(
 
   // Rebuild the renderer when the canvas mounts/swaps, the instrument changes
   // (pads ↔ piano use different canvases and renderers), or the view mode does.
-  watch([canvasEl, overviewEl ?? ref(null), isPiano, sheetOn, pageOn, notationReady], () =>
+  watch([canvasEl, overviewEl ?? ref(null), isPiano, sheetOn, pageOn, notationReady, learnView], () =>
     buildRenderer(),
   );
+
+  // The steps screen is no place for a loop region — it is a run's practice,
+  // planted in the run's bars — and LISTEN and NOTE BY NOTE belong to it alone.
+  watch(learnOn, (on) => {
+    if (on) setLoop(false);
+    else {
+      endListening(true);
+      setNoteByNote(false);
+    }
+  });
 
   onMounted(() => {
     raf = requestAnimationFrame(frame);
@@ -1630,5 +1830,16 @@ export function useTrainer(
     setChordOverride,
     hardwareHitTime,
     rawHitTime,
+    twoHands,
+    learnInsets,
+    listening,
+    listenKeys,
+    setListening,
+    noteByNote,
+    setNoteByNote,
+    walkIndex,
+    onsets,
+    cuedKeys,
+    scrollLearn,
   };
 }

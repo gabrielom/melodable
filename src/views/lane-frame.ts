@@ -159,6 +159,36 @@ export interface LaneFrame {
 
   /** The page view's own half of the frame; null in every other view. */
   page?: PageFrame | null;
+  /**
+   * The learn view's half (turn 14): present only on a song's steps screen,
+   * where the step is written out once and nothing is graded. A renderer that
+   * gets one draws the step still, not the lane.
+   */
+  learn?: LearnFrame | null;
+}
+
+/**
+ * The step written out once, beside the column of steps, and what moves over
+ * it: LISTEN's playhead, or the notes NOTE BY NOTE waits for (turn 14 of the
+ * design canvas, 14a and 14c). One time round the step's own pattern, which
+ * is what the run plays `repeats` times.
+ */
+export interface LearnFrame {
+  /** The pattern written out (`buildScore`), for the staff; null in the roll. */
+  score: Score | null;
+  /** The pattern's notes — the score's heads name them by index. */
+  targets: readonly TargetNote[];
+  /** The pattern's length in beats. */
+  beats: number;
+  /** How many times a run plays it: the ×N by its end repeat. */
+  repeats: number;
+  /** Where the playhead stands, in beats of the pattern: LISTEN's, or the onset NOTE BY NOTE waits on. */
+  playhead: number | null;
+  /** The notes NOTE BY NOTE waits for, by their places in `targets`; null when it is off. */
+  waiting: readonly number[] | null;
+  /** What the DOM lays over the canvas, in CSS pixels: the captions above, the tools below. */
+  top: number;
+  bottom: number;
 }
 
 /**
@@ -192,6 +222,12 @@ export interface PageFrame {
   tint: { from: number; to: number } | null;
   /** The lesson's name, set over the first page and along the top of the rest. */
   title: string;
+  /**
+   * Spaced as printed (turn 13), each note given the room an engraver gives
+   * it and the playhead keeping pace with the notes; otherwise by time, a
+   * beat the same width all along a line, as on the scrolling staff.
+   */
+  printed: boolean;
 }
 
 /**
@@ -232,4 +268,9 @@ export interface LaneRenderer {
    * Measured from the playhead the strip is given, like `visibleBeats`.
    */
   overviewView?(): VisibleWindow;
+  /**
+   * Scroll a learn view that is longer than its pane, by a wheel's deltas in
+   * CSS pixels. Only the renderers that draw one have it.
+   */
+  scrollLearn?(dx: number, dy: number): void;
 }
