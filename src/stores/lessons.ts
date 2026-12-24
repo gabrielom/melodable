@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import type { Lesson } from "@/engine/types";
 import { stepHandsFor, type StepHand } from "@/engine/hands";
 import { BUILTIN_LESSONS } from "@/data/lessons";
@@ -41,19 +41,31 @@ export const useLessons = defineStore("lessons", () => {
     return steps.length === 1 ? steps[0] : wanted;
   }
 
-  function selectIndex(i: number): void {
-    if (i >= 0 && i < lessons.value.length) {
-      currentIndex.value = i;
-      hand.value = handFor(lessons.value[i], "BOTH");
-    }
+  /** Where each lesson stands in the list, by id. Every lookup by id reads it. */
+  const indices = computed(() => new Map(lessons.value.map((l, i) => [l.id, i])));
+
+  /** The lesson with this id, if the library has it. */
+  const byId = (id: string): Lesson | undefined => lessons.value[indices.value.get(id) ?? -1];
+
+  /** A lesson was chosen before the store answered: it outranks the saved one. */
+  let selectedEarly = false;
+
+  /**
+   * Choose a lesson by its place in the list, and the hand it is played with.
+   * Every choice of a lesson comes through here, so it is also where the
+   * choice is saved.
+   */
+  function selectIndex(i: number, withHand: StepHand = "BOTH"): void {
+    if (!lessons.value[i]) return;
+    const changed = currentIndex.value !== i;
+    currentIndex.value = i;
+    hand.value = handFor(current.value, withHand);
+    if (!hydrated.value) selectedEarly = true;
+    else if (changed) void persistSet("lastLessonId", current.value.id);
   }
 
   function selectId(id: string, withHand: StepHand = "BOTH"): void {
-    const i = lessons.value.findIndex((l) => l.id === id);
-    if (i >= 0) {
-      currentIndex.value = i;
-      hand.value = handFor(lessons.value[i], withHand);
-    }
+    selectIndex(indices.value.get(id) ?? -1, withHand);
   }
 
   /**
@@ -66,8 +78,7 @@ export const useLessons = defineStore("lessons", () => {
   function advance(skip: (l: Lesson) => boolean = () => false): Lesson | null {
     for (let i = currentIndex.value + 1; i < lessons.value.length; i++) {
       if (skip(lessons.value[i])) continue;
-      currentIndex.value = i;
-      hand.value = handFor(lessons.value[i], "BOTH");
+      selectIndex(i);
       return current.value;
     }
     return null;
@@ -80,12 +91,23 @@ export const useLessons = defineStore("lessons", () => {
    * an import.
    */
   function stepHandsOf(id: string): StepHand[] {
-    const l = lessons.value.find((x) => x.id === id);
+    const l = byId(id);
     return l ? stepHandsFor(l) : ["BOTH"];
   }
 
-  /** The imported clips, in the order they were added — what gets persisted. */
-  const imported = computed(() => lessons.value.filter((l) => l.source === "midi-import"));
+  /**
+   * Edits made to built-in lessons. A built-in comes from the code rather than
+   * the store, so what the player changed about it is kept apart and laid
+   * over it on every launch. An import is simply saved as edited.
+   */
+  let builtinEdits: Record<string, LessonEdit> = {};
+
+  /** Save the imported clips, in the order they were added. */
+  const saveImports = () =>
+    persistSet(
+      "importedLessons",
+      lessons.value.filter((l) => l.source === "midi-import"),
+    );
 
   /**
    * Append a lesson (e.g. a MIDI import) and select it.
@@ -93,12 +115,16 @@ export const useLessons = defineStore("lessons", () => {
    * Imports are kept across launches (M7). They used to live for the session
    * only, which left `history` holding runs for a lesson that no longer
    * existed and dropped the player back to a built-in on every relaunch.
+   *
+   * **Nothing is saved until the store has answered** — here, or in a delete
+   * or an edit. A write before then held only what was in memory, and went
+   * over everything the store had kept; what was done meanwhile is merged in
+   * and saved when it answers (below).
    */
   function addLesson(lesson: Lesson): void {
     lessons.value = [...lessons.value, lesson];
-    currentIndex.value = lessons.value.length - 1;
-    hand.value = handFor(lesson, "BOTH");
-    void persistSet("importedLessons", imported.value);
+    selectIndex(lessons.value.length - 1);
+    if (hydrated.value) void saveImports();
   }
 
   /**
@@ -111,74 +137,88 @@ export const useLessons = defineStore("lessons", () => {
    * library's first lesson is, as on a first launch.
    */
   function removeLesson(id: string): boolean {
-    const i = lessons.value.findIndex((l) => l.id === id);
-    if (i < 0 || !isDeletable(lessons.value[i])) return false;
+    const i = indices.value.get(id);
+    if (i === undefined || !isDeletable(lessons.value[i])) return false;
     const was = currentIndex.value;
     lessons.value = lessons.value.filter((_, j) => j !== i);
     if (i < was) currentIndex.value = was - 1;
     else if (i === was) selectIndex(0);
-    void persistSet("importedLessons", imported.value);
+    if (hydrated.value) void saveImports();
     return true;
   }
 
   /**
-   * Edits made to built-in lessons. A built-in comes from the code rather than
-   * the store, so what the player changed about it is kept apart and laid
-   * over it on every launch. An import is simply saved as edited.
-   */
-  let builtinEdits: Record<string, LessonEdit> = {};
-
-  /**
-   * Change a lesson's name, description, tempo or key (edit mode on home).
+   * Change the name, description, tempo or key of several lessons at once: a
+   * song's tempo and key are its sections', so setting either on the song
+   * sets it on every one. The library is replaced once and saved once,
+   * however long the list.
    *
-   * The lesson is *replaced*, not mutated, so anything watching it by
+   * Each lesson is *replaced*, not mutated, so anything watching it by
    * identity — the trainer resets on exactly that — sees the change.
    */
-  function editLesson(id: string, edit: LessonEdit): void {
-    const i = lessons.value.findIndex((l) => l.id === id);
-    if (i < 0) return;
+  function editLessons(ids: readonly string[], edit: LessonEdit): void {
     const next = [...lessons.value];
-    next[i] = applyEdit(next[i], edit);
-    lessons.value = next;
-    if (next[i].source === "midi-import") {
-      void persistSet("importedLessons", imported.value);
-    } else {
-      builtinEdits = { ...builtinEdits, [id]: { ...builtinEdits[id], ...edit } };
-      void persistSet("builtinEdits", builtinEdits);
+    let imports = false;
+    let builtins = false;
+    for (const id of ids) {
+      const i = indices.value.get(id);
+      if (i === undefined) continue;
+      next[i] = applyEdit(next[i], edit);
+      if (next[i].source === "midi-import") imports = true;
+      else {
+        builtinEdits[id] = { ...builtinEdits[id], ...edit };
+        builtins = true;
+      }
     }
+    if (!imports && !builtins) return;
+    lessons.value = next;
+    if (!hydrated.value) return;
+    if (imports) void saveImports();
+    if (builtins) void persistSet("builtinEdits", { ...builtinEdits });
+  }
+
+  /** Change one lesson's name, description, tempo or key (edit mode on home). */
+  function editLesson(id: string, edit: LessonEdit): void {
+    editLessons([id], edit);
   }
 
   // Restore the library, then the lesson the player was last on. Order
   // matters: `lastLessonId` may name an import, which has to be back in the
-  // list before it can be selected.
+  // list before it can be selected. Whatever was done before the store
+  // answered is laid over what it kept, field by field, and then saved: an
+  // edit over the saved edits to the same lesson, a clip imported meanwhile
+  // after the saved ones, a lesson already chosen over the saved one.
   void Promise.all([
     persistGet<unknown>("importedLessons"),
     persistGet<string>("lastLessonId"),
     persistGet<unknown>("builtinEdits"),
   ]).then(([saved, id, edits]) => {
-    builtinEdits = { ...usableEdits(edits), ...builtinEdits };
-    lessons.value = lessons.value.map((l) =>
-      l.source === "builtin" && builtinEdits[l.id] ? applyEdit(l, builtinEdits[l.id]) : l,
-    );
+    const pending = Object.entries(builtinEdits);
+    builtinEdits = usableEdits(edits);
+    for (const [key, edit] of pending) builtinEdits[key] = { ...builtinEdits[key], ...edit };
+    const added = lessons.value.filter((l) => l.source === "midi-import");
+    const builtins = lessons.value
+      .filter((l) => l.source === "builtin")
+      .map((l) => (builtinEdits[l.id] ? applyEdit(l, builtinEdits[l.id]) : l));
+    const selected = selectedEarly ? current.value.id : id;
     // A store written by an older build, or edited by hand, is not trusted to
     // be well-formed — a lesson with no notes would not fail here, it would
     // fail three screens later inside the scorer.
-    const usable = usableImports(
+    const imports = usableImports(
       saved,
       lessons.value.map((l) => l.id),
     );
-    if (usable.length) lessons.value = [...lessons.value, ...usable];
-    if (id) selectId(id);
+    lessons.value = [...builtins, ...imports, ...added];
+    if (selectedEarly) void persistSet("lastLessonId", selected);
+    if (selected) selectId(selected, hand.value);
     hydrated.value = true;
-  });
-
-  watch(currentIndex, () => {
-    if (!hydrated.value) return;
-    void persistSet("lastLessonId", current.value.id);
+    if (added.length) void saveImports();
+    if (pending.length) void persistSet("builtinEdits", { ...builtinEdits });
   });
 
   return {
     lessons,
+    byId,
     hydrated,
     currentIndex,
     current,
@@ -190,5 +230,6 @@ export const useLessons = defineStore("lessons", () => {
     addLesson,
     removeLesson,
     editLesson,
+    editLessons,
   };
 });
