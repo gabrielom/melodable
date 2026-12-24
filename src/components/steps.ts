@@ -5,9 +5,9 @@
  *
  * A card is a step a run can be started on — a part with one hand or both —
  * so a song file's exercises are a card each ("G left hand"), a piano part
- * combined by hand is three ("Part B · right hand", "· left hand", "· both
- * hands"), and a pads part is one, named after its lesson, since "Part B"
- * says nothing about a groove. Pure, so it is tested without a DOM.
+ * whose file states no hand is three ("Part B · right hand", "· left hand",
+ * "· both hands"), and a pads part is one, named after its lesson, since
+ * "Part B" says nothing about a groove. Pure, so it is tested without a DOM.
  */
 
 import { pointsToGo, type SongState, type StepState } from "@/engine/course";
@@ -81,9 +81,9 @@ export function stepCards(song: SongState, lessonOf: (id: string) => Lesson | un
       const play = pads ? "PADS" : HAND_NAME[hs.hand];
       const facts =
         song.named || several ? `${play} · ${bpm} · ${length}` : `${step.label} · ${play} · ${bpm} · ${length}`;
-      // A song file writes what to listen for, and so does a pads lesson. A
-      // clip combined by hand only says "Imported clip", so its card says
-      // what the hand plays instead — the picker's own description.
+      // A song file that names its steps writes what to listen for, and so
+      // does a pads lesson. A step its file leaves unnamed has no such line,
+      // so its card says what the hand plays instead.
       const hint =
         song.named || pads
           ? (lesson.hint ?? "")

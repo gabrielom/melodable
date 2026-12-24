@@ -15,7 +15,7 @@
  * sheet, kicker, fields and footer as the import dialog) rather than inventing
  * a look for it — worth drawing properly before it is called finished.
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed } from "vue";
 import {
   CAL_LEAD_CLICKS,
   CAL_TAPS,
@@ -23,7 +23,7 @@ import {
   latencyFromText,
   type TapSummary,
 } from "@/engine/calibration";
-import { useFocusOnOpen, useFocusTrap } from "@/composables/useFocusTrap";
+import ModalDialog from "./ModalDialog.vue";
 
 const props = defineProps<{
   /** The stored offset, in milliseconds. */
@@ -79,187 +79,94 @@ function setByHand(e: Event): void {
   if (ms !== null) emit("set", ms);
   field.value = String(ms ?? props.latencyMs);
 }
-
-function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-
-/**
- * Where focus was before the dialog opened, so it can be put back. Opening a
- * modal and leaving focus on the page behind it strands a keyboard user
- * outside the thing they just opened.
- */
-const panel = ref<HTMLElement | null>(null);
-
-useFocusTrap(panel);
-// The panel itself rather than the first control: it carries the dialog's
-// accessible name, so a screen reader announces what opened before what is
-// in it, and Tab from here reaches the controls in order.
-useFocusOnOpen(() => panel.value);
-
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="backdrop" @click.self="emit('close')">
-      <div
-        ref="panel"
-        class="panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Timing calibration"
-        tabindex="-1"
-      >
-        <header class="head">
-          <div class="kicker">TIMING CALIBRATION</div>
-          <button class="close" aria-label="Close" @click="emit('close')">✕</button>
-        </header>
+  <ModalDialog title="Timing calibration" @close="emit('close')">
+    <div class="body">
+      <p class="lede">
+        If your controller or your DAW puts delay between the strike and the sound, you play
+        late to compensate — and get marked late for it. Tap along with the click and Melodable
+        will measure the gap.
+      </p>
 
-        <div class="body">
-          <p class="lede">
-            If your controller or your DAW puts delay between the strike and the sound, you play
-            late to compensate — and get marked late for it. Tap along with the click and Melodable
-            will measure the gap.
-          </p>
+      <div class="field">
+        <span class="flabel">CURRENT OFFSET</span>
+        <div class="bpmrow">
+          <input
+            class="input bpm"
+            type="number"
+            :min="-LATENCY_LIMIT_MS"
+            :max="LATENCY_LIMIT_MS"
+            :value="latencyMs"
+            aria-label="Timing offset in milliseconds"
+            @change="setByHand"
+          />
+          <span class="unit">MS</span>
+          <button
+            v-if="latencyMs !== 0"
+            class="btn tiny"
+            aria-label="Clear the offset"
+            @click="emit('set', 0)"
+          >
+            Clear
+          </button>
+        </div>
+      </div>
 
-          <div class="field">
-            <span class="flabel">CURRENT OFFSET</span>
-            <div class="bpmrow">
-              <input
-                class="input bpm"
-                type="number"
-                :min="-LATENCY_LIMIT_MS"
-                :max="LATENCY_LIMIT_MS"
-                :value="latencyMs"
-                aria-label="Timing offset in milliseconds"
-                @change="setByHand"
-              />
-              <span class="unit">MS</span>
-              <button
-                v-if="latencyMs !== 0"
-                class="btn tiny"
-                aria-label="Clear the offset"
-                @click="emit('set', 0)"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
+      <!-- The test itself. -->
+      <div class="field">
+        <span class="flabel">TAP TEST</span>
 
-          <!-- The test itself. -->
-          <div class="field">
-            <span class="flabel">TAP TEST</span>
-
-            <div v-if="!hasDevice" class="note">
-              No controller connected. Connect one from the device menu — a mouse click or a
-              computer key has no rig between the intent and the timestamp, so there would be
-              nothing to measure.
-            </div>
-
-            <template v-else>
-              <div class="rings" :class="{ lead: leadIn }" aria-hidden="true">
-                <i v-for="(on, i) in rings" :key="i" :class="{ on }" />
-              </div>
-
-              <div v-if="active" class="stat" role="status">
-                <template v-if="leadIn">
-                  Listen — counting you in for {{ CAL_LEAD_CLICKS }} clicks.
-                </template>
-                <template v-else> Strike any pad on each click. {{ taps }} of {{ CAL_TAPS }}. </template>
-              </div>
-              <div v-else-if="result" class="stat" role="status">
-                <b class="num">{{ sign(result.offsetMs) }}{{ result.offsetMs }} ms</b>
-                <span class="dim">· {{ result.taps }} taps · ±{{ result.spreadMs }} ms</span>
-              </div>
-              <div v-else class="stat dim">
-                {{ CAL_TAPS }} taps against a steady click. Takes about fifteen seconds.
-              </div>
-
-              <p v-if="verdict" class="verdict" :class="{ warn: result && !result.steady }">
-                {{ verdict }}
-              </p>
-            </template>
-          </div>
+        <div v-if="!hasDevice" class="note">
+          No controller connected. Connect one from the device menu — a mouse click or a
+          computer key has no rig between the intent and the timestamp, so there would be
+          nothing to measure.
         </div>
 
-        <footer class="foot">
-          <button v-if="active" class="btn ghost" @click="emit('stop')">Stop</button>
-          <button v-else class="btn ghost" :disabled="!hasDevice" @click="emit('start')">
-            {{ result ? "Measure again" : "Start tapping" }}
-          </button>
-          <button
-            v-if="result && result.steady"
-            class="btn primary"
-            @click="emit('set', result.offsetMs)"
-          >
-            Apply {{ sign(result.offsetMs) }}{{ result.offsetMs }} ms
-          </button>
-          <button v-else class="btn primary" @click="emit('close')">Done</button>
-        </footer>
+        <template v-else>
+          <div class="rings" :class="{ lead: leadIn }" aria-hidden="true">
+            <i v-for="(on, i) in rings" :key="i" :class="{ on }" />
+          </div>
+
+          <div v-if="active" class="stat" role="status">
+            <template v-if="leadIn">
+              Listen — counting you in for {{ CAL_LEAD_CLICKS }} clicks.
+            </template>
+            <template v-else> Strike any pad on each click. {{ taps }} of {{ CAL_TAPS }}. </template>
+          </div>
+          <div v-else-if="result" class="stat" role="status">
+            <b class="num">{{ sign(result.offsetMs) }}{{ result.offsetMs }} ms</b>
+            <span class="dim">· {{ result.taps }} taps · ±{{ result.spreadMs }} ms</span>
+          </div>
+          <div v-else class="stat dim">
+            {{ CAL_TAPS }} taps against a steady click. Takes about fifteen seconds.
+          </div>
+
+          <p v-if="verdict" class="verdict" :class="{ warn: result && !result.steady }">
+            {{ verdict }}
+          </p>
+        </template>
       </div>
     </div>
-  </Teleport>
+    <template #actions>
+      <button v-if="active" class="btn ghost" @click="emit('stop')">Stop</button>
+      <button v-else class="btn ghost" :disabled="!hasDevice" @click="emit('start')">
+        {{ result ? "Measure again" : "Start tapping" }}
+      </button>
+      <button
+        v-if="result && result.steady"
+        class="btn primary"
+        @click="emit('set', result.offsetMs)"
+      >
+        Apply {{ sign(result.offsetMs) }}{{ result.offsetMs }} ms
+      </button>
+      <button v-else class="btn primary" @click="emit('close')">Done</button>
+    </template>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: grid;
-  place-items: center;
-  background: #00000088;
-}
-/* A sheet, like the import dialog and the summary. */
-.panel {
-  width: 460px;
-  max-width: calc(100% - 32px);
-  max-height: calc(100% - 48px);
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--r-field);
-  background: var(--gutter);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 24px 60px #00000066;
-  overflow: hidden;
-}
-
-.panel:focus {
-  outline: none;
-}
-
-.head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 14px;
-  height: 34px;
-  border-bottom: 1px solid var(--hair);
-}
-.kicker {
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  color: var(--head);
-}
-.close {
-  border: none;
-  background: none;
-  padding: 0;
-  color: var(--txt3);
-  font-size: 11px;
-  cursor: pointer;
-}
-.close:hover {
-  color: var(--txt);
-}
-
 .body {
   flex: 1;
   min-height: 0;
@@ -362,45 +269,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   color: var(--txt2);
 }
 
-.foot {
-  flex: none;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--hair);
-}
-.btn {
-  height: 26px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--r-field);
-  background: none;
-  color: var(--txt2);
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  cursor: pointer;
-}
-.btn.tiny {
+.body .btn.tiny {
   height: 22px;
   padding: 0 8px;
   font-size: 8px;
-}
-.btn:hover {
-  background: var(--hover);
-  color: var(--txt);
-}
-.btn.primary {
-  background: var(--start);
-  color: var(--start-txt);
-}
-.btn.primary:hover {
-  background: var(--start);
-}
-.btn:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 </style>

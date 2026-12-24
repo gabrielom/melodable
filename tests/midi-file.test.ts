@@ -517,3 +517,33 @@ describe("note durations", () => {
     expect(lesson.notes[0].duration).toBe(0);
   });
 });
+
+describe("MIDI chunk boundaries", () => {
+  const smf = (bytes: number[], size = bytes.length) => new Uint8Array([
+    77,84,104,100, 0,0,0,6, 0,0, 0,1, 1,224, 77,84,114,107, 0,0,0,size, ...bytes,
+  ]).buffer;
+
+  it("rejects truncated tracks and events that would borrow the next chunk's first byte", () => {
+    expect(() => parseMidiFile(smf([0, 0x90, 60], 4))).toThrow(/end of MIDI/);
+    expect(() => parseMidiFile(smf([0, 0x90, 60, 77, 84, 114, 107], 3))).toThrow(/end of MIDI/);
+    expect(() => parseMidiFile(smf([0, 0xf0, 2, 1, 2], 4))).toThrow(/end of MIDI/);
+  });
+
+  // Whole events, and still not the file it says it is: both of these used
+  // to import as a one-note clip.
+  it("rejects a track shorter than it says, and a file with fewer tracks than it counts", () => {
+    const note = [0, 0x90, 60, 100, 0x60, 0x80, 60, 0];
+    expect(parseMidiFile(smf(note)).notes).toHaveLength(1);
+    expect(() => parseMidiFile(smf(note, 12))).toThrow(/end of MIDI/);
+    const twoCounted = smf(note);
+    new Uint8Array(twoCounted)[11] = 2;
+    expect(() => parseMidiFile(twoCounted)).toThrow(/end of MIDI/);
+  });
+
+  it("rejects overlong quantities and short headers", () => {
+    expect(() => parseMidiFile(smf([0, 0xff, 1, 128, 128, 128, 128, 0]))).toThrow(/variable-length/);
+    const file = smf([]);
+    new Uint8Array(file)[7] = 5;
+    expect(() => parseMidiFile(file)).toThrow(/header length/);
+  });
+});

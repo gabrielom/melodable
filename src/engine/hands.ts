@@ -16,6 +16,7 @@
  */
 import type { NoteEvent } from "./types";
 import { CLEF_STEP_OFFSET, ledgerSteps, staffStep, type Clef } from "./notation";
+import { pitchBounds } from "./pitch";
 import { noteNameIn } from "./notation";
 import { gridFor, momentsOf, snapLength, snapTo } from "./quantize";
 
@@ -448,13 +449,11 @@ export function handFacts(notes: readonly NoteEvent[], hand: Hand): HandFacts | 
     else onsets.set(key, new Set([n.pitch]));
   }
   const chords = [...onsets.values()].filter((s) => s.size >= 2).length;
-  const pitches = mine.map((n) => n.pitch);
   const kind = chords * 2 > onsets.size ? "chords" : "notes";
   return {
     kind,
     count: kind === "chords" ? chords : mine.length,
-    low: Math.min(...pitches),
-    high: Math.max(...pitches),
+    ...pitchBounds(mine),
   };
 }
 

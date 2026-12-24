@@ -113,6 +113,9 @@ describe("deleting an imported clip", () => {
     expect(lessons.current.id).toBe("import-b");
     lessons.removeLesson("import-c"); // after it
     expect(lessons.current.id).toBe("import-b");
+    // Its place in the list moved and it did not: it is still the one saved.
+    await settle();
+    expect(store.saved.get("lastLessonId")).toBe("import-b");
   });
 
   it("goes back to the first lesson when the one the player is on goes", async () => {
@@ -123,6 +126,7 @@ describe("deleting an imported clip", () => {
     expect(lessons.current.id).toBe(BUILTIN_LESSONS[0].id);
     expect(lessons.hand).toBe("BOTH");
     await settle();
+    expect(store.saved.get("lastLessonId")).toBe(BUILTIN_LESSONS[0].id);
     // And the next launch opens there, rather than looking for the clip.
     ({ lessons } = await launch());
     expect(lessons.current.id).toBe(BUILTIN_LESSONS[0].id);

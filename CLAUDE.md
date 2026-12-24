@@ -30,6 +30,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
 - Vue 3 Composition API with `<script setup lang="ts">`; Pinia for state; `@/` aliases `src/`.
 - Design tokens live in **two places that must stay in step**: `src/styles.css` (CSS custom properties, for the DOM) and `src/engine/theme.ts` (the same values as data, because canvas can't read custom properties). Change one, change the other. Don't introduce a new palette. These now supersede the palette in `build_plan.html`, which predates the trainer redesign. `theme.ts` carries **only what a canvas draws** — the window, the bar and the dialogs are the DOM's alone — while `styles.css` keeps the whole sheet, including the few a canvas alone reads (`--lane`, `--grid`, `--mini-off`, `--view-fill`, `--view-edge`, `--rate-late`), because a design handoff names a token by its CSS name.
 - **What every renderer does the same way is written once**, in `views/lane-geometry.ts`: sizing the canvas (`fitCanvas`), a note's rounded box (`fillRounded`), the count-in (`paintCountIn`), the two type stacks (`MONO`, `SANS`), `noteInk`, the grid, the holds, the ribbon. Each had been copied into each renderer and the copies had begun to differ — the sheet's sizing compared the canvas's integer width with a fractional one, so on a display scaled by 1.25 or 1.5 it reallocated its canvas on every frame at most window sizes (a Mac's 1 and 2 never showed it). A change to one of these is checked by drawing fixed frames through all four canvases and comparing them with what they drew before, pixel for pixel; no unit test sees a canvas.
+- **A dropdown's surface and its rows are global class names**: `.menu`, `.menu-head` and `.menu-row` in `styles.css`, with the `.tick` before a row's name. The bar's menus, the device menu and the key menu each had a scoped copy, and a change to one was a change to a third of the menus. Nothing else may use those three names. Where a menu hangs, and anything only one of them has (the VIEW menu's rule and greyed rows, the mixer's width, the key menu's scroll), stays scoped with its component, and outranks the global rule because a scoped selector carries its attribute. Checked by drawing every menu, open and with a row hovered, before and after: identical to the pixel.
 - Two themes, `dark` and `light`, swapped by `data-theme` on `<html>` from `settings.theme`. Light is one flat grey, so on-states **invert** to a dark chip and every field needs the `--outline` hairline — a lighter fill reads as nothing.
 - **Two colour languages, and a note wears exactly one.** The **instrument hues** name a lane or a pitch — *what* to hit. The **rating** colours name a result — *how well*. They share no value, so a dimmed target can never be misread as a judgement. `noteInk` (`src/views/lane-geometry.ts`) is the single place that decides, and every renderer goes through it. The switch is `resolved`, not which side of the playhead a note is on: a note sitting on the playhead has no result yet. During the count-in nothing is judged, so everything shows its tint.
 - Rating colors live in the palette: `PALETTE[theme].rating[r]` (`src/engine/theme.ts`). Renderers read that, never a hardcoded rating colour.
@@ -196,11 +197,12 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   song (`stepsShown`): a plain lesson has no steps to show.
   **The column** (`StepsColumn`, `components/steps.ts` for what it says) is
   one card a step in the order the song is learned — a song file's
-  exercises a card each ("G left hand"), a piano part combined by hand three
-  (`Part B · right hand`, `· left hand`, `· both hands`, a gap before each
-  part), a pads part one, named after its lesson. A card: the name, the best
-  run, what to listen for (a song file's or a pads lesson's hint; for a clip
-  combined by hand, `describeStep`, what that hand plays), hand · tempo ·
+  exercises a card each ("G left hand"), a piano part whose file states no
+  hand three (`Part B · right hand`, `· left hand`, `· both hands`, a gap
+  before each part), a pads part one, named after its lesson. A card: the
+  name, the best run, what to listen for (a named step's or a pads lesson's
+  hint; for a step its file leaves unnamed, `describeStep`, what that hand
+  plays), hand · tempo ·
   length, the best bar with the amber tick at `PASS_PERCENT`, and a status.
   The selected card is centred, larger and full ink; the rest dimmed; the
   suggestion keeps the `--led1` ring. Its head says **`PASSED n / N`: parts
@@ -230,7 +232,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **Nothing on it is graded.** A key played there lights and sounds and
   never reaches the scorer (`strike` with no run going is `practise`).
   **LISTEN** plays the step once at the lesson's tempo, both hands in the
-  guide's voice (`accompanimentVoice`), the keys lit as they sound
+  guide's voice (`playLane`), the keys lit as they sound
   (`soundingAt`, held at least `LIT_MIN_BEATS`, dark `LIT_GAP_BEATS` before
   a repeat), a playhead and the staff's rings under the notes; it stops by
   itself at the end without cutting the last chord, and Esc or the button
@@ -261,9 +263,17 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   THE STEP` parks. A plain lesson's run still ends on the sheet over the
   lane, unchanged: the trainer in every view and theme and that sheet were
   checked pixel-identical to `main` before this was committed.
-  **`park()` clears a finished run's results** as well as a held frame, so
-  leaving a summary and coming back does not bring the old one back up
-  (the same fix as `39c4e5c` on the unmerged sustain-pedal branch).
+  **`park()` is where a run is cleared, and it clears all of it**: the held
+  frame, a finished run's results, the overview strip's ratings, the
+  wrong-note dots, the counters. `play` and a lesson change call it rather
+  than keep a list of their own — the lists had drifted, and the one `goHome`
+  used cleared the results and not the strip, so a lesson left with its
+  summary up, or stopped part-way, came back with the old run's ratings
+  still on its strip (seen in the browser before and gone after). So leaving
+  a summary and coming back does not bring the old one back up (the same fix
+  as `39c4e5c` on the unmerged sustain-pedal branch). **`runComplete` is
+  `runResult !== null` and nothing else**: it was a flag kept beside the
+  result, and two things that mean one fact can disagree.
   On home a song stands where its first step would be and its steps are not
   drawn. **A song's card is its full song's card, unchanged** — no strip, no
   step count, no progress line; that was built and removed at the user's
@@ -320,6 +330,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   its card shows them — the full song's card otherwise. Its
   **tempo and key are its sections'**: the trainer plays and grades each
   section by its own lesson, so setting either on the song sets it on every
+  section, in one write to the store (`editLessons`), where it was a write a
   section. Tempo is also what a pass is judged at, so lowering it makes a
   section easier to complete; that is the player's call.
   **The key a lesson is read in**: the trainer's `KEY` chip override if one
@@ -1749,6 +1760,23 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   ticks start again with each track, so a note one track never closed was
   "ended" by a note-off in the next. And a file cut short after a delta time
   says `Unexpected end of MIDI data` rather than throwing a `RangeError`.
+  **The parser keeps to each track's own length** (the external audit of Dec
+  2026): an event is read inside the chunk that declares it and no further —
+  a track that ended mid-event used to read on into the next track's header —
+  a variable-length quantity past the four bytes the format allows is
+  refused, and so is a header shorter than its six bytes. **A file cut short
+  is refused whole**, where it used to import whatever had been read before
+  the cut: half a clip that looks like a lesson is worse than a message. So
+  is a track that says it is longer than the file, and a header that counts
+  more tracks than the file holds. The cost is the audit's own, stated: a
+  damaged file that another program would still open is not imported here.
+  No well-formed file is refused that was read before (3,000 generated ones
+  and the fourteen reference files read the same either way). A chunk that
+  is not a track is still an error, as it always was, and not skipped. **A clip that parses and still cannot be a
+  lesson says why** (`importResult.error`): the dialog used to come up with
+  nothing in it. And the dialog's instrument is the file's own reading until
+  one is picked (`importInstrument` unset), where it was found by building
+  the lesson a second time.
   A lesson's notes no longer carry `velocity`: the importer wrote it and
   nothing read it.
 - **The scheduling window never opens behind the playhead**
@@ -1758,6 +1786,35 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   by, and an event scheduled in the past sounds at once — a whole gap's worth
   of clicks and guide notes in one burst. They are skipped now. The notes of
   the gap are still swept as misses, which is what happened to them.
+- **Every repeat of a finite run is spawned, once, in order** (`nextRepeat`,
+  `spawnThrough`). That last sentence was not true until this: the
+  frame spawned only the repeats the lane could see, and a frame loop stands
+  still while its window is hidden, so the repeats that went by in the gap
+  were never spawned, never swept, and never counted. The run was marked on
+  the few notes either side of the gap. Measured in the browser, the audio
+  clock carried past the run's end in one step: First Chords counted **3 of
+  its 88 notes**, Backbeat 2 of 64, a step of El Día 8 of 104; all of them
+  now. A run nobody played could be marked on three notes. So a finite run
+  spawns every repeat up to the last one in view, and **`pruneBefore` runs
+  after the sweeps**, never before: a repeat is dropped only once its misses
+  are counted and its holds closed. A miss raises its flash on the keyboard
+  only for a repeat the lane is showing; a gap's worth at once would be a
+  flash of nothing. A loop region never ends, so it still spawns what is in
+  view and no more. **A strike brings its own repeat with it** (`strike` asks
+  `spawnThrough` too, as far as the repeat after the one its time falls in):
+  with the window covered the controller goes on and the frames do not, so a
+  note played on its beat in a repeat no frame had reached hit nothing and was
+  charged as wrong, and the first frame back, now spawning that repeat, swept
+  the same note as a miss — two charges for a note played right, where there
+  had been one. First Chords played clean through a window covered for four
+  of its eight repeats was 64 perfect, 24 wrong and 24 missed, a run of 57%;
+  it is 88 perfect, and the same gap with nobody playing is still 44 misses.
+  This half is ours, not the audit's: its review found the second charge. A count that starts
+  again with each run is what all of it stands on (`park()` resets it);
+  without that a second run has no notes and finishes clean.
+  `tests/trainer.test.ts` drives `useTrainer` itself across such a gap, with
+  the audio clock, the frame loop and the stores faked; it is the place for
+  the next rule of the run loop that a browser check found.
 - **`MIN_NOTE_GAP_PX` is two staff spaces, and it was measured.** Taking every
   adjacent pair of note columns across the three pages of a printed piano
   transcription and normalising by its own staff space (23.7px at 300dpi):
@@ -1836,6 +1893,10 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   is tight for width. `useTrainer` now gates on `settings.volGuide > 0` and
   `settings.volMetronome > 0`, still skipping the scheduling rather than
   playing into a silent bus. Don't reintroduce the toggles.
+  **A fader only sets its setting**; one watcher a bus (`MIXER`) tells the
+  audio engine, for a level moved by hand and one read back from the store
+  alike. The handler used to tell the engine as well, so every move was sent
+  twice.
   **`volGuide` defaults to 0**, because the pair's own default was off: the
   guide's toggle was session state that began every run off, so nobody has
   ever heard the guide without asking for it in that sitting, and a fader
@@ -1858,6 +1919,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   a remembered device that is unplugged today still wins when it returns.
   While nothing is open, `autoConnect` rescans quietly every 3s, which is what
   catches a controller plugged in after launch; it stops once a port is open.
+  **The listener is up before Rust is asked to send** (`useNativeEvent`, in
+  `composables/tauri.ts`, the one place the frontend reaches Tauri). `connect`
+  opened the port and then began to listen, so what a controller sent in
+  between was lost; and two connects at once each found no listener and each
+  registered one, after which every note arrived twice. One registration
+  now, shared by everyone who asks for it, tried again by the next asking if
+  it failed, and taken down with its scope — a listener that arrives after
+  its scope has gone is removed as it lands. `tests/native-events.test.ts`
+  fakes the Tauri API for both bridges.
   **Its DAW port is opened too, for drum pads only** (`dawCompanion`, and
   `open_midi_companion` in `midi.rs`, held in `MidiState.companion` beside
   the main connection — invariant 5 applies to both). A Launchkey's pads
@@ -2009,6 +2079,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   strike of a sitting waits for the audio to start, so a note let go while it
   waited was lit after its own release and stayed lit. The key is lit first
   now; the sound and the strike still follow the audio.
+  **The audio is asked whether it is running on every strike and Start**
+  (`ensureAudio`, the external audit of Dec 2026), and started again if it is
+  not. It used to be asked until it first ran and then never again (a flag,
+  `audioReady`). An audio context can leave "running" by itself — the system
+  suspends it — and then its clock stands still, and with it the transport,
+  the grading and every scheduled sound: nothing asked for it back, and the
+  app sat frozen until it was reloaded. Tried against a real context in
+  Chromium, suspended after it had run: with the flag a strike and a Start
+  both left it suspended (no `resume` call, the clock at 0.33s for good); now
+  the strike resumes it and the clock goes on. **A strike waits for that
+  resume**, and should: sent on at once it is graded against a clock that is
+  not moving. The cost is one case nobody has seen happen: a resume that
+  never settles holds the strikes behind it. Not tried in WKWebView, which
+  has a state of its own (`interrupted`) that this does not resume from.
 - **Bar tooltips are `data-tip`, never `title`.** WKWebView's native tooltip is not dependable in the titlebar — late, often absent, sometimes a flash — so `BarTooltip.vue` draws them from one delegated listener. A control opts in by carrying the attribute. **Do not leave `title` on the same element**: the platform would draw its own on top, which is the thing being replaced. `data-tip` is a tooltip and not a name, so a glyph-only button still needs its own `aria-label`. Dialogs and the monitor keep plain `title` — they are ordinary page content and behave normally.
 - Don't add code for a future milestone "while you're there". If something is unused today, it doesn't belong in the tree.
 
@@ -2061,6 +2145,20 @@ original) made every candidate start a whole loop apart and therefore all of one
 parity, so the other bars of a longer set were unreachable however the press was
 timed. Don't put the quantum back to `loopBeats`, and don't add a bars-per-cycle
 setting without asking — that was offered and declined in favour of this.
+
+**A snapshot from Rust counts only while Link is on, and leaving lets go of
+the grid** (the external audit of Dec 2026). Rust queues a snapshot each time
+it polls, and one already on its way when Link was left still said `enabled`:
+applied, it put the toggle back on with Link off, and left a grid for the
+next Start to be pinned to, in a session nobody was in. A grid is meant to
+grow old (`LINK_GRID_TTL`), but its age is read on the audio clock, which
+stands at 0 until the first sound of a sitting: before that it never did. So
+`useLink` applies a pushed snapshot only
+while joined — the join's own answer carries the state, and the next poll is
+33ms behind it — and `followLink` drops `linkGrid` on any state that is not
+enabled. The two are a pair; neither is enough alone. **A call that fails
+leaves the toggle as Rust last said**: a join that throws is `refused`, a
+leave that throws leaves Link on, because it is.
 
 **The toggle says when a join was refused, and when nobody else is there**
 (handoff 16b, both the user's yes of 23 Dec 2026; `engine/link-status.ts`).
@@ -2148,6 +2246,26 @@ existed. `src/engine/library.ts` validates what comes back out of the store —
 a lesson with no notes does not fail at the store, it fails three screens later
 inside the scorer. Invariant 7 still holds: no `localStorage`.
 
+**What is done before the store answers is kept, and nothing is written until
+it has** (the external audit of Dec 2026). The store is read once at launch,
+and the app is in use before it answers. Each store took that gap one of two
+ways, both wrong: a change made in it was thrown away when the saved value
+arrived, or it was written at once — over a saved value that had not been read
+yet, so a run finished in the first moment left a history of that one run.
+Every store now holds its writes until it has loaded, lays what was done
+early over what was saved, and saves once: a lesson picked or edited, a clip
+imported or deleted, a run finished, a chord named, a setting changed, a song
+renamed. Where both have a say the newer wins field by field, and a step's
+best is the better of the two. **A setting changed in the gap is saved by the
+hydrate itself**, not left to the watcher: on a first launch there is nothing
+saved to lay it over, putting it back changes nothing, and a watcher that
+sees no change wrote nothing — the choice was gone at the next launch.
+`tests/courses-store.test.ts` holds the store's answer back on purpose
+(`hold`, `answer`) and logs every write: one test a store that nothing is
+written in the gap, and that what was done in it is there afterwards. **A new
+store, or a new mutation on one, has to say what it does in that gap**, and
+gets a line in those tests.
+
 **Everything read back from the store is checked, not only the lessons.** The
 store is a file: an older build wrote it and nothing stops it being edited.
 Lessons go through `isUsableLesson` (a note before beat 0, or with a length
@@ -2180,7 +2298,12 @@ Tab, WebKit's Tab-to-everything, is the same Tab here). From the panel, from
 nothing, or from behind the scrim, Tab comes in at either end. Every modal
 takes focus on open and hands it back on close through `useFocusOnOpen` — the
 import and calibration dialogs to their panel, which carries the dialog's
-name. Reduced motion is one global `* { animation: none
+name. **Those two are one shell, `ModalDialog`**: the backdrop, the sheet, its
+kicker and ✕, the footer, Escape, a click outside, and both focus
+composables. Each dialog carried its own copy of all of it; a new dialog goes
+in the shell. (The external audit that drew the shell brought a focus trap of
+its own, written against the one before handoff 16; it was not taken.)
+Reduced motion is one global `* { animation: none
 !important; transition: none !important; }`; don't repeat it per component.
 **A segment says whether it is the one chosen**: every button of a segmented
 control carries `aria-pressed`, and a menu's either-or rows are
@@ -2226,6 +2349,52 @@ document.
 dialogs' existing language rather than inventing one, and wants drawing.
 
 - Don't reintroduce automatic tempo changes; tempo stays hand-set on the bar.
+
+### The external audit of December 2026
+
+The user had another model audit `main` (`9355e71`) for technical debt and
+hand back a patch, and asked for it as a pull request **on top of** the three
+then open (6, 7 and 8), which it had not seen. It was ported by hand, an area
+a commit, so any one of them can be reverted alone: the engine's repeats said
+once, the trainer's run loop, saved data, the importer, the two bridges, the
+interface. The entries that record what changed are marked "the external
+audit": every repeat of a run spawned, `park()` clearing all of a run, nothing
+saved before the store answers, the parser keeping to each chunk, the listener
+up before the port, a Link snapshot counting only while joined, the dialogs'
+one shell, the menus' one surface.
+
+**What was not taken, and why** — so nobody "finishes" it: its focus trap
+(written against the trap handoff 16 replaced); its sharing of the summary's
+scrim and sheet with the section picker (the picker is gone); and everything
+it did to combining lessons into songs (combining is gone).
+
+**What it proved, and how**: 208 screens drawn before and after are identical
+to the pixel (both themes, 1280×780 and 1050×620 at 1.25: home, edit mode,
+every menu open and hovered, both dialogs, all four views, the page both
+ways, the steps screen, LISTEN and NOTE BY NOTE, a run counted in, running,
+held and finished for a lesson, a song step and a pads lesson). Seventy-five
+checks of behaviour were run on both builds; seventy agree, and the five that
+differ are the fixes — the three runs across a gap, and the strip clean on
+coming back to a lesson. **None of it was run in Tauri, on a controller or
+against a Link session**: the bridges were tested against a faked Tauri API,
+and that is the part to try first on the Mac.
+
+**The finished port was then reviewed, area by area, each finding checked by
+a second reader.** It found one thing the port had made worse: the second
+charge for a note played with the window covered. And two it had not: tests
+that passed whether or not the rule they were named for was there (a second
+run's repeat count, what `park()` clears, a store writing in the gap, a track
+shorter than it says) — each now fails with its rule taken out, tried one
+rule at a time — and a setting changed on a first launch that was never
+saved, the same before the audit. **One of the audit's own changes was
+undone**: the `ready` promise it gave two stores, which only tests read, is
+gone. **One was undone and then put back, on evidence**: asking the audio
+engine on every strike (`ensureAudio`) reads as the removal of a flag
+nothing read, and its review flagged it as a change in behaviour nobody had
+stated — a strike made to wait on a resume. The flag went back in; then the
+second reader tried both against a real audio context, and the audit's
+version is the only one that brings suspended audio back (its entry is with
+the keys', above). A finding is a question until it has been tried.
 
 ### The intermittent input delay: closed
 

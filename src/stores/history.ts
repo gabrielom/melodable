@@ -42,6 +42,9 @@ export const useHistory = defineStore("history", () => {
   /** Accuracies 0..1, oldest first, per step key. */
   const byLesson = ref<History>({});
 
+  // Nothing is saved until the store has answered: a write before then held
+  // only the runs in memory and went over every run the store had kept.
+  let loaded = false;
   void persistGet<unknown>("history").then((stored) => {
     // Checked, not trusted (`usableHistory`). A run recorded before the store
     // answered must not be thrown away, so saved attempts go *before*
@@ -51,7 +54,10 @@ export const useHistory = defineStore("history", () => {
     for (const [id, live] of Object.entries(byLesson.value)) {
       merged[id] = [...(saved[id] ?? []), ...live].slice(-MAX_ATTEMPTS);
     }
+    const pending = Object.keys(byLesson.value).length > 0;
     byLesson.value = merged;
+    loaded = true;
+    if (pending) void persistSet("history", merged);
   });
 
   /** Every attempt at an exercise, oldest first. Empty before the first run. */
@@ -69,7 +75,7 @@ export const useHistory = defineStore("history", () => {
   function record(key: string, accuracy: number): void {
     const next = [...attempts(key), accuracy].slice(-MAX_ATTEMPTS);
     byLesson.value = { ...byLesson.value, [key]: next };
-    void persistSet("history", byLesson.value);
+    if (loaded) void persistSet("history", byLesson.value);
   }
 
   /**
@@ -80,7 +86,7 @@ export const useHistory = defineStore("history", () => {
     const next = withoutLesson(byLesson.value, lessonId);
     if (Object.keys(next).length === Object.keys(byLesson.value).length) return;
     byLesson.value = next;
-    void persistSet("history", byLesson.value);
+    if (loaded) void persistSet("history", byLesson.value);
   }
 
   return { byLesson, attempts, best, record, forget };

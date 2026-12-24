@@ -35,13 +35,39 @@ export const useCourses = defineStore("courses", () => {
 
   let edits: Record<string, SongEdit> = {};
 
+  type Key = "courseProgress" | "builtinSongEdits";
+  let loaded = false;
+  const owed = new Set<Key>();
+
+  /**
+   * Save one key — once the store has answered. Until then the write is only
+   * owed: made at once, it held what little was in memory and went over
+   * everything the store had kept.
+   */
+  function save(key: Key): void {
+    if (!loaded) owed.add(key);
+    else void persistSet(key, key === "courseProgress" ? progress.value : edits);
+  }
+
+  // Anything edited or played before the store answered is laid over what it
+  // holds, field by field: a new description keeps the saved name, and a run
+  // can add a step's best or raise one, never lower one or drop the others.
   void Promise.all([persistGet<unknown>("courseProgress"), persistGet<unknown>("builtinSongEdits")]).then(
     ([savedProgress, savedEdits]) => {
-      // Anything edited or played before the store answered is kept over
-      // what it holds.
-      edits = { ...usableSongEdits(savedEdits), ...edits };
+      const kept = usableSongEdits(savedEdits);
+      for (const [id, edit] of Object.entries(edits)) kept[id] = { ...kept[id], ...edit };
+      edits = kept;
       courses.value = songs.map((c) => (edits[c.id] ? applySongEdit(c, edits[c.id]) : c));
-      progress.value = { ...usableProgress(savedProgress), ...progress.value };
+      const best = usableProgress(savedProgress);
+      for (const [id, results] of Object.entries(progress.value)) {
+        const both = { ...best[id] };
+        for (const [key, value] of Object.entries(results)) both[key] = Math.max(both[key] ?? 0, value);
+        best[id] = both;
+      }
+      progress.value = best;
+      loaded = true;
+      owed.forEach(save);
+      owed.clear();
     },
   );
 
@@ -72,7 +98,7 @@ export const useCourses = defineStore("courses", () => {
     if (typeof edit.name === "string") given.name = edit.name;
     if (typeof edit.hint === "string") given.hint = edit.hint;
     edits = { ...edits, [courseId]: { ...edits[courseId], ...given } };
-    void persistSet("builtinSongEdits", edits);
+    save("builtinSongEdits");
   }
 
   /**
@@ -90,7 +116,7 @@ export const useCourses = defineStore("courses", () => {
     const next = withRun(was, key, accuracy, runBpm, lessonBpm);
     if (next === was) return;
     progress.value = { ...progress.value, [courseId]: next };
-    void persistSet("courseProgress", progress.value);
+    save("courseProgress");
   }
 
   return {

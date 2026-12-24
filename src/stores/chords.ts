@@ -29,18 +29,30 @@ type Overrides = Record<string, Record<number, number>>;
 export const useChords = defineStore("chords", () => {
   const byLesson = ref<Overrides>({});
 
+  const save = () => persistSet("chordOverrides", byLesson.value);
+
+  // Until the store has answered, a change is made to what is on screen and
+  // kept, to be made again over the saved bars. Laying memory over the saved
+  // map instead could add a bar and never take one away — a bar handed back
+  // to `AUTO` came back named — and a save made before the answer wrote the
+  // few bars in memory over everything the store had kept.
+  let early: Array<() => void> | null = [];
   void persistGet<unknown>("chordOverrides").then((stored) => {
+    const changes = early ?? [];
+    early = null;
     // Checked, not trusted (`usableChordOverrides`): a degree that is not one
     // of the seven reaches the ribbon as a chord with no name to draw.
-    // Anything set before the store answered wins, the way `history` does it:
-    // the player's most recent word is the one to keep.
-    const saved = usableChordOverrides(stored);
-    const merged: Overrides = { ...saved };
-    for (const [id, live] of Object.entries(byLesson.value)) {
-      merged[id] = { ...(saved[id] ?? {}), ...live };
-    }
-    byLesson.value = merged;
+    byLesson.value = usableChordOverrides(stored);
+    for (const again of changes) again();
+    if (changes.length) void save();
   });
+
+  /** Make a change now, and save it — or keep it to make again, as above. */
+  function change(make: () => void): void {
+    make();
+    if (early) early.push(make);
+    else void save();
+  }
 
   /** Every bar of a lesson named by hand, by bar. Empty where all are derived. */
   function forLesson(lessonId: string): Readonly<Record<number, number>> {
@@ -49,23 +61,26 @@ export const useChords = defineStore("chords", () => {
 
   /** Name a bar, or pass null to hand it back to the derivation. */
   function setOverride(lessonId: string, bar: number, degree: number | null): void {
-    const forThis = { ...(byLesson.value[lessonId] ?? {}) };
-    if (degree === null) delete forThis[bar];
-    else forThis[bar] = degree;
-    const next = { ...byLesson.value };
-    // An empty map is the same as no map, and leaving one behind would grow
-    // the store with rows that say nothing.
-    if (Object.keys(forThis).length === 0) delete next[lessonId];
-    else next[lessonId] = forThis;
-    byLesson.value = next;
-    void persistSet("chordOverrides", byLesson.value);
+    change(() => {
+      const forThis = { ...(byLesson.value[lessonId] ?? {}) };
+      if (degree === null) delete forThis[bar];
+      else forThis[bar] = degree;
+      const next = { ...byLesson.value };
+      // An empty map is the same as no map, and leaving one behind would grow
+      // the store with rows that say nothing.
+      if (Object.keys(forThis).length === 0) delete next[lessonId];
+      else next[lessonId] = forThis;
+      byLesson.value = next;
+    });
   }
 
   /** Drop a lesson's named chords: it was deleted (handoff 16a). */
   function forget(lessonId: string): void {
-    if (!(lessonId in byLesson.value)) return;
-    byLesson.value = withoutLesson(byLesson.value, lessonId);
-    void persistSet("chordOverrides", byLesson.value);
+    // Nothing to drop and the store has answered: nothing to save either.
+    if (!early && !(lessonId in byLesson.value)) return;
+    change(() => {
+      byLesson.value = withoutLesson(byLesson.value, lessonId);
+    });
   }
 
   return { byLesson, forLesson, setOverride, forget };

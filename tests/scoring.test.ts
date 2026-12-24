@@ -14,7 +14,7 @@ import {
   type LaneStat,
   type TargetNote,
 } from "../src/engine/scoring";
-import { TIMING_WINDOWS } from "../src/engine/types";
+import { TIMING_WINDOWS, WRONG_GRACE } from "../src/engine/types";
 import { noteToPad } from "../src/engine/gm";
 import { Transport } from "../src/engine/transport";
 import type { Lesson } from "../src/engine/types";
@@ -705,5 +705,95 @@ describe("a note ends with its pattern", () => {
       // half a beat of room: written as a quaver, and no longer a hold
       [72, 0.5, 0],
     ]);
+  });
+});
+
+describe("overlapping hand targets", () => {
+  const target = { beat: 0, lane: 60, duration: 2, written: 2, hand: "R" as const };
+  const targets = [{ ...target, accompaniment: true }, target];
+
+  it("prefers a scorable note and then accompaniment over wrong-note grace", () => {
+    const scorer = new Scorer(targets);
+    scorer.spawnLoop(0, (_, beat) => beat);
+    expect(scorer.hit(60, 0).kind).toBe("hit");
+    expect(scorer.hit(60, 0.01).kind).toBe("along");
+    expect(scorer.wrongCount).toBe(0);
+  });
+
+  it("builds identical raw instances in a preview and at the start of a run", () => {
+    const scorer = new Scorer(targets);
+    scorer.spawnLoop(0, (_, beat) => 1 + beat / 2);
+    expect(scorer.instances).toEqual(previewInstances(targets, 4, 1, 0.5, 1, 4));
+  });
+
+  it("takes a strike exactly at the edge of the grace as playing along, and one past it as wrong", () => {
+    const alone = [{ ...target, accompaniment: true }];
+    const scorer = new Scorer(alone);
+    scorer.spawnLoop(0, (_, beat) => beat);
+    expect(scorer.hit(60, WRONG_GRACE).kind).toBe("along");
+    expect(scorer.hit(60, -WRONG_GRACE).kind).toBe("along");
+    expect(scorer.hit(60, WRONG_GRACE + 0.001).kind).toBe("wrong");
+    expect(scorer.wrongCount).toBe(1);
+  });
+});
+
+describe("a note instance, written out", () => {
+  // The same note on the two clocks it is ever put on: a run's, through
+  // `spawnLoop`, and the parked preview's. Written out in full, so a field
+  // that went missing from one of them, or took the other's value, shows.
+  const targets = [
+    { beat: 0, lane: 48, duration: 0, written: 0.5, hand: "L" as const },
+    { beat: 1.5, lane: 64, duration: 2, written: 2.5 },
+    { beat: 3, lane: 67, duration: 0, written: 0.25, hand: "R" as const, accompaniment: true },
+  ];
+  const blank = { resolved: false, rating: null, heldFrom: null, releasedAt: null, hold: null };
+
+  it("is spawned for a run's second pass with its own times and nothing played", () => {
+    const scorer = new Scorer(targets);
+    // Half a second a beat, four beats a pass, the run starting at 10s.
+    scorer.spawnLoop(1, (loop, beat) => 10 + (loop * 4 + beat) * 0.5);
+    expect(scorer.instances).toEqual([
+      {
+        id: "1:0", index: 0, lane: 48, beat: 0, loopIndex: 1, time: 12,
+        accompaniment: false, hand: "L", duration: 0, endTime: 12, ...blank,
+      },
+      {
+        id: "1:1", index: 1, lane: 64, beat: 1.5, loopIndex: 1, time: 12.75,
+        accompaniment: false, duration: 2, endTime: 13.75, ...blank,
+      },
+      {
+        id: "1:2", index: 2, lane: 67, beat: 3, loopIndex: 1, time: 13.5,
+        accompaniment: true, hand: "R", duration: 0, endTime: 13.5, ...blank,
+      },
+    ]);
+    // No hand is no key at all, not a key holding nothing.
+    expect("hand" in scorer.instances[1]).toBe(false);
+  });
+
+  it("is previewed on the parked lane's clock, pass after pass, as far as the lane reaches", () => {
+    const preview = previewInstances(targets, 4, 2, 0.5, 10, 6);
+    expect(preview).toEqual([
+      {
+        id: "0:0", index: 0, lane: 48, beat: 0, loopIndex: 0, time: 10,
+        accompaniment: false, hand: "L", duration: 0, endTime: 10, ...blank,
+      },
+      {
+        id: "0:1", index: 1, lane: 64, beat: 1.5, loopIndex: 0, time: 10.75,
+        accompaniment: false, duration: 2, endTime: 11.75, ...blank,
+      },
+      {
+        id: "0:2", index: 2, lane: 67, beat: 3, loopIndex: 0, time: 11.5,
+        accompaniment: true, hand: "R", duration: 0, endTime: 11.5, ...blank,
+      },
+      {
+        id: "1:0", index: 0, lane: 48, beat: 0, loopIndex: 1, time: 12,
+        accompaniment: false, hand: "L", duration: 0, endTime: 12, ...blank,
+      },
+      {
+        id: "1:1", index: 1, lane: 64, beat: 1.5, loopIndex: 1, time: 12.75,
+        accompaniment: false, duration: 2, endTime: 13.75, ...blank,
+      },
+    ]);
+    expect("hand" in preview[1]).toBe(false);
   });
 });

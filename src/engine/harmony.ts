@@ -232,24 +232,41 @@ export function chordsForLoop(
   // One pickup note was enough to call that bar `IV` instead of `vi`.
   const barOf = (beat: number) => Math.floor((beat + BEAT_TOLERANCE) / bpb);
 
+  const groups = new Map<number, (typeof notes)[number][]>();
+  for (const note of notes) {
+    const i = barOf(note.beat);
+    const group = groups.get(i);
+    if (group) group.push(note);
+    else groups.set(i, [note]);
+  }
+  const degrees = [1, 2, 3, 4, 5, 6, 7];
+  const triads = degrees.map((d) => chordTones(d, fifths).slice(0, 3));
   for (let bar = 0; bar < n; bar++) {
-    const inBar = notes.filter((x) => barOf(x.beat) === bar);
-    if (inBar.length === 0) {
+    const inBar = groups.get(bar);
+    if (!inBar) {
       out.push(null);
       continue;
     }
-    const lowest = Math.min(...inBar.map((x) => x.lane));
-    const highest = Math.max(...inBar.map((x) => x.lane));
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (const { lane } of inBar) {
+      lowest = Math.min(lowest, lane);
+      highest = Math.max(highest, lane);
+    }
     const bass = ((lowest % 12) + 12) % 12;
-    const weighted = inBar.map((x) => ({
-      pitch: x.lane,
-      pc: ((x.lane % 12) + 12) % 12,
-      w: weightOf(x.beat, x.duration ?? 0, bpb),
-    }));
-    const total = weighted.reduce((n, x) => n + x.w, 0);
+    let total = 0;
+    const weights = new Float64Array(12);
+    const bassWeights = new Float64Array(12);
+    const weighted = inBar.map((x) => {
+      const pc = ((x.lane % 12) + 12) % 12;
+      const w = weightOf(x.beat, x.duration ?? 0, bpb);
+      total += w;
+      weights[pc] += w;
+      if (x.lane <= lowest + BASS_BAND) bassWeights[pc] += w;
+      return { pc, w };
+    });
     /** How much of the bar a given pitch class accounts for. */
-    const weightOfPc = (pc: number) =>
-      weighted.reduce((n, x) => n + (x.pc === pc ? x.w : 0), 0);
+    const weightOfPc = (pc: number) => weights[pc];
 
     // A bar with two registers has a bass line, and a bass line states the
     // root. Its weight votes a second time for the triad rooted on it —
@@ -257,13 +274,7 @@ export function chordsForLoop(
     // passing through votes barely at all. A single-register bar gets no vote:
     // a melody's lowest note is just its lowest note.
     const hasBass = highest - lowest >= BASS_SPAN;
-    const bassWeightOfPc = (pc: number) =>
-      hasBass
-        ? weighted.reduce(
-            (n, x) => n + (x.pc === pc && x.pitch <= lowest + BASS_BAND ? x.w : 0),
-            0,
-          )
-        : 0;
+    const bassWeightOfPc = (pc: number) => (hasBass ? bassWeights[pc] : 0);
 
     // A chord is identified by its root, so a bar that never sounds one is not
     // evidence for that chord. This is the guard the prior needs: without it a
@@ -271,15 +282,13 @@ export function chordsForLoop(
     // prior alone, having no E anywhere in it. If no candidate's root sounds —
     // a bar of one chromatic note — every one stays in play, because a bar
     // with notes always gets an answer.
-    const rooted = [1, 2, 3, 4, 5, 6, 7].filter(
-      (d) => weightOfPc(toneAt(d, 0, fifths)) > 0,
-    );
-    const candidates = rooted.length > 0 ? rooted : [1, 2, 3, 4, 5, 6, 7];
+    const rooted = degrees.filter((d) => weightOfPc(triads[d - 1][0]) > 0);
+    const candidates = rooted.length ? rooted : degrees;
 
     let bestDegree = candidates[0];
     let best = { score: -Infinity, root: -1, bass: false };
     for (const degree of candidates) {
-      const tones = chordTones(degree, fifths).slice(0, 3);
+      const tones = triads[degree - 1];
       let score = 0;
       for (const x of weighted) score += tones.includes(x.pc) ? x.w : -x.w;
       score += bassWeightOfPc(tones[0]);

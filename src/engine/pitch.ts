@@ -61,3 +61,21 @@ export function normalizeRange(low: number, high: number): [number, number] {
   while (!isWhiteKey(hi)) hi++;
   return [lo, hi];
 }
+
+/**
+ * The lowest and highest pitch among `notes`, in one pass. Written as a loop
+ * and not as `Math.min(...pitches)`: a spread hands every note over as an
+ * argument, and an import long enough runs out of stack doing it.
+ *
+ * Ask it of a list with notes in it. An empty one has no lowest note, and
+ * says so with `Infinity` and `-Infinity` rather than with a pitch.
+ */
+export function pitchBounds(notes: readonly { pitch: number }[]): { low: number; high: number } {
+  let low = Infinity;
+  let high = -Infinity;
+  for (const { pitch } of notes) {
+    low = Math.min(low, pitch);
+    high = Math.max(high, pitch);
+  }
+  return { low, high };
+}

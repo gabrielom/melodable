@@ -16,7 +16,7 @@ import { PASS_PERCENT } from "@/engine/course";
 import type { StepCard } from "@/components/steps";
 
 const props = defineProps<{
-  /** `STEPS` for a song file's own named steps, `PARTS` for a song combined by hand. */
+  /** `STEPS` for a song file's own named steps, `PARTS` for a song whose file names none. */
   label: string;
   /** Parts passed, of how many. */
   passed: number;

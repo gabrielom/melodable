@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref, watch } from "vue";
+import { reactive, ref, watch } from "vue";
 import type { Theme } from "@/engine/theme";
 import { clampLatency } from "@/engine/calibration";
 import { authoredKey } from "@/engine/lesson-edit";
@@ -230,8 +230,36 @@ export const useSettings = defineStore("settings", () => {
   /** True once persisted values have been loaded (or confirmed absent). */
   const hydrated = ref(false);
 
-  // Hydrate from the Tauri store (no-op / undefined in the browser).
+  // Every setting, by the name it is saved under. One list for the three
+  // things that go over all of them: what the store hands out, what is
+  // watched for a change, and what a save writes.
+  const fields = {
+    theme,
+    volNotes,
+    volGuide,
+    volMetronome,
+    soundOutput,
+    monitorOpen,
+    padLayout,
+    laneOrientation,
+    laneMode,
+    pageSpacing,
+    colourMode,
+    noteLabel,
+    keyOverride,
+    latencyMs,
+    midiDevice,
+  };
+  const state = reactive(fields);
+  const defaults = { ...state };
+
+  // Hydrate from the Tauri store (no-op / undefined in the browser). A
+  // setting changed before the store answered is the player's newer word:
+  // it is put back over what was saved, and saved with it.
   void persistGet<SettingsSnapshot>("settings").then((saved) => {
+    const early = Object.entries(state).filter(
+      ([key, value]) => defaults[key as keyof typeof defaults] !== value,
+    );
     if (saved) {
       if (saved.theme === "dark" || saved.theme === "light") theme.value = saved.theme;
       // A store written before the split has one level; seed all three from
@@ -282,67 +310,19 @@ export const useSettings = defineStore("settings", () => {
       if (typeof saved.latencyMs === "number") latencyMs.value = clampLatency(saved.latencyMs);
       if (typeof saved.midiDevice === "string" || saved.midiDevice === null) midiDevice.value = saved.midiDevice;
     }
+    Object.assign(state, Object.fromEntries(early));
     hydrated.value = true;
+    // Saved here and not left to the watcher below: where the early choice
+    // is all there is (a first launch), putting it back changes nothing, and
+    // a watcher that sees no change saves nothing.
+    if (early.length > 0) void persistSet("settings", { ...state } satisfies SettingsSnapshot);
   });
 
   // Persist on change. Guarded so the async hydrate above doesn't get
   // clobbered by an initial write before it lands.
-  watch(
-    [
-      theme,
-      volNotes,
-      volGuide,
-      volMetronome,
-      soundOutput,
-      monitorOpen,
-      padLayout,
-      laneOrientation,
-      laneMode,
-      pageSpacing,
-      colourMode,
-      noteLabel,
-      keyOverride,
-      latencyMs,
-      midiDevice,
-    ],
-    () => {
-      if (!hydrated.value) return;
-      void persistSet("settings", {
-        theme: theme.value,
-        volNotes: volNotes.value,
-        volGuide: volGuide.value,
-        volMetronome: volMetronome.value,
-        soundOutput: soundOutput.value,
-        monitorOpen: monitorOpen.value,
-        padLayout: padLayout.value,
-        laneOrientation: laneOrientation.value,
-        laneMode: laneMode.value,
-        pageSpacing: pageSpacing.value,
-        colourMode: colourMode.value,
-        noteLabel: noteLabel.value,
-        keyOverride: keyOverride.value,
-        latencyMs: latencyMs.value,
-        midiDevice: midiDevice.value,
-      } satisfies SettingsSnapshot);
-    },
-  );
+  watch(state, () => {
+    if (hydrated.value) void persistSet("settings", { ...state } satisfies SettingsSnapshot);
+  });
 
-  return {
-    theme,
-    volNotes,
-    volGuide,
-    volMetronome,
-    soundOutput,
-    monitorOpen,
-    padLayout,
-    laneOrientation,
-    laneMode,
-    pageSpacing,
-    colourMode,
-    noteLabel,
-    keyOverride,
-    latencyMs,
-    midiDevice,
-    hydrated,
-  };
+  return { ...fields, hydrated };
 });

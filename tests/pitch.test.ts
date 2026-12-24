@@ -5,6 +5,7 @@ import {
   noteName,
   countWhiteKeys,
   normalizeRange,
+  pitchBounds,
 } from "../src/engine/pitch";
 import {
   noteToPad,
@@ -65,6 +66,19 @@ describe("piano key geometry", () => {
 
   it("snaps ranges out to white keys", () => {
     expect(normalizeRange(61, 70)).toEqual([60, 71]);
+  });
+
+  it("finds the lowest and highest note of a part, wherever they stand in it", () => {
+    const part = [64, 48, 72, 60, 55].map((pitch) => ({ pitch }));
+    expect(pitchBounds(part)).toEqual({ low: 48, high: 72 });
+    expect(pitchBounds([{ pitch: 61 }])).toEqual({ low: 61, high: 61 });
+  });
+
+  it("takes a part longer than a spread of arguments could hand over", () => {
+    // `Math.min(...pitches)` passes every note as an argument and runs out of
+    // stack on a list this long; the bounds are read in a loop instead.
+    const long = Array.from({ length: 200_000 }, (_, i) => ({ pitch: 36 + (i % 49) }));
+    expect(pitchBounds(long)).toEqual({ low: 36, high: 84 });
   });
 });
 

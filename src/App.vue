@@ -8,7 +8,7 @@
  * route through the same scorer; hardware hits are graded at their midir
  * timestamp mapped onto the audio clock, never at handler time.
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { useSettings, type LaneMode, type PadLayout, type Spacing } from "@/stores/settings";
 import { useLessons } from "@/stores/lessons";
 import { useMidi } from "@/composables/useMidi";
@@ -42,7 +42,7 @@ import { barsWords, cardIndex, learnAside, playedWords, stepCards } from "@/comp
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
 import { linkTip } from "@/engine/link-status";
 import { EdgeWatcher } from "@/engine/edge-gesture";
-import { isTauri } from "@/composables/useMidi";
+import { isTauri } from "@/composables/tauri";
 import { otherKind, type LogRow } from "@/components/midi-log";
 import PianoKeyboard from "@/views/piano/PianoKeyboard.vue";
 import BarTooltip from "@/components/BarTooltip.vue";
@@ -86,7 +86,7 @@ const songNow = computed(() => {
 });
 /** Every step a card, in the order the song is learned. */
 const cards = computed(() =>
-  songNow.value ? stepCards(songNow.value, (id) => lessons.lessons.find((l) => l.id === id)) : [],
+  songNow.value ? stepCards(songNow.value, lessons.byId) : [],
 );
 /** The card of the step on screen. */
 const selectedCard = computed(() => cardIndex(cards.value, lessons.current.id, lessons.hand));
@@ -132,10 +132,6 @@ function openSong(courseId: string) {
  */
 const editing = ref(false);
 
-function editLesson(lessonId: string, edit: LessonEdit) {
-  lessons.editLesson(lessonId, edit);
-}
-
 /**
  * Delete an imported clip (handoff 16a), held for a second on its card in
  * edit mode. Only an import (`isDeletable`, which the lessons store asks).
@@ -167,7 +163,7 @@ function editSong(courseId: string, edit: LessonEdit) {
     const shared: LessonEdit = {};
     if (edit.bpm !== undefined) shared.bpm = edit.bpm;
     if (edit.key !== undefined) shared.key = edit.key;
-    for (const id of c.lessonIds) lessons.editLesson(id, shared);
+    lessons.editLessons(c.lessonIds, shared);
   }
 }
 
@@ -216,20 +212,25 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const importOpen = ref(false);
 const importFileName = ref("");
 const importError = ref<string | null>(null);
-const importParsed = ref<ParsedMidi | null>(null);
-const importInstrument = ref<InstrumentType>("pads");
+// Shallow: the parsed file is read and never changed, and a clip is thousands
+// of notes that would each be wrapped to no purpose.
+const importParsed = shallowRef<ParsedMidi | null>(null);
+/** The instrument picked in the dialog; none until then, and the clip's own is read. */
+const importInstrument = ref<InstrumentType>();
 /** Reassignments made in the dialog's mapping table, by source pitch. */
 const importPadOverrides = ref<Record<number, number>>({});
 
 const importResult = computed(() => {
   if (!importParsed.value) return null;
   try {
-    return midiToLesson(importParsed.value, importFileName.value, {
+    const result = midiToLesson(importParsed.value, importFileName.value, {
       instrument: importInstrument.value,
       padOverrides: importPadOverrides.value,
     });
-  } catch {
-    return null;
+    return { ...result, error: null };
+  } catch (err) {
+    // A file that parses and cannot be a lesson (it has no notes) says why.
+    return { lesson: null, analysis: null, error: err instanceof Error ? err.message : String(err) };
   }
 });
 const importAnalysis = computed(() => importResult.value?.analysis ?? null);
@@ -249,10 +250,10 @@ async function onImportFile(e: Event) {
   importParsed.value = null;
   importPadOverrides.value = {};
   try {
-    const parsed = parseMidiFile(await file.arrayBuffer());
-    // Seed the instrument toggle from auto-detection; the user can override.
-    importInstrument.value = midiToLesson(parsed, file.name).analysis.instrument;
-    importParsed.value = parsed;
+    // No instrument picked yet: the toggle shows the one read off the clip
+    // (`analysis.instrument`) until the user overrides it.
+    importInstrument.value = undefined;
+    importParsed.value = parseMidiFile(await file.arrayBuffer());
   } catch (err) {
     importError.value = err instanceof Error ? err.message : String(err);
   }
@@ -261,7 +262,7 @@ async function onImportFile(e: Event) {
 
 function confirmImport(payload: { name: string; bpm: number }) {
   const built = importResult.value;
-  if (built) lessons.addLesson({ ...built.lesson, name: payload.name, bpm: payload.bpm });
+  if (built?.lesson) lessons.addLesson({ ...built.lesson, name: payload.name, bpm: payload.bpm });
   closeImport();
 }
 
@@ -272,8 +273,6 @@ function closeImport() {
   importPadOverrides.value = {};
 }
 
-const audioReady = ref(false);
-const activePads = ref<Map<number, number>>(new Map());
 const activeNotes = ref<Map<number, number>>(new Map());
 const log = ref<LogRow[]>([]);
 
@@ -524,11 +523,17 @@ const MAX_LOG = 60;
 
 // ---------------------------------------------------------------- audio init
 
-/** Browsers require a gesture before audio can start. */
+/**
+ * Browsers require a gesture before audio can start. Asked of the engine
+ * each time, and not remembered here: audio that has stopped running since
+ * (the system can suspend it) is started again by the next strike or Start.
+ * A flag set on the first start never asked again, and the audio clock, and
+ * with it the run, stood still until the app was reloaded. A strike waits
+ * for the audio: sent on at once, it would be graded against a clock that
+ * is not moving.
+ */
 async function ensureAudio() {
-  if (audioReady.value) return;
-  await audio.init();
-  audioReady.value = audio.ready;
+  if (!audio.ready) await audio.init();
 }
 
 async function onPlay() {
@@ -582,8 +587,9 @@ const stripX = (e: PointerEvent) =>
 function onStripDown(e: PointerEvent) {
   if (!loopOn.value || !region.value) return;
   const el = e.currentTarget as HTMLCanvasElement;
-  const grab = stripGrabAt(stripX(e));
-  const bar = stripBarAtPoint(stripX(e));
+  const x = stripX(e);
+  const grab = stripGrabAt(x);
+  const bar = stripBarAtPoint(x);
   if (!grab || bar === null) return;
   e.preventDefault();
   el.setPointerCapture(e.pointerId);
@@ -812,19 +818,8 @@ function pushNotice(text: string, source: LogRow["source"] = "daw") {
 
 // ----------------------------------------------------------------- triggers
 
-function flashPad(index: number, velocity: number) {
-  const next = new Map(activePads.value);
-  next.set(index, velocity);
-  activePads.value = next;
-  window.setTimeout(() => {
-    const m = new Map(activePads.value);
-    m.delete(index);
-    activePads.value = m;
-  }, 110);
-}
-
 /**
- * A pad strike from any source: sound + flash, then the scorer grades it.
+ * A pad strike from any source: sound, then the scorer grades it.
  * `hitTime` is the audio-clock hit time; omitted for mouse/keyboard, where
  * "now" is the best estimate we have.
  *
@@ -843,7 +838,6 @@ async function triggerPad(
   if (settings.soundOutput === "internal") {
     audio.playDrum(pad.type, undefined, Math.max(0.25, velocity / 127));
   }
-  flashPad(index, velocity);
   if (source !== "hardware") pushLog("noteon", pad.outNote, velocity, 9, source);
   strike(index, hitTime);
 }
@@ -860,9 +854,7 @@ async function noteOn(
   source: LogRow["source"] = "click",
   hitTime?: number,
 ) {
-  const next = new Map(activeNotes.value);
-  next.set(midi, velocity);
-  activeNotes.value = next;
+  activeNotes.value.set(midi, velocity);
   if (source !== "hardware") pushLog("noteon", midi, velocity, 0, source);
   await ensureAudio();
   if (settings.soundOutput === "internal") {
@@ -886,10 +878,7 @@ function noteOff(midi: number, releaseTime?: number) {
   // The same pitch→lane mapping the strike used, so a hold closes on the lane
   // it was opened on rather than on the raw pitch.
   release(instrument.value === "pads" ? padLaneOf(midi) : midi, releaseTime);
-  if (!activeNotes.value.has(midi)) return;
-  const next = new Map(activeNotes.value);
-  next.delete(midi);
-  activeNotes.value = next;
+  activeNotes.value.delete(midi);
 }
 
 // -------------------------------------------------------------- MIDI bridge
@@ -913,7 +902,7 @@ function onMidiMessage(m: MidiMessage) {
   if (m.kind === "noteon") {
     const hitTime = hardwareHitTime(m.timestampMicros);
     const pad = noteToPad(m.note);
-    // Drum notes light the grid; everything else is treated as pitched.
+    // A note a pad answers to is that pad; everything else is pitched.
     if (pad !== null && instrument.value === "pads") {
       void triggerPad(pad, m.velocity, "hardware", hitTime);
     } else {
@@ -1425,11 +1414,10 @@ function setMode(m: InstrumentType) {
   if (idx >= 0) lessons.selectIndex(idx);
 }
 
-// Nothing stays lit across a change of instrument: a pad's light means nothing
-// on a keyboard.
+// Nothing stays lit across a change of instrument: a key held on one means
+// nothing on the other.
 watch(instrument, () => {
-  activePads.value = new Map();
-  activeNotes.value = new Map();
+  activeNotes.value.clear();
 });
 
 /**
@@ -1443,28 +1431,25 @@ const MIXER: ReadonlyArray<{ bus: Bus; key: "volNotes" | "volGuide" | "volMetron
 ];
 
 function setBusVolume(row: (typeof MIXER)[number], e: Event) {
-  const v = Number((e.target as HTMLInputElement).value) / 100;
-  settings[row.key] = v;
-  audio.setBusVolume(row.bus, v);
+  settings[row.key] = Number((e.target as HTMLInputElement).value) / 100;
 }
 
 /** The icon reads the loudest fader, and shows muted only when all are down. */
 const loudestBus = computed(() =>
-  Math.max(settings.volNotes, settings.volGuide, settings.volMetronome),
+  Math.max(...MIXER.map(({ key }) => settings[key])),
 );
 
 // Push the stored levels into the engine — before `init` they are held and
-// applied when the context opens, so hydration order does not matter.
-watch(
-  () => [settings.volNotes, settings.volGuide, settings.volMetronome] as const,
-  ([n, g, m]) => {
-    audio.setBusVolume("notes", n);
-    audio.setBusVolume("guide", g);
-    audio.setBusVolume("metronome", m);
-  },
-  { immediate: true },
-);
-
+// applied when the context opens, so hydration order does not matter. A fader
+// only sets its setting; this is what tells the engine, for a level moved by
+// hand and one read back from the store alike.
+for (const { key, bus } of MIXER) {
+  watch(
+    () => settings[key],
+    (volume) => audio.setBusVolume(bus, volume),
+    { immediate: true },
+  );
+}
 </script>
 
 <template>
@@ -2106,7 +2091,7 @@ watch(
         :editing="editing"
         @open="openLesson"
         @open-song="openSong"
-        @edit-lesson="editLesson"
+        @edit-lesson="lessons.editLesson"
         @edit-song="editSong"
         @delete="deleteLesson"
         @done="editing = false"
@@ -2330,8 +2315,8 @@ watch(
       v-if="importOpen"
       :file-name="importFileName"
       :analysis="importAnalysis"
-      :error="importError"
-      :instrument="importInstrument"
+      :error="importError ?? importResult?.error ?? null"
+      :instrument="importInstrument ?? importAnalysis?.instrument ?? 'pads'"
       @instrument="(i: InstrumentType) => (importInstrument = i)"
       @remap="(m) => (importPadOverrides = { ...importPadOverrides, [m.pitch]: m.pad })"
       @confirm="confirmImport"
@@ -2795,47 +2780,11 @@ watch(
 
 .mon.on { background: var(--mon-tab); color: var(--mon-icon); }
 
-/* Dropdown — one surface, hairline outline, anchored under its control. */
-.menu {
-  position: absolute;
-  top: 25px;
-  left: 0;
-  z-index: 40;
-  width: 200px;
-  padding: 4px;
-  border-radius: var(--r-field);
-  background: var(--gutter);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 12px 30px #00000055;
-}
+/* Dropdown — anchored under its control. The surface and its rows are in
+   `styles.css`, shared with the device and key menus. */
+.menu { position: absolute; top: 25px; left: 0; }
 /* An open panel hangs below the bar and over the lane canvas. */
 .bar.menu-open { z-index: 30; }
-.menu-head {
-  padding: 6px 8px 5px;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  color: var(--txt3);
-}
-.menu-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--r-item);
-  background: none;
-  color: var(--txt2);
-  font-family: var(--sans);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.menu-row:hover { background: var(--hover); }
-.menu-row.on { background: var(--active); color: var(--active-txt); }
-.menu-row.on .tick { color: var(--active-txt); }
-.menu-row .tick { width: 10px; flex: none; font-size: 8px; font-style: normal; color: var(--head); }
 .menu-row b { font-weight: 500; }
 .menu-row em { font-style: normal; color: var(--txt3); margin-left: 6px; font-size: 11.5px; }
 /* A row's trailing value — the key a choice spells, the chord a bar gets.
