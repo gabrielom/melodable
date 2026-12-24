@@ -51,45 +51,13 @@ const marks = (f: number) => (f === 0 ? "—" : `${Math.abs(f)} ${f > 0 ? "♯" 
 </template>
 
 <style scoped>
-/* The dropdowns' one surface, hairline outline — the same as every menu the
-   bar opens. */
+/* The surface and its rows are every menu's (`styles.css`). Fifteen
+   signatures and `AUTO` is a long list to hang off a 34px bar, so it
+   scrolls. */
 .menu {
-  z-index: 40;
-  /* The bar's own menu width. Fifteen signatures and `AUTO` is a long list to
-     hang off a 34px bar, so it scrolls. */
-  width: 200px;
   max-height: 268px;
   overflow-y: auto;
-  padding: 4px;
-  border-radius: var(--r-field);
-  background: var(--gutter);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 12px 30px #00000055;
 }
-.menu-head {
-  padding: 6px 8px 5px;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  color: var(--txt3);
-}
-.menu-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--r-item);
-  background: none;
-  color: var(--txt2);
-  font-family: var(--sans);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.menu-row:hover { background: var(--hover); }
-.menu-row.on { background: var(--active); color: var(--active-txt); }
 /* The key a choice spells, pushed right and set in mono so the column reads
    down the list. */
 .menu-row i {

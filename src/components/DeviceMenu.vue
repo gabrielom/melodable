@@ -84,7 +84,7 @@ onUnmounted(() => {
     </button>
 
     <div v-if="open" class="menu" role="menu" data-tauri-drag-region="false">
-      <div class="mhead">
+      <div class="menu-head">
         <span>MIDI INPUT</span>
         <button class="rescan" :disabled="busy" @click="emit('refresh')">
           {{ busy ? "scanning…" : "rescan" }}
@@ -103,7 +103,7 @@ onUnmounted(() => {
       <button
         v-for="(p, i) in ports"
         :key="i"
-        class="item"
+        class="menu-row"
         :class="{ on: i === connectedIndex }"
         role="menuitem"
         @click="pick(i)"
@@ -114,7 +114,7 @@ onUnmounted(() => {
 
       <button
         v-if="connectedIndex !== null"
-        class="item disconnect"
+        class="menu-row disconnect"
         @click="emit('disconnect'); emit('close')"
       >
         <i class="tick" /><span>Disconnect</span>
@@ -206,29 +206,19 @@ onUnmounted(() => {
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chev { flex: none; font-size: 6.5px; color: var(--txt3); }
 
-/* Menu — one surface, hairline outline, 12.5px sans rows. */
+/* The surface and its rows are every menu's (`styles.css`); this one hangs
+   from its right edge and is wider, for a port's name. */
 .menu {
   position: absolute;
   top: 25px;
   right: 0;
-  z-index: 40;
   width: 258px;
-  padding: 4px;
-  border-radius: var(--r-field);
-  background: var(--gutter);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 12px 30px #00000055;
 }
 
-.mhead {
+.menu-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 8px 5px;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  color: var(--txt3);
 }
 .rescan {
   border: none;
@@ -250,25 +240,6 @@ onUnmounted(() => {
 }
 .err { color: var(--stop); }
 
-.item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--r-item);
-  background: none;
-  color: var(--txt2);
-  font-family: var(--sans);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.item:hover { background: var(--hover); }
-.item.on { background: var(--active); color: var(--active-txt); }
-.item.on .tick { color: var(--active-txt); }
-.tick { width: 10px; flex: none; font-size: 8px; font-style: normal; color: var(--head); }
 .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .disconnect { color: var(--stop); }
 </style>

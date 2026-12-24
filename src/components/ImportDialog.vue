@@ -7,14 +7,14 @@
  * An error prop puts the dialog into a failure state (unreadable/empty file)
  * with just a Close action.
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, ref } from "vue";
 import type { MidiAnalysis } from "@/engine/midi-file";
 import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
 import type { InstrumentType } from "@/engine/types";
 import { tempoFromText } from "@/engine/lesson-edit";
 import { PADS } from "@/engine/gm";
 import { noteName } from "@/engine/pitch";
-import { useFocusOnOpen, useFocusTrap } from "@/composables/useFocusTrap";
+import ModalDialog from "./ModalDialog.vue";
 
 const props = defineProps<{
   fileName: string;
@@ -73,201 +73,114 @@ function confirm() {
     bpm: tempoFromText(String(bpm.value)) ?? props.analysis.bpm,
   });
 }
-
-function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    e.preventDefault();
-    emit("close");
-  }
-}
-/**
- * Focus starts on the panel and comes back to whatever opened the dialog
- * (M7's focus pass). `aria-modal` marks the page behind inert for a screen
- * reader but does nothing to the Tab key, so the trap does that part.
- */
-const panel = ref<HTMLElement | null>(null);
-
-useFocusTrap(panel);
-useFocusOnOpen(() => panel.value);
-
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="backdrop" @click.self="emit('close')">
-      <div
-        ref="panel"
-        class="panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Import MIDI clip"
-        tabindex="-1"
-      >
-        <header class="head">
-          <div class="kicker">IMPORT MIDI CLIP</div>
-          <button class="close" aria-label="Close" @click="emit('close')">✕</button>
-        </header>
-
-        <!-- error state -->
-        <div v-if="error" class="err">
-          <div class="err-title">Couldn't read that clip</div>
-          <div class="err-msg">{{ error }}</div>
-          <div class="err-hint">
-            In Ableton, drag a MIDI clip to the desktop or right-click → Export MIDI Clip, then pick
-            the <code>.mid</code> file.
-          </div>
-        </div>
-
-        <!-- preview -->
-        <div v-else-if="analysis" class="body">
-          <label class="field">
-            <span class="flabel">NAME</span>
-            <input v-model="name" class="input" maxlength="40" />
-          </label>
-
-          <div class="field">
-            <span class="flabel">IMPORT AS</span>
-            <div class="seg">
-              <button
-                class="segbtn"
-                :class="{ on: instrument === 'pads' }"
-                @click="emit('instrument', 'pads')"
-              >
-                Pads
-              </button>
-              <button
-                class="segbtn"
-                :class="{ on: instrument === 'piano' }"
-                @click="emit('instrument', 'piano')"
-              >
-                Piano
-              </button>
-            </div>
-          </div>
-
-          <div class="grid">
-            <label class="field">
-              <span class="flabel">TEMPO</span>
-              <div class="bpmrow">
-                <input v-model="bpm" class="input bpm" type="number" :min="TEMPO_MIN" :max="TEMPO_MAX" />
-                <span class="unit">BPM</span>
-              </div>
-            </label>
-            <div class="field">
-              <span class="flabel">LENGTH</span>
-              <div class="stat">{{ analysis.bars }} bar{{ analysis.bars === 1 ? "" : "s" }} · {{ analysis.beatsPerBar }}/4</div>
-            </div>
-            <div class="field">
-              <span class="flabel">HITS</span>
-              <div class="stat">{{ analysis.noteCount }}</div>
-            </div>
-          </div>
-
-          <!--
-            Where each source note landed. The GM map gets it right for a
-            standard kit; anything else this is how you fix, without going back
-            to the DAW.
-          -->
-          <div v-if="instrument === 'pads' && analysis.mapping.length" class="field">
-            <span class="flabel">NOTE MAPPING</span>
-            <div class="map">
-              <div class="maprow maphead">
-                <span>NOTE</span><span>NAME</span><span>PAD</span><span class="r">HITS</span>
-              </div>
-              <div v-for="m in analysis.mapping" :key="m.pitch" class="maprow">
-                <span class="num">{{ m.pitch }}</span>
-                <span class="dim">{{ noteName(m.pitch) }}</span>
-                <select
-                  class="padsel"
-                  :value="m.pad"
-                  :aria-label="`Pad for note ${m.pitch}`"
-                  @change="emit('remap', { pitch: m.pitch, pad: Number(($event.target as HTMLSelectElement).value) })"
-                >
-                  <option v-for="o in padOptions" :key="o.index" :value="o.index">
-                    {{ o.name }}
-                  </option>
-                </select>
-                <span class="num r">{{ m.count }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="field">
-            <span class="flabel">{{ instrument === "pads" ? "PADS USED" : "KEYS USED" }}</span>
-            <div class="lanes">{{ analysis.lanes.join(" · ") }}</div>
-          </div>
-
-          <div class="detect" :class="{ warn: mismatch }">
-            <span class="tag">{{ analysis.looksLikeDrums ? "DRUMS" : "MELODIC" }}</span>
-            <span>{{ detectMsg }}</span>
-          </div>
-        </div>
-
-        <footer class="foot">
-          <button class="btn ghost" @click="emit('close')">Cancel</button>
-          <button v-if="analysis" class="btn primary" @click="confirm">
-            Add to library
-          </button>
-        </footer>
+  <ModalDialog title="Import MIDI clip" @close="emit('close')">
+    <!-- error state -->
+    <div v-if="error" class="err">
+      <div class="err-title">Couldn't read that clip</div>
+      <div class="err-msg">{{ error }}</div>
+      <div class="err-hint">
+        In Ableton, drag a MIDI clip to the desktop or right-click → Export MIDI Clip, then pick
+        the <code>.mid</code> file.
       </div>
     </div>
-  </Teleport>
+
+    <!-- preview -->
+    <div v-else-if="analysis" class="body">
+      <label class="field">
+        <span class="flabel">NAME</span>
+        <input v-model="name" class="input" maxlength="40" />
+      </label>
+
+      <div class="field">
+        <span class="flabel">IMPORT AS</span>
+        <div class="seg">
+          <button
+            class="segbtn"
+            :class="{ on: instrument === 'pads' }"
+            @click="emit('instrument', 'pads')"
+          >
+            Pads
+          </button>
+          <button
+            class="segbtn"
+            :class="{ on: instrument === 'piano' }"
+            @click="emit('instrument', 'piano')"
+          >
+            Piano
+          </button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <label class="field">
+          <span class="flabel">TEMPO</span>
+          <div class="bpmrow">
+            <input v-model="bpm" class="input bpm" type="number" :min="TEMPO_MIN" :max="TEMPO_MAX" />
+            <span class="unit">BPM</span>
+          </div>
+        </label>
+        <div class="field">
+          <span class="flabel">LENGTH</span>
+          <div class="stat">{{ analysis.bars }} bar{{ analysis.bars === 1 ? "" : "s" }} · {{ analysis.beatsPerBar }}/4</div>
+        </div>
+        <div class="field">
+          <span class="flabel">HITS</span>
+          <div class="stat">{{ analysis.noteCount }}</div>
+        </div>
+      </div>
+
+      <!--
+        Where each source note landed. The GM map gets it right for a
+        standard kit; anything else this is how you fix, without going back
+        to the DAW.
+      -->
+      <div v-if="instrument === 'pads' && analysis.mapping.length" class="field">
+        <span class="flabel">NOTE MAPPING</span>
+        <div class="map">
+          <div class="maprow maphead">
+            <span>NOTE</span><span>NAME</span><span>PAD</span><span class="r">HITS</span>
+          </div>
+          <div v-for="m in analysis.mapping" :key="m.pitch" class="maprow">
+            <span class="num">{{ m.pitch }}</span>
+            <span class="dim">{{ noteName(m.pitch) }}</span>
+            <select
+              class="padsel"
+              :value="m.pad"
+              :aria-label="`Pad for note ${m.pitch}`"
+              @change="emit('remap', { pitch: m.pitch, pad: Number(($event.target as HTMLSelectElement).value) })"
+            >
+              <option v-for="o in padOptions" :key="o.index" :value="o.index">
+                {{ o.name }}
+              </option>
+            </select>
+            <span class="num r">{{ m.count }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="flabel">{{ instrument === "pads" ? "PADS USED" : "KEYS USED" }}</span>
+        <div class="lanes">{{ analysis.lanes.join(" · ") }}</div>
+      </div>
+
+      <div class="detect" :class="{ warn: mismatch }">
+        <span class="tag">{{ analysis.looksLikeDrums ? "DRUMS" : "MELODIC" }}</span>
+        <span>{{ detectMsg }}</span>
+      </div>
+    </div>
+    <template #actions>
+      <button class="btn ghost" @click="emit('close')">Cancel</button>
+      <button v-if="analysis" class="btn primary" @click="confirm">
+        Add to library
+      </button>
+    </template>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: grid;
-  place-items: center;
-  background: #00000088;
-}
-/* A sheet, like the summary: part of the window rather than a floating card. */
-.panel {
-  width: 460px;
-  max-width: calc(100% - 32px);
-  max-height: calc(100% - 48px);
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--r-field);
-  background: var(--gutter);
-  box-shadow: inset 0 0 0 1px var(--hair), 0 24px 60px #00000066;
-  overflow: hidden;
-}
-
-.panel:focus {
-  outline: none;
-}
-
-.head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 14px;
-  height: 34px;
-  border-bottom: 1px solid var(--hair);
-}
-.kicker {
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  color: var(--head);
-}
-.close {
-  border: none;
-  background: none;
-  padding: 0;
-  color: var(--txt3);
-  font-size: 11px;
-  cursor: pointer;
-}
-.close:hover { color: var(--txt); }
-
 .body {
   flex: 1;
   min-height: 0;
@@ -379,32 +292,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   font-size: 10.5px;
   color: var(--txt2);
 }
-
-.foot {
-  flex: none;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--hair);
-}
-.btn {
-  height: 26px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--r-field);
-  background: none;
-  color: var(--txt2);
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  cursor: pointer;
-}
-.btn:hover { background: var(--hover); color: var(--txt); }
-.btn.primary { background: var(--start); color: var(--start-txt); }
-.btn.primary:hover { background: var(--start); }
-.btn:disabled { opacity: 0.5; cursor: default; }
 
 /* Mapping table: one row per source note, reassignable. */
 .map {
