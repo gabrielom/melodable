@@ -208,7 +208,7 @@ describe("parts learned one hand at a time (handoff 15)", () => {
     const steps = stepsOf(SONG, {}, PIANO);
     expect(steps.slice(0, 4).every((s) => s.hands.map((h) => h.hand).join() === "R,L,BOTH")).toBe(true);
     expect(steps[4].hands.map((h) => h.hand)).toEqual(["BOTH"]);
-    expect(songState(SONG, {}, PIANO).stepCount).toBe(13);
+    expect(steps.flatMap((s) => s.hands)).toHaveLength(13);
   });
 
   it("keeps a part score saved before hands existed as its both-hands best", () => {
@@ -311,7 +311,7 @@ describe("a song file's exercises, each played one way", () => {
   it("gives an exercise for one hand that one step, and no both-hands step after it", () => {
     const steps = stepsOf(FILE, {}, ONE_WAY);
     expect(steps.map((s) => s.hands.map((h) => h.hand).join())).toEqual(["L", "R", "BOTH", "BOTH"]);
-    expect(songState(FILE, {}, ONE_WAY).stepCount).toBe(4);
+    expect(steps.flatMap((s) => s.hands)).toHaveLength(4);
   });
 
   it("completes an exercise for one hand on that hand's run, kept under the hand's key", () => {

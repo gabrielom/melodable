@@ -326,6 +326,7 @@ const {
   setChordOverride,
   hardwareHitTime,
   rawHitTime,
+  forgetMidiClocks,
   twoHands,
   learnInsets,
   listening,
@@ -895,12 +896,12 @@ function onMidiMessage(m: MidiMessage) {
   // the *raw* time — feeding it the offset under test would only ever report
   // what was left over.
   if (calibration.active.value && m.kind === "noteon") {
-    calibration.feed(rawHitTime(m.timestampMicros));
+    calibration.feed(rawHitTime(m.timestampMicros, m.port));
     return;
   }
 
   if (m.kind === "noteon") {
-    const hitTime = hardwareHitTime(m.timestampMicros);
+    const hitTime = hardwareHitTime(m.timestampMicros, m.port);
     const pad = noteToPad(m.note);
     // A note a pad answers to is that pad; everything else is pitched.
     if (pad !== null && instrument.value === "pads") {
@@ -914,7 +915,7 @@ function onMidiMessage(m: MidiMessage) {
     // Graded at the timestamp midir stamped it with, like a strike — a hold
     // measured at "whenever the handler ran" would inherit every delivery
     // hiccup between the controller and here.
-    noteOff(m.note, hardwareHitTime(m.timestampMicros));
+    noteOff(m.note, hardwareHitTime(m.timestampMicros, m.port));
     edges.up(m.note, m.channel);
     hardwareHeld.delete(m.note);
   }
@@ -981,14 +982,18 @@ const {
   refreshPorts,
   connect,
   disconnect,
-} = useMidi(onMidiMessage, pushNotice);
+  // A notice about the device itself wears the device's dot: the green ring
+  // is the DAW port's, and `device gone` and `device back` wore it.
+} = useMidi(onMidiMessage, (text, about) => pushNotice(text, about === "main" ? "hardware" : "daw"));
 
 // A device opened, dropped or gone: nothing of the last one is still held —
-// its note-offs will not come through a port that is closed — and the new
-// one's width starts from what its name says.
+// its note-offs will not come through a port that is closed — the new one's
+// width starts from what its name says, and its timestamps count from a
+// moment of their own.
 watch(connectedName, (name) => {
   edges.reset(name);
   releaseHardware();
+  forgetMidiClocks();
 });
 
 /**
@@ -997,8 +1002,11 @@ watch(connectedName, (name) => {
  * this survives every rebuild as well.
  */
 async function pickDevice(i: number): Promise<void> {
+  // By name: the list can change while the pick waits its turn, and the
+  // device is opened wherever it then stands.
+  const picked = ports.value[i];
   await connect(i);
-  if (connectedIndex.value === i) settings.midiDevice = connectedName.value;
+  if (picked !== undefined && connectedName.value === picked) settings.midiDevice = picked;
 }
 
 /** Disconnect by hand, and stop reopening anything until a device is picked. */
@@ -1041,7 +1049,9 @@ async function autoConnect(): Promise<void> {
   try {
     await refreshPorts(true);
     const i = portToOpen(ports.value, settings.midiDevice, midiGone.value || null);
-    if (i !== null && connectedIndex.value === null) await connect(i);
+    // `true`: only if nothing is open by its turn. A device picked from the
+    // menu while this was scanning is the player's, and stays.
+    if (i !== null && connectedIndex.value === null) await connect(i, true);
   } finally {
     autoConnecting = false;
   }
@@ -2876,7 +2886,10 @@ for (const { key, bus } of MIXER) {
    canvas — the roll's rows have to stay level with the keyboard's keys — and
    the music is set in the room between (`learnInsets`). As turn 14 draws them;
    past a narrow pane the asides go, the buttons stay. */
-.lane-box.learn { container-type: inline-size; }
+/* Nothing of them leaves the box. With the monitor, a run's results and the
+   steps all up at the window's floor the stage is 102px wide, and the two
+   buttons, which do not shrink, were drawn across the results beside it. */
+.lane-box.learn { container-type: inline-size; overflow: hidden; }
 .learn-head,
 .learn-tools {
   position: absolute;
@@ -2964,6 +2977,11 @@ for (const { key, bus } of MIXER) {
   font-family: var(--sans);
   font-size: 12.5px;
   white-space: nowrap;
+  /* It stays on its own stage: on one too narrow for its words it is cut
+     short, where it was drawn across the column beside it. */
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .monitor {

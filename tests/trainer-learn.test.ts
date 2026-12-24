@@ -210,3 +210,52 @@ describe("the trainer on the steps screen, and across a covered window", () => {
     expect(s.trainer.runResult.value!.bpm).toBe(played);
   });
 });
+
+/**
+ * A strike is placed by its connection's own count. Stamps are faked as
+ * Windows and ALSA give them: seconds since that port was opened.
+ */
+describe("a clock a MIDI connection", () => {
+  let session: EffectScope;
+  afterEach(() => {
+    session.stop();
+    vi.unstubAllGlobals();
+  });
+
+  function start() {
+    session = effectScope();
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }), setTimeout: () => 1 });
+    setActivePinia(createPinia());
+    let now = 0;
+    const audio = new AudioEngine();
+    vi.spyOn(audio, "now", "get").mockImplementation(() => now);
+    const trainer = session.run(() => useTrainer(audio, ref(null)))!;
+    /** A message stamped `sinceOpen` seconds into a port opened at `opened`, handled 4ms late. */
+    const placed = (opened: number, sinceOpen: number, port: "main" | "daw" = "main") => {
+      now = opened + sinceOpen + 0.004;
+      return trainer.rawHitTime(sinceOpen * 1e6, port) - (opened + sinceOpen);
+    };
+    return { trainer, placed };
+  }
+
+  it("a device reopened is timed from its own opening, not the last one's", () => {
+    const { trainer, placed } = start();
+    for (let i = 0; i < 20; i++) placed(10, 5 + i);
+    // Unplugged, and back: the app heard the device change and reopened it.
+    trainer.forgetMidiClocks();
+    const errors: number[] = [];
+    for (let i = 0; i < 40; i++) errors.push(placed(300, 2 + i * 0.5));
+    expect(Math.max(...errors.map(Math.abs))).toBeLessThan(0.01);
+  });
+
+  it("the DAW port, opened a moment after the main one, does not borrow its count", () => {
+    const { placed } = start();
+    const errors: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      placed(10, 5 + i, "main");
+      errors.push(placed(10.05, 5 + i + 0.2, "daw"));
+    }
+    expect(Math.max(...errors.map(Math.abs))).toBeLessThan(0.01);
+  });
+});

@@ -40,7 +40,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "open", index: number): void;
   (e: "import"): void;
-  /** A song's card: open the song, which puts its section picker up. */
+  /** A song's card: open the song, which puts its steps screen up. */
   (e: "open-song", courseId: string): void;
   (e: "edit-lesson", lessonId: string, edit: LessonEdit): void;
   /** A song's name and description are its own; its tempo and key are its sections'. */
@@ -105,8 +105,8 @@ const byId = computed(() => new Map(props.lessons.map((l) => [l.id, l])));
  *
  * A song replaces its steps on the grid — they are reached through it — and
  * it is drawn as its full song's card, with the song's own name and
- * description. Where it leads is different: it opens the song, whose section
- * picker comes up first.
+ * description. Where it leads is different: it opens the song, whose steps
+ * screen comes up first.
  */
 const rows = computed<Row[]>(() => {
   const songOf = new Map<string, Course>();

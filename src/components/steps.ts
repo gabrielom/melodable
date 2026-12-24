@@ -47,7 +47,7 @@ export function lengthFacts(bars: number, repeats: number): string {
   return repeats > 1 ? `${b} × ${repeats}` : b;
 }
 
-/** A card's status line: the stepper's and the picker's three states. */
+/** A card's status line, in its three states. */
 export function statusOf(state: StepState, best: number | null): StepCard["status"] {
   if (state === "passed") return { text: "PASSED", tone: "quiet" };
   if (best !== null) return { text: `${pointsToGo(best)} TO GO`, tone: "mark" };
@@ -70,7 +70,7 @@ export function stepCards(song: SongState, lessonOf: (id: string) => Lesson | un
     const bpm = `${tempo(lesson.bpm)} BPM`;
     step.hands.forEach((hs, k) => {
       const several = step.hands.length > 1;
-      // Named by the song file, a step is its name. Combined by hand, a part
+      // Named by the song file, a step is its name. Left unnamed, a part
       // with hands is named for the hand, and one played one way only is
       // named for its lesson — "Part B" says nothing about what is in it.
       const title = song.named

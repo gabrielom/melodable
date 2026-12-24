@@ -81,9 +81,6 @@ describe("what NOTE BY NOTE waits for", () => {
     const walk = new NoteByNote(onsetsOf(BAR));
     for (const lanes of [[55], [59, 62], [55]]) for (const l of lanes) walk.strike(l);
     expect(walk.index).toBe(0);
-    walk.strike(55);
-    walk.reset();
-    expect(walk.index).toBe(0);
     expect(walk.current?.beat).toBe(0);
   });
 

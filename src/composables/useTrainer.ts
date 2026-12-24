@@ -16,7 +16,7 @@ import { useCourses } from "@/stores/courses";
 import { qualifies, stepKey, stepReport, type StepReport } from "@/engine/course";
 import { handsOf, staffPlan, stepHandsFor, type StaffPlan, type StepHand } from "@/engine/hands";
 import { lessonKey } from "@/engine/lesson-edit";
-import type { HoldResult, LinkState, Rating } from "@/engine/types";
+import type { HoldResult, LinkState, MidiMessage, Rating } from "@/engine/types";
 import { shownTempo } from "@/engine/types";
 import {
   Transport,
@@ -213,7 +213,23 @@ export function useTrainer(
   const NO_MARKS: readonly WrongMark[] = [];
   const NO_RATINGS: ReadonlyMap<string, Rating> = new Map();
 
-  const midiClock = new HostClock();
+  /**
+   * A clock a connection, forgotten when the device changes. midir promises
+   * its timestamps count from one moment only for as long as a connection
+   * lives: Core MIDI's happen to be the machine's own clock, the same for
+   * every port, while Windows and ALSA start again each time a port is
+   * opened. One clock was kept for the whole sitting, and it trusts the
+   * smallest gap it has seen in its last 64 messages — so on those systems,
+   * after a device was unplugged and reopened by itself, every strike was
+   * placed where the old connection's count would have put it, minutes in
+   * the past, until 64 messages had gone by (shown with the stamps faked:
+   * a run played on the beat scored nothing). The DAW port is a connection
+   * of its own, opened a moment after the main one, so it keeps its own.
+   */
+  const midiClocks = new Map<MidiMessage["port"], HostClock>();
+  function forgetMidiClocks(): void {
+    midiClocks.clear();
+  }
 
   const isPiano = computed(() => lesson.value.instrument === "piano");
 
@@ -475,8 +491,6 @@ export function useTrainer(
     return barsOnLane(lessonOverrides.value, r, bars, lesson.value.bars);
   });
   const totalLoops = computed(() => lessonRepeats(lesson.value));
-  /** The whole run in beats — what the overview strip spans. */
-  const runBeats = computed(() => totalLoops.value * loopBeats.value);
   /** The run in bars — what the strip spans and what a region is placed in. */
   const runBars = computed(() => lesson.value.bars * totalLoops.value);
 
@@ -1454,8 +1468,8 @@ export function useTrainer(
   }
 
   /** Audio-clock time of a hardware hit, from its midir timestamp. */
-  function hardwareHitTime(stampMicros: number): number {
-    return rawHitTime(stampMicros) - settings.latencyMs / 1000;
+  function hardwareHitTime(stampMicros: number, port: MidiMessage["port"] = "main"): number {
+    return rawHitTime(stampMicros, port) - settings.latencyMs / 1000;
   }
 
   /**
@@ -1463,9 +1477,11 @@ export function useTrainer(
    * test measures against, since applying the offset it is trying to find
    * would only ever report the residual.
    */
-  function rawHitTime(stampMicros: number): number {
-    midiClock.sync(stampMicros, audio.now);
-    return midiClock.toAudioTime(stampMicros, audio.now);
+  function rawHitTime(stampMicros: number, port: MidiMessage["port"] = "main"): number {
+    let clock = midiClocks.get(port);
+    if (!clock) midiClocks.set(port, (clock = new HostClock()));
+    clock.sync(stampMicros, audio.now);
+    return clock.toAudioTime(stampMicros, audio.now);
   }
 
   // ------------------------------------------------------------------ frame
@@ -1815,15 +1831,12 @@ export function useTrainer(
     lessonPitches,
     pitchNames,
     totalLoops,
-    loopBeats,
     linkQuantum,
     sheetAvailable,
-    sheetOn,
     pageOn,
     notationOn,
     keyFifths,
     autoKey,
-    runBeats,
     play,
     stop,
     forgetMarksSince,
@@ -1847,6 +1860,7 @@ export function useTrainer(
     setChordOverride,
     hardwareHitTime,
     rawHitTime,
+    forgetMidiClocks,
     twoHands,
     learnInsets,
     listening,
