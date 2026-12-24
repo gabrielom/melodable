@@ -824,6 +824,7 @@ export function useTrainer(
       loop: going && lane.sources ? { from: going.from, to: going.to, sources: lane.sources } : null,
       tint: tint ? { from: tint.from, to: tint.to } : null,
       title: lesson.value.name,
+      printed: settings.pageSpacing === "printed",
     };
   }
 

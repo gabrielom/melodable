@@ -192,6 +192,12 @@ export interface PageFrame {
   tint: { from: number; to: number } | null;
   /** The lesson's name, set over the first page and along the top of the rest. */
   title: string;
+  /**
+   * Spaced as printed (turn 13), each note given the room an engraver gives
+   * it and the playhead keeping pace with the notes; otherwise by time, a
+   * beat the same width all along a line, as on the scrolling staff.
+   */
+  printed: boolean;
 }
 
 /**
