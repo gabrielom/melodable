@@ -3,11 +3,11 @@
  *
  * Each is a song file (`engine/song-file.ts`): one MIDI, and the sections it
  * is learned in. It is read into a lesson per section and the song over them,
- * which is exactly what edit mode makes when lessons are combined, so the
- * trainer, the scorer and the run history never learn where a song came from.
- * A song here is kept the way a built-in lesson is: it comes from the code on
- * every launch and is never written to the store, and what the player changes
- * about it is laid over it (the courses and lessons stores).
+ * and the trainer, the scorer and the run history never learn where a song
+ * came from. These are the only songs there are: edit mode no longer combines
+ * lessons into one. A song here is kept the way a built-in lesson is: it comes
+ * from the code on every launch and is never written to the store, and what
+ * the player changes about it is laid over it (the courses and lessons stores).
  *
  * **Ids are the file's and the section's names**, never a place in the list:
  * a step's run history and its pass are kept under its lesson's id, and a plan
@@ -51,7 +51,6 @@ function builtinSong(file: string, text: string): BuiltinSong {
     name: built.name,
     lessonIds: built.lessons.map((l) => l.id),
     names: built.names,
-    builtin: true,
   };
   if (built.hint) course.hint = built.hint;
   return { course, lessons: built.lessons };

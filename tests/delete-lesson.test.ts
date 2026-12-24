@@ -53,19 +53,12 @@ async function launch() {
 }
 
 describe("what can be deleted (16a)", () => {
-  const songs = [{ lessonIds: ["import-b", "import-c"] }];
-
-  it("is an imported clip that no song is made of", () => {
-    expect(isDeletable(clip("import-a"), songs)).toBe(true);
+  it("is an imported clip", () => {
+    expect(isDeletable(clip("import-a"))).toBe(true);
   });
 
   it("is never a built-in, which would come back from the code", () => {
-    expect(isDeletable(BUILTIN_LESSONS[0], [])).toBe(false);
-  });
-
-  it("is not a song's section until the song is split", () => {
-    expect(isDeletable(clip("import-b"), songs)).toBe(false);
-    expect(isDeletable(clip("import-b"), [])).toBe(true);
+    expect(isDeletable(BUILTIN_LESSONS[0])).toBe(false);
   });
 });
 

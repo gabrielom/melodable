@@ -151,21 +151,23 @@
   --scrim: #000000cc;
   /* Best-bar tracks and row separators: the elapsed lane's own dark. */
   --bed: var(--elapsed);
-  /* Ink on an --led1 fill (the pick stamps). */
+  /* Ink on an --led1 fill: a hold button while it is held, Link's badge alone. */
   --on-led1: #2a1a02;
   /* A complete section's mark — stepper dots, stepper fill, passed best-bars.
      Light grey in dark, not the on-chip: a 2px line in #2e2e30 vanishes into
      the sheet. */
   --mark: #b4b5b9;
   --mark-ink: #141415;
-  /* To-do rings, dashed pick slots, chart axes and the lanes' zero line. */
+  /* To-do rings, chart axes and the lanes' zero line. */
   --todo: #4a4c51;
   --chart-line: #5c5e64;
   --chart-grid: #ffffff10;
   /* The NEW BEST flag: the indigo from the fourteen hues, so it is neither a
      rating nor a song flag. Same value as the dark `indigo` in theme.ts's `HUE_FULL`. */
   --flag-best: #7079e0;
-  /* The one filled field on home: edit mode's song-name box. */
+  /* The one filled field handoff 14 drew on home, edit mode's song-name box.
+     Unused since songs stopped being combined there (23 Dec 2026), and kept
+     because the design's sheet still names it. */
   --field-fill: #141415;
 
   --hover: #232324;

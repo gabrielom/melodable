@@ -3,7 +3,7 @@
  * What a song opens on: its sections, to pick from (handoff 14, 11m; handoff
  * 15 for piano).
  *
- * The user's rule — opening a combined song puts this up first, and any
+ * The user's rule — opening a song puts this up first, and any
  * section can be chosen from it. It is the run summary's sheet with a list in
  * it.
  *

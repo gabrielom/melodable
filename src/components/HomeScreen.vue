@@ -9,7 +9,7 @@ import type { Lesson } from "@/engine/types";
 import { TEMPO_MAX, TEMPO_MIN } from "@/engine/types";
 import { noteToPad, PADS } from "@/engine/gm";
 import { lessonRepeats } from "@/engine/scoring";
-import { type Course, stepLabel } from "@/engine/course";
+import type { Course } from "@/engine/course";
 import { isDeletable } from "@/engine/library";
 import { keyName, noteNameIn } from "@/engine/notation";
 import {
@@ -29,8 +29,7 @@ const props = defineProps<{
   complete: Readonly<Record<string, number>>;
   /**
    * Edit mode, switched from the top bar: every card becomes a form for its
-   * own name, description, tempo and key, lessons can be picked to combine
-   * into a song, and a song can be split back apart.
+   * own name, description, tempo and key, and an imported clip can be deleted.
    */
   editing: boolean;
 }>();
@@ -40,11 +39,9 @@ const emit = defineEmits<{
   (e: "import"): void;
   /** A song's card: open the song, which puts its section picker up. */
   (e: "open-song", courseId: string): void;
-  (e: "combine", name: string, lessonIds: string[]): void;
   (e: "edit-lesson", lessonId: string, edit: LessonEdit): void;
   /** A song's name and description are its own; its tempo and key are its sections'. */
   (e: "edit-song", courseId: string, edit: LessonEdit): void;
-  (e: "split", courseId: string): void;
   /** An imported clip, deleted with its run history and named chords (16a). */
   (e: "delete", lessonId: string): void;
   (e: "done"): void;
@@ -93,8 +90,6 @@ interface Row {
   index: number;
   /** For a song, its id — the card opens the song, not a lesson. */
   course: string | null;
-  /** A song that ships with the app, which cannot be split (`Course.builtin`). */
-  builtin: boolean;
   current: boolean;
   summary: string;
   length: string;
@@ -106,9 +101,9 @@ const byId = computed(() => new Map(props.lessons.map((l) => [l.id, l])));
  * The grid in library order, with a song standing where its first step would.
  *
  * A song replaces its steps on the grid — they are reached through it — and
- * it is drawn as the card its full song had before it was combined, with the
- * song's own name, and description once one is written. Where it leads is
- * different: it opens the song, whose section picker comes up first.
+ * it is drawn as its full song's card, with the song's own name and
+ * description. Where it leads is different: it opens the song, whose section
+ * picker comes up first.
  */
 const rows = computed<Row[]>(() => {
   const songOf = new Map<string, Course>();
@@ -128,7 +123,6 @@ const rows = computed<Row[]>(() => {
         sections: 0,
         index: i,
         course: null,
-        builtin: false,
         current: l.id === current,
         summary: summary(l),
         length: runLength(l),
@@ -148,7 +142,6 @@ const rows = computed<Row[]>(() => {
       sections: c.lessonIds.length,
       index: props.lessons.indexOf(song),
       course: c.id,
-      builtin: c.builtin === true,
       current: current !== undefined && c.lessonIds.includes(current),
       summary: summary(song),
       length: runLength(song),
@@ -158,79 +151,6 @@ const rows = computed<Row[]>(() => {
 });
 
 // ----------------------------------------------------------------- editing
-
-/**
- * Picking lessons to combine into a song. The order they are picked in is the
- * order they are learned, and the last one picked is the full song — which is
- * why the chips relabel live as the selection grows: whatever was picked last
- * reads FULL SONG until something is picked after it.
- */
-const picked = ref<string[]>([]);
-const name = ref("");
-const nameTouched = ref(false);
-
-function clearPicks(): void {
-  picked.value = [];
-  name.value = "";
-  nameTouched.value = false;
-}
-
-watch(() => props.editing, clearPicks);
-
-const pickedInstrument = computed(
-  () => byId.value.get(picked.value[0] ?? "")?.instrument ?? null,
-);
-
-/** Take a lesson out of the picks, as unpicking its card does. */
-function unpick(id: string): void {
-  if (!picked.value.includes(id)) return;
-  picked.value = picked.value.filter((p) => p !== id);
-  if (!nameTouched.value) {
-    name.value = byId.value.get(picked.value[picked.value.length - 1] ?? "")?.name ?? "";
-  }
-}
-
-function togglePick(l: Lesson): void {
-  const at = picked.value.indexOf(l.id);
-  if (at >= 0) picked.value = picked.value.filter((id) => id !== l.id);
-  else if (pickable(l)) picked.value = [...picked.value, l.id];
-  // The song is named after the full song until the player names it.
-  if (!nameTouched.value) {
-    name.value = byId.value.get(picked.value[picked.value.length - 1] ?? "")?.name ?? "";
-  }
-}
-
-/**
- * A picked card's corner stamp (handoff 14, 11l): the letter its section would
- * get if the song were made now, or FULL for the newest pick — the full song
- * until something is picked after it.
- */
-function stamp(id: string): string | null {
-  const at = picked.value.indexOf(id);
-  if (at < 0) return null;
-  const label = stepLabel(at, picked.value.length);
-  return label === "FULL SONG" ? "FULL" : label.slice(-1);
-}
-
-/** The words beside the instrument: which pick this was. */
-function pickTag(id: string): string | null {
-  const at = picked.value.indexOf(id);
-  if (at < 0) return null;
-  return at === picked.value.length - 1 ? "LAST PICK" : `PICK ${at + 1}`;
-}
-
-/** One song is one instrument: the other kind is out once something is picked. */
-function pickable(l: Lesson): boolean {
-  return pickedInstrument.value === null || pickedInstrument.value === l.instrument;
-}
-
-const canCreate = computed(() => picked.value.length >= 2 && name.value.trim().length > 0);
-
-function create(): void {
-  if (!canCreate.value) return;
-  emit("combine", name.value.trim(), [...picked.value]);
-  clearPicks();
-}
 
 /**
  * The chip's reading: `AUTO · C maj` until a key is set by hand — what `AUTO`
@@ -288,16 +208,13 @@ onUnmounted(() => {
 watch(() => props.editing, () => (keyOpen.value = null));
 
 /**
- * SPLIT takes a one-second hold, and letting go early cancels it (11l): a
- * song's progress goes with it, so a stray click must not be enough. There is
- * no confirmation dialog — the hold is the confirmation. While it is held the
- * button fills with the amber, left to right, over that second, which is the
- * designer's suggestion for the feedback the frame leaves undrawn.
- *
- * DELETE on an imported clip is the same hold (handoff 16a, the user's yes),
- * in the same amber (their pick over the device menu's red): one language for
- * "hold to confirm". Neither can be undone. One hold at a time, so one timer;
- * `holding` names what is being held, `split:<song>` or `delete:<lesson>`.
+ * DELETE on an imported clip takes a one-second hold, and letting go early
+ * cancels it (handoff 16a, the user's yes): the clip and its run history go,
+ * so a stray click must not be enough. There is no confirmation dialog — the
+ * hold is the confirmation. While it is held the button fills with the amber
+ * (their pick over the device menu's red), left to right, over that second.
+ * It is the hold SPLIT had, from handoff 14 (11l), before songs stopped being
+ * combined in edit mode; `holding` names the clip being held.
  */
 const HOLD_MS = 1000;
 const holding = ref<string | null>(null);
@@ -323,18 +240,11 @@ function holdKey(e: KeyboardEvent, what: string, done: () => void): void {
   if (!e.repeat) startHold(what, done);
 }
 
-const splitting = (courseId: string) => `split:${courseId}`;
-const split = (courseId: string) => () => emit("split", courseId);
-
-/** Whether a card offers DELETE: an imported clip no song is made of (16a). */
-const deletable = (l: Lesson) => isDeletable(l, props.courses);
+/** Whether a card offers DELETE: an imported clip (16a). */
+const deletable = (l: Lesson) => isDeletable(l);
 const deleting = (lessonId: string) => `delete:${lessonId}`;
-/**
- * The clip goes from the picks first, so a song cannot be combined from a
- * lesson that is no longer there, and its key menu closes with it.
- */
+/** Its key menu closes with it. */
 const remove = (lessonId: string) => () => {
-  unpick(lessonId);
   if (keyOpen.value === lessonId) keyOpen.value = null;
   emit("delete", lessonId);
 };
@@ -390,25 +300,7 @@ function onCard(row: Row): void {
     </div>
     <div v-else class="head edit">
       <h1>Edit lessons</h1>
-      <span class="hint-line">PICK IN PLAYING ORDER · THE LAST PICK IS THE FULL SONG</span>
       <span class="grow" />
-      <!-- Combining appears once there is something picked to combine. -->
-      <template v-if="picked.length">
-        <input
-          v-model="name"
-          class="song-name"
-          type="text"
-          placeholder="Song name"
-          aria-label="Song name"
-          spellcheck="false"
-          @input="nameTouched = true"
-          @keydown.enter="create"
-        />
-        <button class="hbtn primary" :disabled="!canCreate" @click="create">
-          COMBINE · {{ picked.length }}
-        </button>
-        <button class="hbtn ghost" @click="clearPicks">CLEAR</button>
-      </template>
       <button class="hbtn" @click="emit('done')">DONE</button>
     </div>
 
@@ -442,60 +334,14 @@ function onCard(row: Row): void {
         <!-- Editing (handoff 14, 11l): the same card as a form. A div, since
              a button cannot hold fields. Every field commits when it is left,
              or on Enter. -->
-        <div
-          v-else
-          class="card editing"
-          :class="{
-            picked: stamp(row.lesson.id) !== null,
-            off: row.kind === 'lesson' && !pickable(row.lesson),
-          }"
-        >
-          <!-- The corner: a pick's stamp, an empty slot to pick with, or on a
-               song its SPLIT. The other instrument's cards have none, and
-               nor has a song that ships with the app. -->
-          <button
-            v-if="row.kind === 'lesson' && stamp(row.lesson.id) !== null"
-            class="stamp"
-            :class="{ full: stamp(row.lesson.id) === 'FULL' }"
-            :aria-label="`Picked as ${stamp(row.lesson.id) === 'FULL' ? 'the full song' : `part ${stamp(row.lesson.id)}`}; unpick`"
-            @click="togglePick(row.lesson)"
-          >
-            {{ stamp(row.lesson.id) }}
-          </button>
-          <button
-            v-else-if="row.kind === 'lesson' && pickable(row.lesson)"
-            class="slot"
-            aria-label="Pick for a song"
-            @click="togglePick(row.lesson)"
-          >
-            +
-          </button>
-
-          <span class="top e-top" :class="{ song: row.kind === 'song' }">
+        <div v-else class="card editing">
+          <span class="top e-top">
             <span class="kind"><i class="dot" :class="row.lesson.instrument" />{{
               row.lesson.instrument === "piano" ? "PIANO" : "PADS"
             }}</span>
-            <span v-if="row.kind === 'lesson' && pickTag(row.lesson.id)" class="tag">
-              {{ pickTag(row.lesson.id) }}
-            </span>
-            <span v-else-if="row.kind === 'song' && row.course" class="tag">
+            <span v-if="row.kind === 'song' && row.course" class="tag">
               SONG · {{ row.sections }} PARTS · {{ complete[row.course] ?? 0 }} COMPLETE
             </span>
-            <button
-              v-if="row.kind === 'song' && row.course && !row.builtin"
-              class="hold split"
-              :class="{ holding: holding === splitting(row.course) }"
-              aria-label="Split the song back into its sections — hold for one second"
-              @pointerdown="startHold(splitting(row.course), split(row.course))"
-              @pointerup="cancelHold"
-              @pointerleave="cancelHold"
-              @pointercancel="cancelHold"
-              @keydown="holdKey($event, splitting(row.course), split(row.course))"
-              @keyup="cancelHold"
-              @blur="cancelHold"
-            >
-              <span>⤢ SPLIT</span>
-            </button>
           </span>
 
           <input
@@ -544,14 +390,9 @@ function onCard(row: Row): void {
               /><i>BPM</i>
             </label>
           </span>
-          <span v-if="row.kind === 'song' && !row.builtin" class="caption">
-            HOLD ⤢ SPLIT FOR 1 S — RELEASING EARLY CANCELS
-          </span>
-          <!-- An imported clip can be deleted (16a): along the foot, as far
-               from the corner's pick slot as the card allows, so the two are
-               not mistaken for each other. A built-in has no DELETE, and a
-               song none either: it is split first. -->
-          <span v-else-if="row.kind === 'lesson' && deletable(row.lesson)" class="e-del">
+          <!-- An imported clip can be deleted (16a), along the foot. A
+               built-in has no DELETE, and nor has a song: songs are built in. -->
+          <span v-if="row.kind === 'lesson' && deletable(row.lesson)" class="e-del">
             <button
               class="hold del"
               :class="{ holding: holding === deleting(row.lesson.id) }"
@@ -616,13 +457,6 @@ function onCard(row: Row): void {
  * home screen is otherwise exactly what it was.
  */
 .head.edit { align-items: center; }
-.hint-line {
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 500;
-  letter-spacing: 1.1px;
-  color: var(--txt3);
-}
 .grow { flex: 1; }
 .hbtn {
   height: 24px;
@@ -642,28 +476,6 @@ function onCard(row: Row): void {
   cursor: pointer;
 }
 .hbtn:hover { background: var(--hover); }
-.hbtn.primary { background: var(--start); color: var(--start-txt); box-shadow: none; }
-.hbtn.primary:disabled {
-  background: none;
-  color: var(--txt3);
-  box-shadow: inset 0 0 0 1px var(--hair);
-  cursor: default;
-}
-.hbtn.ghost { box-shadow: none; color: var(--txt2); }
-.hbtn.ghost:hover { color: var(--txt); }
-/* The one filled field on the screen, which is what sets it apart from the
-   cards' outline-only ones: this is the song about to be made. */
-.song-name {
-  width: 200px;
-  padding: 4px 8px;
-  border: none;
-  border-radius: var(--r-field);
-  background: var(--field-fill);
-  box-shadow: inset 0 0 0 1px var(--hair);
-  font-family: var(--sans);
-  font-size: 12.5px;
-  color: var(--txt);
-}
 
 .card.editing {
   position: relative;
@@ -671,55 +483,10 @@ function onCard(row: Row): void {
   cursor: default;
 }
 .card.editing:hover { background: var(--gutter); }
-.card.picked { box-shadow: inset 0 0 0 1.5px var(--led1); }
-/* The other instrument, once the first pick has set this song's: out of the
-   running, and it loses its slot. Dark needs less dimming to read as off. */
-.card.off { opacity: 0.42; }
-:root[data-theme="dark"] .card.off { opacity: 0.7; }
 
-/* The corner: a stamp for a pick, in pick order; a dashed slot to pick with. */
-.stamp,
-.slot {
-  position: absolute;
-  top: 9px;
-  right: 10px;
-  height: 26px;
-  min-width: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-field);
-  font-family: var(--mono);
-  cursor: pointer;
-  /* Above the instrument row, which is positioned (it anchors SPLIT) and
-     comes later in the card, so it would otherwise take the corner's clicks. */
-  z-index: 1;
-}
-.stamp {
-  padding: 0;
-  border: none;
-  background: var(--led1);
-  color: var(--on-led1);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0;
-}
-.stamp.full { padding: 0 7px; font-size: 9px; letter-spacing: 1px; }
-.slot {
-  width: 26px;
-  padding: 0;
-  border: 1px dashed var(--todo);
-  background: none;
-  color: var(--txt3);
-  font-size: 13px;
-}
-.slot:hover { background: var(--hover); color: var(--txt); }
-
-/* 26px tall so the row lines up with the stamp beside it; the padding keeps
-   the words clear of it. */
-.e-top { position: relative; height: 26px; padding-right: 40px; }
-/* Room for SPLIT, which is wider than a stamp. */
-.e-top.song { padding-right: 60px; }
+/* 26px tall, the height 11l gives the row: it was the corner's, where the
+   pick slot stood before songs stopped being combined here. */
+.e-top { height: 26px; }
 .tag {
   min-width: 0;
   font-family: var(--mono);
@@ -731,8 +498,8 @@ function onCard(row: Row): void {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The hold-to-confirm buttons, SPLIT and DELETE. Held for a second they
-   fire; the amber fills them left to right while they are held. */
+/* The hold-to-confirm button, DELETE. Held for a second it fires; the amber
+   fills it left to right while it is held. */
 .hold {
   position: relative;
   display: flex;
@@ -766,13 +533,6 @@ function onCard(row: Row): void {
 }
 .hold.holding { color: var(--on-led1); }
 .hold.holding::before { transform: scaleX(1); transition: transform 1s linear; }
-/* SPLIT takes the stamp's corner. */
-.split {
-  position: absolute;
-  right: -2px;
-  top: 0;
-  height: 26px;
-}
 /* DELETE stands at the foot, under the key and tempo, its caption beside it. */
 .e-del { display: flex; align-items: center; gap: 8px; margin-top: 1px; }
 .del { flex: none; height: 20px; }
@@ -780,7 +540,6 @@ function onCard(row: Row): void {
    if it ever did not, it would lose its end rather than wrap the row. */
 .e-del .caption {
   min-width: 0;
-  margin-top: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -833,7 +592,6 @@ function onCard(row: Row): void {
   color: var(--txt3);
 }
 .meta { text-transform: uppercase; }
-.caption { margin-top: 3px; }
 .e-tempo { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 /* Sized to three digits and nothing more; the spinners would double it. */
 .e-bpm {

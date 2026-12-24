@@ -124,32 +124,31 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   before, 5 in 5 after. A strike in that last tenth of a second which hits
   nothing is a wrong note like any other; anything earlier is still the
   count-in and costs nothing.
-- **A song is lessons combined into steps, and the steps stay lessons.**
-  **Edit mode — the pencil on the home bar — is where songs are made and
-  unmade**, and **nothing of it is drawn on home until it is on** (the user's
-  rule, first for a `COMBINE` text button, which then became this icon at
-  their request: a symbol, not a word). The pencil is ours, drawn in the bar
-  icons' own terms (16-unit box, 1.5 stroke, round ends), and takes the
-  standard `.ico.on` chip. With it off, home is pixel-identical to what it was
-  before songs existed (checked against the old build side by side). In the
-  mode every card becomes a form — see the next entry — and a lesson card is
-  picked from the **dashed slot in its top-right corner**; once something is
-  picked the head offers a song name and `COMBINE · N`. The order cards are
-  picked in is the order they are learned, and the **last
-  one picked is the full song** — which is why the picks relabel live: each
-  wears an amber **corner stamp** (`A`–`D`, and `FULL` on the newest) and a
-  `PICK n` / `LAST PICK` tag beside its instrument, and picking another card
-  moves `FULL` to it. Labels are positional (`stepLabel`), never read off the
-  lessons' names, because imported clips' names say nothing reliable about
-  which part they are. One song is one instrument, so the other kind drops to
-  `opacity` 0.42 (0.7 in dark) and loses its slot after the first pick; a
-  lesson belongs to one song at most. The name follows the last pick until it
-  is typed in. **Designed in handoff 14 (11l)**; the corner slot and stamp sit
-  on `z-index: 1` because the instrument row is positioned (it anchors
-  `SPLIT`) and, coming later in the card, otherwise took the slot's clicks.
-  The rules are pure in `engine/course.ts`, kept in `stores/courses.ts`
-  (`courses` and `courseProgress`, two keys because one is what the player
-  built and the other what they did with it). **The trainer, the scorer and
+- **A song is lessons arranged into steps, and the steps stay lessons.**
+  **Every song comes as a song file built into the app** (the song-file entry
+  below). **Edit mode no longer makes or unmakes songs** — the user's word of
+  23 Dec 2026, once songs came as files. Handoff 14 (11l) drew combining
+  there and it was built: a dashed pick slot in each card's corner, amber
+  corner stamps (`A`–`D`, `FULL` on the last pick) and `PICK n` tags, a song
+  name and `COMBINE · N` in the head, and `SPLIT` on a song's card. All of it
+  is gone. A song an older build stored under `courses` is **no longer
+  read**: its lessons are cards on home again, and the key and those songs'
+  progress are left in the store unread rather than deleted — deleting is
+  what cannot be undone, and unread, going back to a build that combined
+  brings them back. Don't bring combining back without asking.
+  **Edit mode — the pencil on the home bar —** edits cards and deletes
+  imported clips, and **nothing of it is drawn on home until it is on** (the
+  user's rule, first for a `COMBINE` text button, which then became this icon
+  at their request: a symbol, not a word). The pencil is ours, drawn in the
+  bar icons' own terms (16-unit box, 1.5 stroke, round ends), and takes the
+  standard `.ico.on` chip. With it off, home is pixel-identical to what it
+  was before songs existed (checked against the old build side by side). In
+  the mode every card becomes a form — see the next entry. A step is called
+  what its song file names it, or by its place where the file names none
+  (`stepLabel`). One song is one instrument, and a lesson belongs to one song
+  at most. The rules are pure in `engine/course.ts`, kept in
+  `stores/courses.ts` (`courseProgress`, what the player did with a song, and
+  `builtinSongEdits`, what they renamed it). **The trainer, the scorer and
   the run history never learn a lesson is a step** — `finishRun` records
   progress beside history and the summary is handed a `StepReport`; nothing
   else changes.
@@ -207,10 +206,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   On home a song stands where its first step would be and its steps are not
   drawn. **A song's card is its full song's card, unchanged** — no strip, no
   step count, no progress line; that was built and removed at the user's
-  request, and the card was checked pixel-identical to the full song's card
-  before combining, **except that it carries the song's own name, and its
-  description once one is written** in edit mode. Where it leads changes too:
-  it opens the song's picker.
+  request, and the card was checked pixel-identical to the full song's card,
+  **except that it carries the song's own name and description**, which edit
+  mode can rewrite. Where it leads changes too: it opens the song's picker.
   Progress is shown in the two lightboxes and nowhere else. The bar's
   `LESSONS` figure counts cards, so a song once. In the summary `SONG
   PROGRESS` sits **under** the run-history chart, never in place of it — the
@@ -235,10 +233,6 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   and red judge a *run*, and a complete section is not one. Complete inverts
   to the dark chip, the suggestion wears the current card's `--led1` ring,
   the rest are the plain hairline; the header's song flags are `--led1` too.
-  **`SPLIT`** on a song's card in edit mode takes it apart: its sections
-  return to the grid as lessons of their own, and **its progress is dropped**
-  — which sections of a song were complete means nothing once there is no
-  song, and a song made again from the same lessons starts fresh.
 - **Edit mode edits a card's name, description, tempo and key** (the user's
   list), in place: the card turns into fields where its text sits, at its
   size, so it keeps its shape. It is a `div` while editing, since a `button`
@@ -267,7 +261,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   lesson on every launch, since built-ins do not live in the store); an
   import is simply saved as edited.
   **A song's name and description are its own** (`Course.name`, `.hint`), and
-  its card shows them — the full song's card otherwise, as before. Its
+  its card shows them — the full song's card otherwise. Its
   **tempo and key are its sections'**: the trainer plays and grades each
   section by its own lesson, so setting either on the song sets it on every
   section. Tempo is also what a pass is judged at, so lowering it makes a
@@ -277,29 +271,25 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the notes. The chip stays a global reading preference; the edited key is a
   fact about the material, so it lives on the lesson.
   **Designed in handoff 14 (11l)**: fields are outline only (no fill, the
-  hairline still required in light), the one filled field on the screen is
-  the head's song-name box, BPM moves to the footer beside the key, and the
-  key is **the trainer's `KEY` chip with its caret**, opening the same list —
-  `KeyMenu`, one component for both, so they cannot offer different choices.
-  A card's menu goes through a `Teleport` to the body and is placed in the
-  viewport, opening upwards when there is no room below: the grid scrolls and
-  would clip it, and a greyed card's opacity would dim a menu drawn inside it.
-  **`SPLIT` is a one-second hold** in the song card's corner, with a caption
-  under the footer saying so; letting go early cancels, and there is no
-  dialog — the hold is the confirmation. The amber fills the button left to
-  right while it is held: the designer's suggested feedback (handoff 14's
-  open question 2), not a drawn frame. Space or Enter held on the focused
-  button is the same hold.
-- **An imported clip can be deleted, in edit mode, by the same hold**
+  hairline still required in light; the one filled field it drew, the head's
+  song-name box, went with combining), BPM moves to the footer beside the
+  key, and the key is **the trainer's `KEY` chip with its caret**, opening
+  the same list — `KeyMenu`, one component for both, so they cannot offer
+  different choices. A card's menu goes through a `Teleport` to the body and
+  is placed in the viewport, opening upwards when there is no room below:
+  the grid scrolls and would clip it.
+- **An imported clip can be deleted, in edit mode, by a one-second hold**
   (handoff 16a, the user's yes of 23 Dec 2026). `DELETE` sits under the
-  footer with its caption beside it — the corner is the pick slot's, and
-  the two must not be mistaken for each other — and fills with the same
-  amber as `SPLIT` (their pick over the device menu's red): one language
-  for "hold to confirm". **Only an import no song is made of**
+  footer with its caption beside it; letting go early cancels, and there is
+  no dialog — the hold is the confirmation. The amber fills the button left
+  to right while it is held (their pick over the device menu's red). It is
+  the hold handoff 14 drew for `SPLIT`, and that fill was the designer's
+  suggested feedback there (its open question 2), not a drawn frame; Space
+  or Enter held on the focused button is the same hold. **Only an import**
   (`isDeletable`, `engine/library.ts`): a built-in would come back from the
   code on the next launch, and keeping them all is what keeps the library
-  from ever being empty, a screen nobody has drawn; a song's card keeps
-  `SPLIT` and has no `DELETE` — split it, then delete the parts. **Its run
+  from ever being empty, a screen nobody has drawn. No song loses a step to
+  it: songs are built in, and made of built-in lessons. **Its run
   history (every `stepKey` of it) and its named chords go with it**: kept
   under an id nothing will use again, they would only be weight in the
   store. That was proposed (16a-p4) and not answered, and is built because
@@ -560,6 +550,11 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   is locked. The suggestion is the first incomplete part at its first step
   not yet passed (`handToPlay`), so a part already complete is never
   suggested for its hands.
+  **Since combining went (23 Dec 2026), only a song-file section that states
+  no hand is learned this way** — and every section of both songs that ship
+  states one, so neither uses the three steps or the two-pane picker. They
+  are kept because the song-file format offers them (a section's `hand` is
+  optional), not because a song in the app needs them today.
   **Progress per step lives under `stepKey`**: the lesson id for both hands,
   `id#R` / `id#L` for one. Both-hands keeps the bare id because that is what
   every part score was saved under before, so old progress *is* the BOTH
@@ -632,20 +627,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   one** (`engine/song-file.ts`, `src/data/songs/`; the user's spec of 19 Dec
   2026, "progressive piano practice"). One MIDI, byte for byte as base64 in a
   `.json`, and its sections: bars, a hand (`R`, `L` or `BOTH`), `octaves:
-  false`, a tempo, repeats, a hint. Read at launch, it becomes **exactly what
-  edit mode makes**: a lesson per section and a `Course` over them, so
-  history, progress, the picker, the summary and edit mode all work on it
-  unchanged and nothing downstream learns where it came from. What a file adds
-  is the two things edit mode cannot say. **`Course.names`**: a step is called
-  "Cm left hand", not `PART A` — `Step.label` in a chip's capitals,
-  `Step.title` as written; a file naming its steps by their places reads as
-  unnamed (`SongState.named`), so a step is only ever called something new
-  when it is. **`Lesson.hand`**: an exercise for one hand is that one step
-  (`stepHandsFor`) with no both-hands step after it, wherever it stands —
-  passing it completes the part (`partJustPassed` is the part's *last* step
-  passing, which for every song combined by hand is still `BOTH`). The other
-  hand is played back greyed, as in any one-hand step: the spec's "left hand"
-  is the left hand against the song, not in silence.
+  false`, a tempo, repeats, a hint. Read at launch, it becomes a lesson per
+  section and a `Course` over them — what edit mode used to make when lessons
+  were combined — so history, progress, the picker, the summary and edit mode
+  all work on it unchanged and nothing downstream learns where it came from.
+  A file also says two things a combined song never could.
+  **`Course.names`**: a step is called "Cm left hand", not `PART A` —
+  `Step.label` in a chip's capitals, `Step.title` as written; a file naming
+  its steps by their places reads as unnamed (`SongState.named`), so a step
+  is only ever called something new when it is. **`Lesson.hand`**: an
+  exercise for one hand is that one step (`stepHandsFor`) with no both-hands
+  step after it, wherever it stands — passing it completes the part
+  (`partJustPassed` is the part's *last* step passing, which for a part
+  learned hand by hand is `BOTH`). The other hand is played back greyed, as
+  in any one-hand step: the spec's "left hand" is the left hand against the
+  song, not in silence.
   **Every section is a reading of the one MIDI**, never a copy edited by hand
   (the spec: "exercises as transformations of the source MIDI", "preserve the
   original MIDI unmodified"). Bars are the file's own numbers, counted from
@@ -668,15 +664,11 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   off. An import for song files was built on 19 Dec, while the songs had to
   stay off GitHub, and taken out the next day as unused. To add a song, add
   its file to `src/data/songs/` and a line to that folder's index.
-  **A built-in song is kept like a built-in lesson** (`Course.builtin`): its
-  lessons and its song come from the code on every launch and are never
-  written to the store — `courses` holds only the songs the player made, and
-  a stored song cannot claim a built-in one's steps or its id. A name or
-  description given to one in edit mode is kept apart (`builtinSongEdits`,
-  laid over it by `applySongEdit`); its sections' tempo and key go through
-  `builtinEdits` like any built-in lesson's. It cannot be split, since it
-  would be back on the next launch, so its card in edit mode has no `SPLIT`
-  and no caption under it: a control taken away, not a state invented.
+  **A built-in song is kept like a built-in lesson**: its lessons and its
+  song come from the code on every launch and are never written to the
+  store. A name or description given to one in edit mode is kept apart
+  (`builtinSongEdits`, laid over it by `applySongEdit`); its sections' tempo
+  and key go through `builtinEdits` like any built-in lesson's.
   **A step's id is its name, not its place** (`builtin-<file>-<section>`):
   history and passes are kept by lesson id, so a plan that is reordered or
   added to keeps each step's record with it, and two sections of one song
@@ -1872,15 +1864,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   keys above) on a **window-wide** listener, and its `preventDefault` swallows
   every one it plays. `typingInto` sends a keystroke aimed at a text input,
   textarea or contenteditable straight to the field. Without it the song-name
-  box took Backspace — which is no note — and almost nothing else: typing
-  "El Día de Mi Suerte" landed as `" í  Mi r"`, reproduced before the fix
-  and gone after it. The import dialog's name field had the same fault
-  unnoticed, because its default name is usually kept. `onKeyUp` releases only
-  a key that actually played (`heldKeys.delete`), so a letter typed into a
-  field sends no note-off. Inputs and textareas are also the one exception to
-  the body's `user-select: none`, so a field's text can be selected and
-  replaced. **Test a field by typing into it** — the combine flow shipped with
-  a check that read the auto-filled name and never typed a key.
+  box (since gone, with combining) took Backspace — which is no note — and
+  almost nothing else: typing "El Día de Mi Suerte" landed as `" í  Mi r"`,
+  reproduced before the fix and gone after it. The import dialog's name
+  field had the same fault unnoticed, because its default name is usually
+  kept. `onKeyUp` releases only a key that actually played
+  (`heldKeys.delete`), so a letter typed into a field sends no note-off.
+  Inputs and textareas are also the one exception to the body's
+  `user-select: none`, so a field's text can be selected and replaced.
+  **Test a field by typing into it** — the combine flow shipped with a check
+  that read the auto-filled name and never typed a key.
   **A key still down when the window loses the keyboard is let go**
   (`onWindowBlur`): cmd-tab away with a note held and its key-up goes to the
   other app, so the note stayed lit and the key's next press was taken for a
@@ -2038,9 +2031,8 @@ inside the scorer. Invariant 7 still holds: no `localStorage`.
 **Everything read back from the store is checked, not only the lessons.** The
 store is a file: an older build wrote it and nothing stops it being edited.
 Lessons go through `isUsableLesson` (a note before beat 0, or with a length
-that is not one, is not a note); songs and their progress through
-`usableCourses` and `usableProgress` (a song id is taken once, and a lesson
-listed twice in one song is one step); run history through `usableHistory` —
+that is not one, is not a note); a song's progress and its edits through
+`usableProgress` and `usableSongEdits`; run history through `usableHistory` —
 an entry that is no number reads as a run of 0%, or makes a lesson's best
 `NaN`; chords named by hand through `usableChordOverrides` — a degree outside
 1..7 reaches the ribbon as a chord `romanOf` has no numeral for, and that

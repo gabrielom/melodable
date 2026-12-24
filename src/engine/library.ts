@@ -7,8 +7,8 @@
  * that reaches `Scorer`, `Transport` or a chart has to be the shape they
  * expect, so it is checked here rather than trusted — a lesson with no notes
  * or no bar length would not fail at the store, it would fail three screens
- * later. (Songs and their progress are checked the same way, beside their
- * rules: `usableCourses` and `usableProgress` in `course.ts`.)
+ * later. (Songs' progress and edits are checked the same way, beside their
+ * rules: `usableProgress` and `usableSongEdits` in `course.ts`.)
  */
 
 import type { Lesson, NoteEvent } from "@/engine/types";
@@ -87,19 +87,16 @@ export function usableImports(saved: unknown, knownIds: Iterable<string>): Lesso
 
 /**
  * Whether a lesson can be deleted (handoff 16a, from edit mode): an imported
- * clip, and only while no song is made of it.
+ * clip, and nothing else.
  *
  * A built-in comes from the code and would be back on the next launch, and
  * keeping every one of them is also what keeps the library from ever being
- * empty, a screen nobody has drawn. A song's section is not deleted from
- * under its song, which would be left with a step it cannot play: the song is
- * split first, and then its parts are lessons like any other.
+ * empty, a screen nobody has drawn. No song is ever left with a step it
+ * cannot play: songs come as files, made of built-in lessons, and edit mode
+ * no longer combines clips into one.
  */
-export function isDeletable(
-  lesson: Pick<Lesson, "id" | "source">,
-  songs: readonly { readonly lessonIds: readonly string[] }[],
-): boolean {
-  return lesson.source === "midi-import" && !songs.some((c) => c.lessonIds.includes(lesson.id));
+export function isDeletable(lesson: Pick<Lesson, "source">): boolean {
+  return lesson.source === "midi-import";
 }
 
 /**

@@ -4,7 +4,7 @@ import type { Lesson } from "@/engine/types";
 import { stepHandsFor, type StepHand } from "@/engine/hands";
 import { BUILTIN_LESSONS } from "@/data/lessons";
 import { BUILTIN_SONGS } from "@/data/songs";
-import { usableImports } from "@/engine/library";
+import { isDeletable, usableImports } from "@/engine/library";
 import { applyEdit, usableEdits, type LessonEdit } from "@/engine/lesson-edit";
 import { persistGet, persistSet } from "./persist";
 
@@ -102,10 +102,9 @@ export const useLessons = defineStore("lessons", () => {
   }
 
   /**
-   * Delete an imported clip (handoff 16a). Only an import: a built-in would
-   * be back from the code on the next launch. Whether a song is made of it is
-   * for the caller to ask (`isDeletable`), the songs being kept elsewhere.
-   * Says whether anything was deleted.
+   * Delete an imported clip (handoff 16a), and nothing else (`isDeletable`):
+   * a built-in would be back from the code on the next launch. Says whether
+   * anything was deleted.
    *
    * The lesson the player is on stays the one they are on, its index moving
    * down if the clip stood before it. If the clip *was* that lesson, the
@@ -113,7 +112,7 @@ export const useLessons = defineStore("lessons", () => {
    */
   function removeLesson(id: string): boolean {
     const i = lessons.value.findIndex((l) => l.id === id);
-    if (i < 0 || lessons.value[i].source !== "midi-import") return false;
+    if (i < 0 || !isDeletable(lessons.value[i])) return false;
     const was = currentIndex.value;
     lessons.value = lessons.value.filter((_, j) => j !== i);
     if (i < was) currentIndex.value = was - 1;
