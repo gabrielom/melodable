@@ -28,6 +28,19 @@ export type LaneOrientation = "vertical" | "horizontal";
 export type LaneMode = "roll" | "sheet" | "page";
 
 /**
+ * How notation is spaced along a line (turn 13): by time, a beat the same
+ * width all along, so a playhead at a steady speed finds each note where its
+ * beat is; or as printed, each note given the room an engraver gives it and
+ * the playhead keeping pace with the notes instead.
+ *
+ * Kept for each view of its own (13q question 4): a page is read for the
+ * whole song at a glance and the staff to play along note by note. Only the
+ * page can be printed so far — the sheet comes after the user has tried it —
+ * so the page's is the one setting there is.
+ */
+export type Spacing = "time" | "printed";
+
+/**
  * How much colour the staff carries (handoff 12).
  *
  * Colour is not a binary here: the trainer paints two systems, the instrument
@@ -83,6 +96,7 @@ interface SettingsSnapshot {
   padLayout: PadLayout;
   laneOrientation: LaneOrientation;
   laneMode: LaneMode;
+  pageSpacing?: Spacing;
   /** Superseded by `colourMode`; still read so an old store migrates. */
   sheetInk?: "colour" | "mono";
   /** `targets` is the middle state's old name, migrated on read. */
@@ -178,6 +192,8 @@ export const useSettings = defineStore("settings", () => {
   const laneOrientation = ref<LaneOrientation>("horizontal");
   /** Roll or notation. The roll is the default — sheet is the specialist view. */
   const laneMode = ref<LaneMode>("roll");
+  /** The page's spacing. By time by default, as every page was before turn 13. */
+  const pageSpacing = ref<Spacing>("time");
   /** Sheet's colour. Everything on by default: the hues are how the app names
    *  a pitch everywhere else, so the staff arrives speaking that language. */
   const colourMode = ref<ColourMode>("all");
@@ -244,6 +260,9 @@ export const useSettings = defineStore("settings", () => {
       if (saved.laneMode === "roll" || saved.laneMode === "sheet" || saved.laneMode === "page") {
         laneMode.value = saved.laneMode;
       }
+      if (saved.pageSpacing === "time" || saved.pageSpacing === "printed") {
+        pageSpacing.value = saved.pageSpacing;
+      }
       // The two-state toggle this replaced maps straight onto the ends of
       // the new three, so an upgrade keeps whatever was chosen.
       if (saved.sheetInk === "colour") colourMode.value = "all";
@@ -279,6 +298,7 @@ export const useSettings = defineStore("settings", () => {
       padLayout,
       laneOrientation,
       laneMode,
+      pageSpacing,
       colourMode,
       noteLabel,
       keyOverride,
@@ -297,6 +317,7 @@ export const useSettings = defineStore("settings", () => {
         padLayout: padLayout.value,
         laneOrientation: laneOrientation.value,
         laneMode: laneMode.value,
+        pageSpacing: pageSpacing.value,
         colourMode: colourMode.value,
         noteLabel: noteLabel.value,
         keyOverride: keyOverride.value,
@@ -316,6 +337,7 @@ export const useSettings = defineStore("settings", () => {
     padLayout,
     laneOrientation,
     laneMode,
+    pageSpacing,
     colourMode,
     noteLabel,
     keyOverride,

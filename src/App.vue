@@ -9,7 +9,7 @@
  * timestamp mapped onto the audio clock, never at handler time.
  */
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
-import { useSettings, type PadLayout } from "@/stores/settings";
+import { useSettings, type LaneMode, type PadLayout, type Spacing } from "@/stores/settings";
 import { useLessons } from "@/stores/lessons";
 import { useMidi } from "@/composables/useMidi";
 import { useLink } from "@/composables/useLink";
@@ -1056,6 +1056,46 @@ function pickKey(fifths: number | null) {
   openMenu.value = null;
 }
 
+/**
+ * The VIEW chip's menu (turn 13, 13a): the three views, and how notation is
+ * spaced. The short hint beside each row is the design's.
+ */
+const VIEWS: { id: LaneMode; label: string; hint: string }[] = [
+  { id: "roll", label: "ROLL", hint: "notes fall" },
+  { id: "sheet", label: "SHEET", hint: "staff scrolls" },
+  { id: "page", label: "PAGE", hint: "pages turn" },
+];
+const SPACINGS: { id: Spacing; label: string; hint: string }[] = [
+  { id: "time", label: "BY TIME", hint: "even beats" },
+  { id: "printed", label: "AS PRINTED", hint: "like paper" },
+];
+
+/**
+ * The spacing the menu shows as chosen, and whether a row can be picked.
+ * A roll is time and has nothing to print, so both rows are greyed there, as
+ * the design draws them. The sheet is spaced by time until it can be printed
+ * too — the page went first, on the user's word — so there only `AS PRINTED`
+ * is greyed, and its hint says why.
+ */
+const spacingShown = computed<Spacing>(() => (pageOn.value ? settings.pageSpacing : "time"));
+function spacingOffered(id: Spacing): boolean {
+  if (pageOn.value) return true;
+  return settings.laneMode === "sheet" && id === "time";
+}
+function spacingHint(s: { id: Spacing; hint: string }): string {
+  return settings.laneMode === "sheet" && s.id === "printed" ? "page only" : s.hint;
+}
+
+function pickView(id: LaneMode) {
+  settings.laneMode = id;
+  openMenu.value = null;
+}
+
+function pickSpacing(id: Spacing) {
+  if (pageOn.value) settings.pageSpacing = id;
+  openMenu.value = null;
+}
+
 // The palette lives in CSS custom properties keyed off `data-theme` on <html>;
 // the canvas renderers get the same values as data via `engine/theme.ts`.
 watch(
@@ -1097,13 +1137,14 @@ const padLayouts: Array<{ id: PadLayout; label: string; hint: string }> = [
  * two open at once reads as a mistake. The bar lifts above the stage while
  * any of them is showing so the panel isn't clipped by the lane canvas.
  */
-type BarMenu = "pad" | "device" | "volume" | "key" | null;
+type BarMenu = "pad" | "device" | "volume" | "key" | "view" | null;
 const openMenu = ref<BarMenu>(null);
 const padMenuOpen = computed(() => openMenu.value === "pad");
 const volMenuOpen = computed(() => openMenu.value === "volume");
 const padMenuRoot = ref<HTMLElement | null>(null);
 const volMenuRoot = ref<HTMLElement | null>(null);
 const keyMenuRoot = ref<HTMLElement | null>(null);
+const viewMenuRoot = ref<HTMLElement | null>(null);
 
 function toggleMenu(which: Exclude<BarMenu, null>) {
   openMenu.value = openMenu.value === which ? null : which;
@@ -1145,6 +1186,9 @@ function onPadMenuPointer(e: PointerEvent) {
   if (padMenuOpen.value && padMenuRoot.value && !padMenuRoot.value.contains(t)) openMenu.value = null;
   if (volMenuOpen.value && volMenuRoot.value && !volMenuRoot.value.contains(t)) openMenu.value = null;
   if (openMenu.value === "key" && keyMenuRoot.value && !keyMenuRoot.value.contains(t)) {
+    openMenu.value = null;
+  }
+  if (openMenu.value === "view" && viewMenuRoot.value && !viewMenuRoot.value.contains(t)) {
     openMenu.value = null;
   }
 }
@@ -1403,45 +1447,59 @@ watch(
         </button>
       </div>
 
-      <!-- Roll or notation. Piano only: a treble staff read by pitch, with a
-           keyboard under it, says nothing about a drum pad — so for a pads
-           lesson the pair is simply not there. -->
-      <div
+      <!-- Roll, sheet or pages, and how notation is spaced: one chip and its
+           menu (turn 13, 13a), where ROLL | SHEET | PAGE stood. Spacing as
+           printed is a way to space the sheet and the page, not a fourth
+           view, so it is a group in the menu rather than a segment. The chip
+           reads VIEW and nothing else, on the user's word: what is on the
+           stage already says which view it is. Piano only: a treble staff
+           read by pitch, with a keyboard under it, says nothing about a drum
+           pad — so for a pads lesson the chip is simply not there. -->
+      <span
         v-if="view === 'trainer' && sheetAvailable"
-        class="seg"
-        role="group"
-        aria-label="Note display"
+        ref="viewMenuRoot"
+        class="seg-wrap keychip-wrap"
       >
         <button
-          class="seg-i"
-          :class="{ on: settings.laneMode === 'roll' }"
-          :aria-pressed="settings.laneMode === 'roll'"
-          data-tip="Notes as a falling roll"
-          @click="settings.laneMode = 'roll'"
+          class="field keychip viewchip"
+          :class="{ open: openMenu === 'view' }"
+          :aria-expanded="openMenu === 'view'"
+          aria-haspopup="menu"
+          aria-label="View"
+          data-tip="Roll, sheet or pages, and how notation is spaced"
+          @click="toggleMenu('view')"
         >
-          ROLL
+          <b>VIEW</b>
+          <i class="caret">{{ openMenu === "view" ? "\u25b4" : "\u25be" }}</i>
         </button>
-        <button
-          class="seg-i"
-          :class="{ on: settings.laneMode === 'sheet' }"
-          :aria-pressed="settings.laneMode === 'sheet'"
-          data-tip="Notes as notation on a staff"
-          @click="settings.laneMode = 'sheet'"
-        >
-          SHEET
-        </button>
-        <!-- The same notation laid out as printed pages, two at a time,
-             turning by themselves (turn 12). -->
-        <button
-          class="seg-i"
-          :class="{ on: settings.laneMode === 'page' }"
-          :aria-pressed="settings.laneMode === 'page'"
-          data-tip="Notes as printed pages that turn by themselves"
-          @click="settings.laneMode = 'page'"
-        >
-          PAGE
-        </button>
-      </div>
+        <div v-if="openMenu === 'view'" class="menu view-menu" role="menu" data-tauri-drag-region="false">
+          <div class="menu-head">VIEW</div>
+          <button
+            v-for="v in VIEWS"
+            :key="v.id"
+            class="menu-row"
+            :class="{ on: settings.laneMode === v.id }"
+            role="menuitemradio"
+            :aria-checked="settings.laneMode === v.id"
+            @click="pickView(v.id)"
+          >
+            {{ v.label }}<i>{{ v.hint }}</i>
+          </button>
+          <div class="menu-head rule">SPACING</div>
+          <button
+            v-for="sp in SPACINGS"
+            :key="sp.id"
+            class="menu-row"
+            :class="{ on: spacingShown === sp.id }"
+            role="menuitemradio"
+            :aria-checked="spacingShown === sp.id"
+            :disabled="!spacingOffered(sp.id)"
+            @click="pickSpacing(sp.id)"
+          >
+            {{ sp.label }}<i>{{ spacingHint(sp) }}</i>
+          </button>
+        </div>
+      </span>
 
       <span v-if="view === 'home'" class="wordmark">MELODABLE</span>
 
@@ -2139,6 +2197,15 @@ watch(
    `NOTE` — every step of a built-in song has such a title. The title gives
    way alone. */
 .keychip-wrap { position: relative; display: inline-flex; flex: none; }
+/* The VIEW chip is the key chip with nothing to report: the stage says which
+   view is up, and the menu says the rest (turn 13, on the user's word). */
+.viewchip b { letter-spacing: 1.2px; }
+/* Two groups in one menu, a hairline between them, as 13a draws it. */
+.menu-head.rule { margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--hair); }
+/* A row that means nothing in this view: the spacing, in a roll. */
+.menu-row:disabled { opacity: 0.4; cursor: default; }
+.menu-row:disabled:hover { background: none; }
+.menu-row.on:disabled:hover { background: var(--active); }
 
 .tempo {
   gap: 5px;
