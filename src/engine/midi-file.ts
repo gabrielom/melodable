@@ -11,7 +11,8 @@
  * overridable in the import dialog.
  */
 
-import { TEMPO_MAX, TEMPO_MIN, type InstrumentType, type Lesson, type NoteEvent } from "./types";
+import { clampTempo } from "./lesson-edit";
+import type { InstrumentType, Lesson, NoteEvent } from "./types";
 import { PADS, PAD_TO_NOTE, looksLikeDrums, noteToPad } from "./gm";
 import { noteName } from "./pitch";
 import { gridFor, momentsOf, snapLength, snapTo } from "./quantize";
@@ -28,8 +29,8 @@ export interface RawMidiNote {
    * importer used to throw it away; a held note in the clip has to survive
    * into the lesson or the sustain judgement has nothing to grade.
    *
-   * Zero for a note whose off never arrives — a truncated file, or a clip
-   * that ends on a sounding note.
+   * Zero for a note whose off never arrives: a clip that ends on a sounding
+   * note. (A file cut short is not read at all.)
    */
   durationTicks: number;
 }
@@ -132,8 +133,9 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
   const dv = new DataView(buffer);
   let p = 0;
 
+  let limit = dv.byteLength;
   const need = (n: number) => {
-    if (p + n > dv.byteLength) throw new Error("Unexpected end of MIDI data");
+    if (p + n > limit) throw new Error("Unexpected end of MIDI data");
   };
   const u8 = () => {
     need(1);
@@ -157,20 +159,24 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
     for (let i = 0; i < n; i++) s += String.fromCharCode(dv.getUint8(p++));
     return s;
   };
-  // Variable-length quantity, capped so a corrupt byte can't spin forever.
+  const skip = (n: number) => {
+    need(n);
+    p += n;
+  };
   const vlq = () => {
     let v = 0;
-    let b: number;
-    let guard = 0;
-    do {
-      b = u8();
+    for (let i = 0; i < 4; i++) {
+      const b = u8();
       v = (v << 7) | (b & 0x7f);
-    } while (b & 0x80 && ++guard < 8);
-    return v;
+      if (!(b & 0x80)) return v;
+    }
+    throw new Error("Invalid MIDI variable-length quantity");
   };
 
   if (str(4) !== "MThd") throw new Error("Not a MIDI file (missing MThd header)");
   const headerLen = u32();
+  if (headerLen < 6) throw new Error("Invalid MIDI header length");
+  need(headerLen);
   const headerEnd = p + headerLen;
   u16(); // format (0/1/2) — we merge all tracks either way
   const ntrks = u16();
@@ -185,10 +191,10 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
   const notes: RawMidiNote[] = [];
 
   for (let t = 0; t < ntrks; t++) {
-    if (p + 8 > dv.byteLength) break;
     if (str(4) !== "MTrk") throw new Error("Bad track header (missing MTrk)");
     const len = u32();
-    const end = Math.min(p + len, dv.byteLength);
+    need(len);
+    limit = p + len; // A partial event cannot consume the following track header.
     let tick = 0;
     let running = 0;
     // Notes still sounding, so a note-off can date the one it belongs to.
@@ -196,7 +202,7 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
     // closed must not be "ended" by a note-off in the next.
     const open = new Map<number, RawMidiNote>();
 
-    while (p < end) {
+    while (p < limit) {
       tick += vlq();
       need(1);
       let status = dv.getUint8(p);
@@ -228,18 +234,18 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
         } else if (meta === 0x58 && l >= 2) {
           const numer = u8();
           const denomPow = u8();
-          for (let i = 2; i < l; i++) u8();
+          skip(l - 2);
           if (!timeSigSet) {
             beatsPerBar = quartersPerBar(numer, 2 ** denomPow) ?? beatsPerBar;
             timeSigSet = true;
           }
         } else {
-          for (let i = 0; i < l; i++) u8();
+          skip(l);
         }
       } else if (status === 0xf0 || status === 0xf7) {
         // sysex — skip
         const l = vlq();
-        for (let i = 0; i < l; i++) u8();
+        skip(l);
       } else if (hi === 0x90 || hi === 0x80) {
         const pitch = u8();
         const vel = u8();
@@ -265,7 +271,8 @@ export function parseMidiFile(buffer: ArrayBuffer): ParsedMidi {
         break;
       }
     }
-    p = end;
+    p = limit;
+    limit = dv.byteLength;
   }
 
   notes.sort((a, b) => a.tick - b.tick);
@@ -352,11 +359,11 @@ export function midiToLesson(
   if (parsed.notes.length === 0) throw new Error("No notes found in this MIDI clip");
 
   const beatsPerBar = parsed.beatsPerBar || 4;
-  const raw = parsed.notes.map((n) => ({ ...n, beat: n.tick / parsed.ppq }));
+  const raw = parsed.notes;
 
   // Drop leading empty bars so the clip starts on a downbeat near 0.
   let minBeat = Infinity;
-  for (const n of raw) minBeat = Math.min(minBeat, n.beat);
+  for (const n of raw) minBeat = Math.min(minBeat, n.tick / parsed.ppq);
   const shift = Math.floor(minBeat / beatsPerBar) * beatsPerBar;
 
   const isDrums = looksLikeDrums(
@@ -368,9 +375,13 @@ export function midiToLesson(
   // For pads, route pitches to pad lanes and place unknown percussion on spare
   // pads (consistent per pitch). For piano the pitch is used directly.
   const usedPads = new Set<number>();
-  for (const n of raw) {
-    const pad = noteToPad(n.pitch);
-    if (pad !== null) usedPads.add(pad);
+  const counts = new Map<number, number>();
+  if (instrument === "pads") {
+    for (const { pitch } of raw) {
+      counts.set(pitch, (counts.get(pitch) ?? 0) + 1);
+      const pad = noteToPad(pitch);
+      if (pad !== null) usedPads.add(pad);
+    }
   }
   const spares = SPARE_PADS.filter((p) => !usedPads.has(p));
   const remap = new Map<number, number>();
@@ -395,7 +406,7 @@ export function midiToLesson(
   const notes: NoteEvent[] = raw
     .map((n) => ({
       ...(hands ? { hand: hands.get(partOf(n)) } : {}),
-      time: Number((n.beat - shift).toFixed(4)),
+      time: Number((n.tick / parsed.ppq - shift).toFixed(4)),
       pitch: instrument === "pads" ? padPitchFor(n.pitch) : n.pitch,
       // Pads are struck, not held: a drum has already decayed by the time you
       // could let go of the pad, so a sustain judgement there would grade
@@ -416,8 +427,6 @@ export function midiToLesson(
       : [...new Set(notes.map((n) => n.pitch))].sort((a, b) => a - b).map(noteName);
 
   // Where each source pitch landed, busiest first — the dialog's table.
-  const counts = new Map<number, number>();
-  for (const n of raw) counts.set(n.pitch, (counts.get(n.pitch) ?? 0) + 1);
   const mapping =
     instrument === "pads"
       ? [...counts.entries()]
@@ -430,11 +439,7 @@ export function midiToLesson(
       : [];
 
   const cleanName = name.replace(/\.(mid|midi)$/i, "").slice(0, 40).trim() || "Imported clip";
-  const bpm = Math.min(
-    Math.max(Math.round(opts.bpm ?? parsed.bpm ?? 120), TEMPO_MIN),
-    TEMPO_MAX,
-  );
-
+  const bpm = clampTempo(opts.bpm ?? parsed.bpm ?? 120);
   const lesson: Lesson = {
     id: `import-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,
     name: cleanName,

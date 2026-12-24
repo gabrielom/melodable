@@ -8,7 +8,7 @@
  * route through the same scorer; hardware hits are graded at their midir
  * timestamp mapped onto the audio clock, never at handler time.
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { useSettings, type LaneMode, type PadLayout, type Spacing } from "@/stores/settings";
 import { useLessons } from "@/stores/lessons";
 import { useMidi } from "@/composables/useMidi";
@@ -216,20 +216,25 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const importOpen = ref(false);
 const importFileName = ref("");
 const importError = ref<string | null>(null);
-const importParsed = ref<ParsedMidi | null>(null);
-const importInstrument = ref<InstrumentType>("pads");
+// Shallow: the parsed file is read and never changed, and a clip is thousands
+// of notes that would each be wrapped to no purpose.
+const importParsed = shallowRef<ParsedMidi | null>(null);
+/** The instrument picked in the dialog; none until then, and the clip's own is read. */
+const importInstrument = ref<InstrumentType>();
 /** Reassignments made in the dialog's mapping table, by source pitch. */
 const importPadOverrides = ref<Record<number, number>>({});
 
 const importResult = computed(() => {
   if (!importParsed.value) return null;
   try {
-    return midiToLesson(importParsed.value, importFileName.value, {
+    const result = midiToLesson(importParsed.value, importFileName.value, {
       instrument: importInstrument.value,
       padOverrides: importPadOverrides.value,
     });
-  } catch {
-    return null;
+    return { ...result, error: null };
+  } catch (err) {
+    // A file that parses and cannot be a lesson (it has no notes) says why.
+    return { lesson: null, analysis: null, error: err instanceof Error ? err.message : String(err) };
   }
 });
 const importAnalysis = computed(() => importResult.value?.analysis ?? null);
@@ -249,10 +254,10 @@ async function onImportFile(e: Event) {
   importParsed.value = null;
   importPadOverrides.value = {};
   try {
-    const parsed = parseMidiFile(await file.arrayBuffer());
-    // Seed the instrument toggle from auto-detection; the user can override.
-    importInstrument.value = midiToLesson(parsed, file.name).analysis.instrument;
-    importParsed.value = parsed;
+    // No instrument picked yet: the toggle shows the one read off the clip
+    // (`analysis.instrument`) until the user overrides it.
+    importInstrument.value = undefined;
+    importParsed.value = parseMidiFile(await file.arrayBuffer());
   } catch (err) {
     importError.value = err instanceof Error ? err.message : String(err);
   }
@@ -261,7 +266,7 @@ async function onImportFile(e: Event) {
 
 function confirmImport(payload: { name: string; bpm: number }) {
   const built = importResult.value;
-  if (built) lessons.addLesson({ ...built.lesson, name: payload.name, bpm: payload.bpm });
+  if (built?.lesson) lessons.addLesson({ ...built.lesson, name: payload.name, bpm: payload.bpm });
   closeImport();
 }
 
@@ -2330,8 +2335,8 @@ watch(
       v-if="importOpen"
       :file-name="importFileName"
       :analysis="importAnalysis"
-      :error="importError"
-      :instrument="importInstrument"
+      :error="importError ?? importResult?.error ?? null"
+      :instrument="importInstrument ?? importAnalysis?.instrument ?? 'pads'"
       @instrument="(i: InstrumentType) => (importInstrument = i)"
       @remap="(m) => (importPadOverrides = { ...importPadOverrides, [m.pitch]: m.pad })"
       @confirm="confirmImport"
