@@ -333,6 +333,40 @@ describe("a bar, as printed", () => {
     expect(last(printedBar(quavers, 4, 0.5, 0, BARLINE))).toBeCloseTo(HEAD + 0.45 * PRINT_SPACE + 0.9, 9);
   });
 
+  it("keeps an empty bar five spaces wide for its rest, however tight the line", () => {
+    // Set tight, the room four beats ask for shrinks to nothing; the whole
+    // rest still needs somewhere to stand.
+    expect(printedBar([], 4, 0.5, 0, BARLINE).width).toBeCloseTo(5 * PRINT_SPACE, 9);
+    expect(printedBar([], 4, 0.5, 0.5, BARLINE).width).toBeCloseTo(5 * PRINT_SPACE, 9);
+    // Loose, it is as wide as its four beats.
+    expect(printedBar([], 4, 0.5, 2, BARLINE).width).toBeCloseTo(2 * printedRoom(4, 0.5), 9);
+  });
+
+  it("stands the closing barline 0.6 of the last note's room after it, the rest being the next bar's", () => {
+    const last = (bar: { width: number; x: number[] }) => bar.width - bar.x[bar.x.length - 1];
+    // A quaver's two spaces, stretched by three: 0.6 of that is before the line.
+    expect(last(printedBar(quavers, 4, 0.5, 3, BARLINE))).toBeCloseTo(0.6 * 3 * 2 * PRINT_SPACE, 9);
+    // A crotchet's three spaces likewise, whatever stands before it.
+    expect(last(printedBar([plain(0), plain(3)], 4, 0.5, 3, BARLINE))).toBeCloseTo(0.6 * 3 * 3 * PRINT_SPACE, 9);
+  });
+
+  it("leaves out a column that is not in the bar", () => {
+    const own = printedBar(quavers, 4, 0.5, 1, BARLINE);
+    // The bar before's last quaver, and a column on the next barline, which
+    // is where `barColumns` puts one past the pattern's end.
+    const strays = printedBar([plain(-0.5), ...quavers, plain(4)], 4, 0.5, 1, BARLINE);
+    expect(strays.at).toEqual(own.at);
+    expect(strays.x).toEqual(own.x);
+    expect(strays.width).toBe(own.width);
+    // A bar of nothing but strays is an empty bar.
+    expect(printedBar([plain(4), plain(5.5)], 4, 0.5, 1, BARLINE)).toEqual(printedBar([], 4, 0.5, 1, BARLINE));
+    // A downbeat a hair early is still this bar's downbeat, ink and all.
+    const sharp = { at: -1e-12, head: HEAD, accidental: 30, right: HEAD };
+    const early = printedBar([sharp, plain(1)], 4, 0.5, 1, BARLINE);
+    expect(early.at).toEqual([0, 1]);
+    expect(early.x[0]).toBeCloseTo(0.9 + 30 + 0.34 * PRINT_SPACE, 9);
+  });
+
   it("sorts a score's columns into its bars, each counted from the bar's first beat", () => {
     const col = (beat: number) => ({ beat, head: HEAD, accidental: 0, right: HEAD });
     const bars = barColumns([col(0), col(0.5), col(4), col(7.5)], 4, 2);
@@ -355,11 +389,22 @@ describe("a line, as printed", () => {
     expect(printedWidth(bars, 4, 0.5, k, BARLINE)).toBeCloseTo(room, 6);
   });
 
+  /** Four bars of sixteenths whose ink, not their rooms, decides every place until the stretch is near two. */
+  const crowded = Array.from({ length: 4 }, () =>
+    Array.from({ length: 16 }, (_, i) => ({ at: i / 4, head: 30, accidental: 30, right: 30 })),
+  );
+
   it("is as tight as its ink allows when even that overruns", () => {
-    const crowded = Array.from({ length: 4 }, () =>
-      Array.from({ length: 16 }, (_, i) => ({ at: i / 4, head: 30, accidental: 30, right: 30 })),
-    );
     expect(printedStretch(crowded, 4, 0.25, room, BARLINE)).toBe(0);
+  });
+
+  it("is the tightest there is where the ink fills the room exactly", () => {
+    // Every stretch up to one sets these bars the same, ink deciding it all,
+    // so any of them fills the room. The answer is the least: one number, and
+    // not wherever the halving happened to stop.
+    const exact = printedWidth(crowded, 4, 0.25, 0, BARLINE);
+    expect(printedWidth(crowded, 4, 0.25, 1, BARLINE)).toBe(exact);
+    expect(printedStretch(crowded, 4, 0.25, exact, BARLINE)).toBe(0);
   });
 
   /** Lines as `setLines` gives them: four bars, then a ragged two. */
@@ -521,6 +566,73 @@ describe("the playhead on a printed line", () => {
     expect(printedX(line, line.end - 1e-9)).toBeCloseTo(endX, 4);
     expect(printedPlayheadX(line, line.end)).toBeCloseTo(endX, 9);
     expect(printedPlayheadX(line, -2)).toBeCloseTo(line.knots[0].x, 9);
+  });
+
+  it("never runs past a note and back where a long note meets a run of short ones", () => {
+    // A semibreve, then sixteenths with a sharp each: the playhead crawls
+    // over the one and then moves seven times as fast. Eased with a plain
+    // mean of the two speeds it would run past the first sixteenth before it
+    // is due and come back to it.
+    const sharps: PrintColumn[] = Array.from({ length: 16 }, (_, i) => ({
+      at: i / 4,
+      head: HEAD,
+      accidental: 24,
+      right: HEAD,
+    }));
+    const [uneven] = setPrintedLines({
+      lines: [{ firstBar: 0, bars: 2, header: 181, metre: true, beatPx: 70, ragged: false }],
+      beatsPerBar: 4,
+      pace: 0.25,
+      columns: (bar) => (bar === 0 ? [plain(0)] : sharps),
+      barline: BARLINE,
+      contentW: 900,
+    });
+    const speeds = uneven.knots.slice(1).map((k, i) => (k.x - uneven.knots[i].x) / (k.beat - uneven.knots[i].beat));
+    expect(Math.max(...speeds) / Math.min(...speeds)).toBeGreaterThan(5);
+    let prev = printedX(uneven, 0);
+    for (let b = 0.001; b < uneven.end; b += 0.001) {
+      const x = printedX(uneven, b);
+      expect(x).toBeGreaterThan(prev);
+      prev = x;
+    }
+  });
+
+  it("passes a note at Fritsch and Butland's weighted speed, which leans to the nearer neighbour", () => {
+    // By hand: three beats at 10 a beat, then one at 40. At the note between,
+    // 3(3 + 1) / ((2·1 + 3)/10 + (1 + 2·3)/40) = 160/9, where the plain mean
+    // of the two speeds is 25 and their unweighted harmonic mean 16.
+    const hand: PrintedLine = {
+      start: 0,
+      end: 5,
+      knots: [
+        { beat: 0, x: 0 },
+        { beat: 3, x: 30 },
+        { beat: 4, x: 70 },
+      ],
+      barX: [-10, 110],
+      stretch: 1,
+    };
+    const h = 1e-6;
+    expect((printedX(hand, 3 + h) - printedX(hand, 3 - h)) / (2 * h)).toBeCloseTo(160 / 9, 4);
+  });
+
+  it("stays a number on a line whose notes turn back, which no layout makes", () => {
+    // The weighted mean divides by each speed, and two speeds of opposite
+    // sign cancel to a division by nothing. Such a note is passed at rest.
+    const back: PrintedLine = {
+      start: 0,
+      end: 3,
+      knots: [
+        { beat: 0, x: 0 },
+        { beat: 1, x: 50 },
+        { beat: 2, x: 0 },
+      ],
+      barX: [-10, 50],
+      stretch: 1,
+    };
+    for (let b = 0; b <= 3; b += 0.01) expect(Number.isFinite(printedX(back, b))).toBe(true);
+    const h = 1e-6;
+    expect((printedX(back, 1 + h) - printedX(back, 1 - h)) / (2 * h)).toBeCloseTo(0, 3);
   });
 
   it("places the bars either side of the line off its ends, for the ties that cross them", () => {
