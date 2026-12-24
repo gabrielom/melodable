@@ -84,6 +84,17 @@ describe("what NOTE BY NOTE waits for", () => {
     expect(walk.current?.beat).toBe(0);
   });
 
+  it("wants every key of an onset struck for that onset, not carried over from the last", () => {
+    // G3 with B3, then G3 with D4: the G belongs to both.
+    const walk = new NoteByNote(onsetsOf([note(55, 0), note(59, 0), note(55, 1), note(62, 1)]));
+    walk.strike(55);
+    expect(walk.strike(59)).toBe(true);
+    // The D alone does not finish the second: its G has not been struck yet.
+    expect(walk.strike(62)).toBe(false);
+    expect(walk.index).toBe(1);
+    expect(walk.strike(55)).toBe(true);
+  });
+
   it("has nothing to wait for in a step with nothing to play", () => {
     const walk = new NoteByNote(onsetsOf([note(67, 0, 0.5, { accompaniment: true })]));
     expect(walk.current).toBeNull();
@@ -107,6 +118,12 @@ describe("the keys lit while LISTEN plays", () => {
     const t = [note(60, 0, 0.05)];
     expect(soundingAt(t, LIT_MIN_BEATS - LIT_GAP_BEATS - 0.01)).toEqual([60]);
     expect(soundingAt(t, LIT_MIN_BEATS)).toEqual([]);
+  });
+
+  it("names a key once, however many notes are sounding on it", () => {
+    // The same C in both hands, one held under the other.
+    const t = [note(60, 0, 2), note(60, 1, 1, { accompaniment: true })];
+    expect(soundingAt(t, 1.2)).toEqual([60]);
   });
 
   it("lights nothing before a note is struck", () => {
@@ -144,6 +161,8 @@ describe("how a step is set on its pane", () => {
     const narrow = learnLines({ ...base, bars: 1, contentW: 300 });
     expect(squeezed(wide, 68)).toBe(false);
     expect(squeezed(narrow, 68)).toBe(true);
+    // Set at exactly its natural spacing, a line is not closed up.
+    expect(squeezed([{ ...wide[0], beatPx: 68 }], 68)).toBe(false);
   });
 
   /** A step `h` staff units tall that closes up below `fit` (a pane `fit` times one bar's width). */

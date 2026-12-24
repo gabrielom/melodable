@@ -62,6 +62,38 @@ describe("native event lifetime", () => {
     expect(stop).toHaveBeenCalledOnce();
   });
 
+  it("registers nothing for a scope that has gone, asked before or after it went", async () => {
+    native.listen.mockResolvedValue(vi.fn());
+    // Asked, and the scope closed before the listener could be registered.
+    const early = effectScope();
+    const first = early.run(() => useNativeEvent("probe", vi.fn()))!;
+    const asking = first();
+    early.stop();
+    expect(await asking).toBe(false);
+    // Asked after the scope had gone.
+    const late = effectScope();
+    const second = late.run(() => useNativeEvent("probe", vi.fn()))!;
+    late.stop();
+    expect(await second()).toBe(false);
+    expect(native.listen).not.toHaveBeenCalled();
+  });
+
+  it("has the listener up before Rust is asked to join a Link session", async () => {
+    const scope = effectScope();
+    let up!: () => void;
+    native.listen.mockImplementation(() => new Promise((resolve) => (up = () => resolve(vi.fn()))));
+    native.invoke.mockResolvedValue({ enabled: true, available: true, peers: 1, phase: 0, tempo: 120, clockMicros: 1 });
+    const link = scope.run(() => useLink())!;
+    const joining = link.setEnabled(true, 4, 120);
+    await vi.waitFor(() => expect(native.listen).toHaveBeenCalledOnce());
+    // Still on its way: nothing has been asked of Rust.
+    expect(native.invoke).not.toHaveBeenCalled();
+    up();
+    await joining;
+    expect(native.invoke).toHaveBeenCalledWith("link_enable", expect.anything());
+    scope.stop();
+  });
+
   it("tries the listener again after one that failed, and opens no port without it", async () => {
     const scope = effectScope();
     native.listen.mockRejectedValueOnce(new Error("no bridge")).mockResolvedValue(vi.fn());

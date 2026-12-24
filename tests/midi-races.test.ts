@@ -145,6 +145,48 @@ describe("the MIDI bridge does one thing at a time", () => {
     scope.stop();
   });
 
+  it("says a device is back only of the one that went", async () => {
+    const scope = effectScope();
+    const notices: string[] = [];
+    const midi = scope.run(() => useMidi(() => {}, (text) => notices.push(text)))!;
+    await midi.refreshPorts();
+    await midi.connect(0);
+    rust.ports = [OTHER];
+    await midi.refreshPorts(true);
+    expect(midi.gone.value).toBe(KEYS);
+    // Another device is picked while the Launchkey is away.
+    await midi.connect(0);
+    expect(midi.connectedName.value).toBe(OTHER);
+    expect(notices.some((n) => n.startsWith("device back"))).toBe(false);
+    scope.stop();
+  });
+
+  it("goes on waiting for a device that is back in the list and will not open", async () => {
+    const { midi, scope } = await opened();
+    rust.ports = [OTHER];
+    await midi.refreshPorts(true);
+    expect(midi.gone.value).toBe(KEYS);
+    // Back in the list, but something else holds it: Rust refuses the open.
+    await midi.connect(5);
+    expect(midi.error.value).not.toBe("");
+    expect(midi.connectedName.value).toBe("");
+    expect(midi.gone.value).toBe(KEYS);
+    scope.stop();
+  });
+
+  it("leaves an error the player is reading alone when the background scan runs", async () => {
+    const { midi, scope } = await opened();
+    await midi.connect(5);
+    const said = midi.error.value;
+    expect(said).not.toBe("");
+    await midi.refreshPorts(true);
+    expect(midi.error.value).toBe(said);
+    // A scan asked for by hand starts clean.
+    await midi.refreshPorts();
+    expect(midi.error.value).toBe("");
+    scope.stop();
+  });
+
   it("a pick made while a device is being reopened by itself is the one left open", async () => {
     const scope = effectScope();
     const midi = scope.run(() => useMidi(() => {}))!;
