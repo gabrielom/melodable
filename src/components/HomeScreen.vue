@@ -33,6 +33,8 @@ const props = defineProps<{
    * own name, description, tempo and key, and an imported clip can be deleted.
    */
   editing: boolean;
+  /** The key `AUTO` hands a lesson back to: a built-in's own, an import's notes'. */
+  autoKeyOf: (lesson: Lesson) => number;
 }>();
 
 const emit = defineEmits<{
@@ -423,7 +425,7 @@ function onCard(row: Row): void {
               bottom: keyAt.bottom === undefined ? undefined : `${keyAt.bottom}px`,
             }"
             :value="authoredKey(row.lesson)"
-            :auto="derivedKey(row.lesson)"
+            :auto="autoKeyOf(row.lesson)"
             @pick="(f) => pickKey(row, f)"
           />
           </Teleport>

@@ -2089,6 +2089,7 @@ for (const { key, bus } of MIXER) {
         :courses="courses.courses"
         :complete="songsComplete"
         :editing="editing"
+        :auto-key-of="lessons.autoKeyOf"
         @open="openLesson"
         @open-song="openSong"
         @edit-lesson="lessons.editLesson"
