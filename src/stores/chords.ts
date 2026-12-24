@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { usableChordOverrides } from "@/engine/library";
+import { usableChordOverrides, withoutLesson } from "@/engine/library";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -61,5 +61,12 @@ export const useChords = defineStore("chords", () => {
     void persistSet("chordOverrides", byLesson.value);
   }
 
-  return { byLesson, forLesson, setOverride };
+  /** Drop a lesson's named chords: it was deleted (handoff 16a). */
+  function forget(lessonId: string): void {
+    if (!(lessonId in byLesson.value)) return;
+    byLesson.value = withoutLesson(byLesson.value, lessonId);
+    void persistSet("chordOverrides", byLesson.value);
+  }
+
+  return { byLesson, forLesson, setOverride, forget };
 });

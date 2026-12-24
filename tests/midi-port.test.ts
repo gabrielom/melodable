@@ -40,6 +40,18 @@ describe("portToOpen", () => {
     expect(portToOpen([], undefined)).toBeNull();
     expect(portToOpen(["Launchkey MK4 37 DAW Out"], undefined)).toBeNull();
   });
+
+  it("waits for a device that went while open, and opens nothing in its place (16d)", () => {
+    const gone = "Launchkey MK4 37 MIDI Out";
+    // Unplugged: another device is there, and is not taken instead —
+    // whether the Launchkey was picked by hand or found on a first run.
+    expect(portToOpen(["IAC Bus 1"], gone, gone)).toBeNull();
+    expect(portToOpen(["IAC Bus 1"], undefined, gone)).toBeNull();
+    // Back, wherever it lands in the list.
+    expect(portToOpen(["IAC Bus 1", ...LAUNCHKEY], undefined, gone)).toBe(1);
+    // Disconnect still means nothing at all.
+    expect(portToOpen(LAUNCHKEY, null, gone)).toBeNull();
+  });
 });
 
 describe("dawCompanion", () => {

@@ -14,7 +14,7 @@ import type { InstrumentType } from "@/engine/types";
 import { tempoFromText } from "@/engine/lesson-edit";
 import { PADS } from "@/engine/gm";
 import { noteName } from "@/engine/pitch";
-import { useFocusTrap } from "@/composables/useFocusTrap";
+import { useFocusOnOpen, useFocusTrap } from "@/composables/useFocusTrap";
 
 const props = defineProps<{
   fileName: string;
@@ -86,20 +86,12 @@ function onKey(e: KeyboardEvent) {
  * reader but does nothing to the Tab key, so the trap does that part.
  */
 const panel = ref<HTMLElement | null>(null);
-let returnTo: HTMLElement | null = null;
 
 useFocusTrap(panel);
+useFocusOnOpen(() => panel.value);
 
-onMounted(() => {
-  window.addEventListener("keydown", onKey);
-  returnTo = document.activeElement as HTMLElement | null;
-  panel.value?.focus();
-});
-
-onUnmounted(() => {
-  window.removeEventListener("keydown", onKey);
-  returnTo?.focus?.();
-});
+onMounted(() => window.addEventListener("keydown", onKey));
+onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>

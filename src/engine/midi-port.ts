@@ -32,8 +32,23 @@ export function isDawPort(name: string): boolean {
   return /\bDAW\b/i.test(name);
 }
 
-export function portToOpen(ports: readonly string[], remembered: string | null | undefined): number | null {
+/**
+ * `gone` is a device that left the list while it was open (handoff 16d). It
+ * is waited for by name and nothing else is opened in its place, whatever was
+ * remembered: the player was playing on it, and their next note should not
+ * come from whatever else happens to be plugged in. Picking another from the
+ * menu, or Disconnect, is what stops the wait.
+ */
+export function portToOpen(
+  ports: readonly string[],
+  remembered: string | null | undefined,
+  gone: string | null = null,
+): number | null {
   if (remembered === null) return null;
+  if (gone !== null) {
+    const i = ports.indexOf(gone);
+    return i >= 0 ? i : null;
+  }
   if (remembered !== undefined) {
     const i = ports.indexOf(remembered);
     if (i >= 0) return i;

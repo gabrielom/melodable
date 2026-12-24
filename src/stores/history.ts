@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { usableHistory } from "@/engine/library";
+import { usableHistory, withoutLesson } from "@/engine/library";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -72,5 +72,16 @@ export const useHistory = defineStore("history", () => {
     void persistSet("history", byLesson.value);
   }
 
-  return { byLesson, attempts, best, record };
+  /**
+   * Drop every run of a lesson, both hands and each hand alone: the lesson
+   * was deleted (handoff 16a), and its id will never be used again.
+   */
+  function forget(lessonId: string): void {
+    const next = withoutLesson(byLesson.value, lessonId);
+    if (Object.keys(next).length === Object.keys(byLesson.value).length) return;
+    byLesson.value = next;
+    void persistSet("history", byLesson.value);
+  }
+
+  return { byLesson, attempts, best, record, forget };
 });

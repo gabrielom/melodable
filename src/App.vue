@@ -24,6 +24,8 @@ import DeviceMenu from "@/components/DeviceMenu.vue";
 import MidiMonitor from "@/components/MidiMonitor.vue";
 import HomeScreen from "@/components/HomeScreen.vue";
 import { useCourses } from "@/stores/courses";
+import { useHistory } from "@/stores/history";
+import { useChords } from "@/stores/chords";
 import ImportDialog from "@/components/ImportDialog.vue";
 import CalibrationDialog from "@/components/CalibrationDialog.vue";
 import { useCalibration } from "@/composables/useCalibration";
@@ -38,6 +40,7 @@ import { HAND_TITLE, type StepHand } from "@/engine/hands";
 import { type LessonEdit } from "@/engine/lesson-edit";
 import { barsWords, cardIndex, learnAside, playedWords, stepCards } from "@/components/steps";
 import { reachesTrainer, portToOpen } from "@/engine/midi-port";
+import { linkTip } from "@/engine/link-status";
 import { EdgeWatcher } from "@/engine/edge-gesture";
 import { isTauri } from "@/composables/useMidi";
 import { otherKind, type LogRow } from "@/components/midi-log";
@@ -123,17 +126,29 @@ function openSong(courseId: string) {
 /**
  * Edit mode on home: switched from the pencil in the home bar, and nothing of
  * it is drawn until it is on. Every card becomes a form for its own name,
- * description, tempo and key; lessons can be picked to combine into a song;
- * a song can be split back apart.
+ * description, tempo and key, and an imported clip can be deleted. It no
+ * longer combines lessons into songs (the user's word, 23 Dec 2026): songs
+ * come as song files built into the app.
  */
 const editing = ref(false);
 
-function combineSong(name: string, lessonIds: string[]) {
-  courses.combine(name, lessonIds);
-}
-
 function editLesson(lessonId: string, edit: LessonEdit) {
   lessons.editLesson(lessonId, edit);
+}
+
+/**
+ * Delete an imported clip (handoff 16a), held for a second on its card in
+ * edit mode. Only an import (`isDeletable`, which the lessons store asks).
+ * Its run history and the chords named on it go with it — kept under an id
+ * nothing will ever use again, they would only be weight in the store. There
+ * is no undo; the hold is the confirmation.
+ */
+const runHistory = useHistory();
+const namedChords = useChords();
+function deleteLesson(lessonId: string) {
+  if (!lessons.removeLesson(lessonId)) return;
+  runHistory.forget(lessonId);
+  namedChords.forget(lessonId);
 }
 
 /**
@@ -469,6 +484,8 @@ const {
   available: linkAvailable,
   enabled: linkOn,
   peers: linkPeers,
+  refused: linkRefused,
+  status: linkStatus,
   probe: probeLink,
   setEnabled: setLinkEnabled,
   proposeTempo: proposeLinkTempo,
@@ -477,6 +494,24 @@ const {
 function toggleLink() {
   void setLinkEnabled(!linkOn.value, linkQuantum.value, bpm.value);
 }
+
+/**
+ * What the toggle says, and when it says it unasked (handoff 16b): a join
+ * that was refused, and a session that has stayed empty, raise the toggle's
+ * own tip for a few seconds — the explanation lives in the bar's tooltips,
+ * and a tooltip nobody points at would never be read. Only where the toggle
+ * is: it is on the home bar alone, and a session left on during a run is
+ * not interrupted.
+ */
+const linkTipText = computed(() => linkTip(linkStatus.value, linkPeers.value, linkRefused.value));
+const linkButton = ref<HTMLElement | null>(null);
+const barTips = ref<InstanceType<typeof BarTooltip> | null>(null);
+watch(linkStatus, (s, was) => {
+  if (s === was || (s !== "alone" && s !== "refused")) return;
+  void nextTick(() => {
+    if (linkButton.value) barTips.value?.announce(linkButton.value);
+  });
+});
 
 // A lesson in another time signature means another bar length — re-agree it.
 watch(linkQuantum, (q) => {
@@ -885,13 +920,27 @@ function onMidiMessage(m: MidiMessage) {
       void noteOn(m.note, m.velocity, "hardware", hitTime);
     }
     watchForEdgeGesture(m, hitTime);
+    hardwareHeld.add(m.note);
   } else if (m.kind === "noteoff") {
     // Graded at the timestamp midir stamped it with, like a strike — a hold
     // measured at "whenever the handler ran" would inherit every delivery
     // hiccup between the controller and here.
     noteOff(m.note, hardwareHitTime(m.timestampMicros));
     edges.up(m.note, m.channel);
+    hardwareHeld.delete(m.note);
   }
+}
+
+/**
+ * Notes the device has down. A device that goes with keys held never sends
+ * their note-offs (handoff 16d), so they are let go when it goes, as keys
+ * of the computer's are when the window loses the keyboard: left alone they
+ * stayed lit, and a hold stayed open in the scorer.
+ */
+const hardwareHeld = new Set<number>();
+function releaseHardware() {
+  for (const note of hardwareHeld) noteOff(note);
+  hardwareHeld.clear();
 }
 
 // --------------------------------------------------- four-corner gesture
@@ -937,6 +986,7 @@ const {
   ports,
   connectedIndex,
   connectedName,
+  gone: midiGone,
   error: midiError,
   busy: midiBusy,
   refreshPorts,
@@ -944,9 +994,13 @@ const {
   disconnect,
 } = useMidi(onMidiMessage, pushNotice);
 
-// A device opened or dropped: nothing of the last one is still held, and the
-// new one's width starts from what its name says.
-watch(connectedName, (name) => edges.reset(name));
+// A device opened, dropped or gone: nothing of the last one is still held —
+// its note-offs will not come through a port that is closed — and the new
+// one's width starts from what its name says.
+watch(connectedName, (name) => {
+  edges.reset(name);
+  releaseHardware();
+});
 
 /**
  * Pick a device from the menu: open it and remember it by name, so the next
@@ -968,18 +1022,36 @@ async function dropDevice(): Promise<void> {
  * Reopen the remembered device, or on first run take the controller that is
  * plugged in (`portToOpen`). Runs once the settings are in and then every few
  * seconds while nothing is open, which is what catches a controller plugged
- * in after launch. It stops asking the moment a port is open.
+ * in after launch.
+ *
+ * With a device open it goes on looking, for one thing: whether the device
+ * is still in the list (handoff 16d). Gone, it is waited for by name and
+ * reopened the moment it is back, with nothing else opened in its place.
+ * Not during a run: a scan asks the OS for its ports on the app's main
+ * thread, which carries the notes in too, and a run is the one time a few
+ * milliseconds there could be felt. The run keeps going if the device goes
+ * (the computer keyboard still plays), and the first scan after it says so.
  */
 let autoConnecting = false;
 async function autoConnect(): Promise<void> {
   // Its own guard rather than `midiBusy`: the menu's scan on mount sets that,
   // and backing off for it made launch wait a whole scan interval.
-  if (autoConnecting || !settings.hydrated || connectedIndex.value !== null) return;
+  if (autoConnecting || !settings.hydrated) return;
+  if (connectedIndex.value !== null) {
+    if (playing.value) return;
+    autoConnecting = true;
+    try {
+      await refreshPorts(true);
+    } finally {
+      autoConnecting = false;
+    }
+    return;
+  }
   if (settings.midiDevice === null) return;
   autoConnecting = true;
   try {
     await refreshPorts(true);
-    const i = portToOpen(ports.value, settings.midiDevice);
+    const i = portToOpen(ports.value, settings.midiDevice, midiGone.value || null);
     if (i !== null && connectedIndex.value === null) await connect(i);
   } finally {
     autoConnecting = false;
@@ -1675,17 +1747,17 @@ watch(
         {{ cardCount }}<i>LESSONS</i>
       </span>
 
-      <!-- Home only: edit mode — names, descriptions, tempo, key, combining
-           lessons into a song and splitting one apart. Nothing of it is drawn
-           on home until this is on. A pencil in the icons' own terms (16-unit
-           box, 1.5 stroke, round ends); it is ours, not from a handoff. -->
+      <!-- Home only: edit mode — names, descriptions, tempo, key, and
+           deleting an imported clip. Nothing of it is drawn on home until
+           this is on. A pencil in the icons' own terms (16-unit box, 1.5
+           stroke, round ends); it is ours, not from a handoff. -->
       <button
         v-if="view === 'home'"
         class="ico"
         :class="{ on: editing }"
         :aria-pressed="editing"
         aria-label="Edit lessons"
-        data-tip="Edit lessons: names, tempo, key — combine into songs, or split them"
+        data-tip="Edit lessons: names, descriptions, tempo and key, or delete an imported clip"
         @click="editing = !editing"
       >
         <svg
@@ -1782,14 +1854,13 @@ watch(
            *linked* instead of *two pills*. -->
       <button
         v-if="linkAvailable && view === 'home'"
+        ref="linkButton"
         class="ico link"
-        :class="{ on: linkOn }"
+        :class="{ on: linkOn, [`link-${linkStatus}`]: true }"
         :aria-pressed="linkOn"
-        :data-tip="
-          linkOn
-            ? `Ableton Link on — ${linkPeers} peer(s). Tempo and downbeat follow the session.`
-            : 'Ableton Link — lock tempo and downbeat to Ableton'
-        "
+        aria-label="Ableton Link"
+        :aria-description="linkStatus === 'alone' || linkStatus === 'refused' ? linkTipText : undefined"
+        :data-tip="linkTipText"
         @click="toggleLink"
       >
         <svg
@@ -1807,7 +1878,11 @@ watch(
           <path d="M9 5.2h2.7a2.8 2.8 0 0 1 0 5.6H9" />
           <path d="M5.6 8h4.8" />
         </svg>
+        <!-- The peer count, and in its place "!" for a join that was refused
+             (16b). Amber, the bar's chrome accent, where something wants a
+             look: refused, or on with nobody else there past the wait. -->
         <i v-if="linkOn" class="peerbadge num">{{ linkPeers }}</i>
+        <i v-else-if="linkStatus === 'refused'" class="peerbadge num" aria-hidden="true">!</i>
       </button>
 
       <!-- Home-only, with the instrument switch, Link and import: what is
@@ -1825,6 +1900,7 @@ watch(
         :ports="ports"
         :connected-index="connectedIndex"
         :connected-name="connectedName"
+        :gone="midiGone"
         :busy="midiBusy"
         :error="midiError"
         @refresh="refreshPorts()"
@@ -2030,10 +2106,9 @@ watch(
         :editing="editing"
         @open="openLesson"
         @open-song="openSong"
-        @combine="combineSong"
         @edit-lesson="editLesson"
         @edit-song="editSong"
-        @split="courses.split"
+        @delete="deleteLesson"
         @done="editing = false"
         @import="openImport"
       />
@@ -2265,7 +2340,7 @@ watch(
 
     <!-- Last, and outside the bar, so it is clipped by nothing and painted
          over everything. It finds its own targets by `data-tip`. -->
-    <BarTooltip :suppressed="openMenu !== null" />
+    <BarTooltip ref="barTips" :suppressed="openMenu !== null" />
   </div>
 </template>
 
@@ -2697,6 +2772,10 @@ watch(
    made it disappear exactly when Link was running. Light keeps
    `--active-txt` from `.ico.on`. */
 :root[data-theme="dark"] .link.on { color: var(--head); }
+/* Refused, or alone past the wait (16b): the badge turns the bar's chrome
+   accent, which says "look here" and is no rating. */
+.link.link-refused .peerbadge,
+.link.link-alone .peerbadge { background: var(--led1); color: var(--on-led1); }
 .peerbadge {
   position: absolute;
   top: -4px;

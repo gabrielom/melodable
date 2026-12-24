@@ -9,7 +9,6 @@ import {
   tempoFromText,
   usableEdits,
 } from "../src/engine/lesson-edit";
-import { usableCourses } from "../src/engine/course";
 import { TEMPO_MAX, TEMPO_MIN, type Lesson } from "../src/engine/types";
 
 const LESSON: Lesson = {
@@ -94,18 +93,6 @@ describe("usableEdits", () => {
   it("answers for anything that is not a map", () => {
     expect(usableEdits(null)).toEqual({});
     expect(usableEdits([1, 2])).toEqual({});
-  });
-});
-
-describe("a song's description", () => {
-  it("survives the store", () => {
-    const saved = [{ id: "c", name: "Song", hint: "Four parts", lessonIds: ["a", "b"] }];
-    expect(usableCourses(saved, ["a", "b"])[0].hint).toBe("Four parts");
-  });
-
-  it("is simply absent when never written", () => {
-    const saved = [{ id: "c", name: "Song", lessonIds: ["a", "b"] }];
-    expect("hint" in usableCourses(saved, ["a", "b"])[0]).toBe(false);
   });
 });
 

@@ -10,6 +10,8 @@ const props = defineProps<{
   ports: string[];
   connectedIndex: number | null;
   connectedName: string;
+  /** A device that went while it was open, waited for by name (16d); empty when none. */
+  gone: string;
   busy: boolean;
   error: string;
 }>();
@@ -24,9 +26,21 @@ const emit = defineEmits<{
 
 const root = ref<HTMLElement | null>(null);
 
+/**
+ * A device that has gone keeps its name on the chip, with its light off
+ * (handoff 16d): the chip says which device the app is waiting for, and that
+ * it is not there. The light is the connection and nothing else.
+ */
 const label = computed(() => {
   if (props.connectedIndex !== null) return props.connectedName.toUpperCase();
+  if (props.gone) return props.gone.toUpperCase();
   return props.ports.length ? "SELECT DEVICE" : "NO DEVICE";
+});
+
+const tip = computed(() => {
+  if (props.connectedIndex !== null) return `Connected: ${props.connectedName}`;
+  if (props.gone) return `${props.gone} was unplugged. It reconnects by itself when it is back.`;
+  return "Choose a MIDI input";
 });
 
 function toggle() {
@@ -61,7 +75,7 @@ onUnmounted(() => {
     <button
       class="trigger"
       :class="{ live: connectedIndex !== null, open }"
-      :data-tip="connectedIndex !== null ? `Connected: ${connectedName}` : 'Choose a MIDI input'"
+      :data-tip="tip"
       @click="toggle"
     >
       <i class="dot" />
@@ -78,6 +92,10 @@ onUnmounted(() => {
       </div>
 
       <p v-if="error" class="err">{{ error }}</p>
+      <p v-else-if="gone" class="empty">
+        {{ gone }} was unplugged. It reconnects by itself when you plug it back
+        in{{ ports.length ? ", or pick another below" : "" }}.
+      </p>
       <p v-else-if="!ports.length" class="empty">
         No devices found. Plug in your controller and hit rescan.
       </p>

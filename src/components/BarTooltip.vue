@@ -50,6 +50,15 @@ const el = ref<HTMLElement | null>(null);
 let openTimer = 0;
 let warmUntil = 0;
 let target: HTMLElement | null = null;
+/** How long a tip the bar raises by itself stays up (`announce`). */
+const ANNOUNCE_MS = 9000;
+let announceTimer = 0;
+/**
+ * A control's tip can change while it is up — the Link toggle's does when
+ * someone joins the session — and the tip should say what the control says
+ * now, not what it said when the pointer arrived.
+ */
+let watcher: MutationObserver | null = null;
 
 const reducedMotion =
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -72,6 +81,13 @@ function open(on: HTMLElement, tip: string) {
   target = on;
   text.value = tip;
   shown.value = true;
+  watcher?.disconnect();
+  watcher = new MutationObserver(() => {
+    const now = on.getAttribute("data-tip");
+    if (!now || !on.isConnected) close();
+    else if (target === on) text.value = now;
+  });
+  watcher.observe(on, { attributes: true, attributeFilter: ["data-tip"] });
   // The element has to exist at its real size before it can be centred, and
   // `shown` only reaches the DOM after a paint — so place twice.
   place(on);
@@ -83,6 +99,10 @@ function open(on: HTMLElement, tip: string) {
 function close() {
   window.clearTimeout(openTimer);
   openTimer = 0;
+  window.clearTimeout(announceTimer);
+  announceTimer = 0;
+  watcher?.disconnect();
+  watcher = null;
   if (shown.value) warmUntil = performance.now() + WARM_FOR;
   shown.value = false;
   target = null;
@@ -104,6 +124,13 @@ function onOut(e: PointerEvent) {
   // Moving to a child of the same control is not leaving it.
   const to = e.relatedTarget as Node | null;
   if (to && on.contains(to)) return;
+  // Leaving a control whose tip is not the one up (the bar raised another
+  // by itself) only calls off this one's pending tip.
+  if (target !== null && on !== target) {
+    window.clearTimeout(openTimer);
+    openTimer = 0;
+    return;
+  }
   close();
 }
 
@@ -135,8 +162,30 @@ onMounted(() => {
   window.addEventListener("resize", dismiss);
 });
 
+/**
+ * Put a control's tip up without the pointer on it: the bar saying something
+ * the player has not asked about yet — a Link join refused, a session with
+ * nobody else in it (handoff 16b). It stays a few seconds, longer if the
+ * pointer comes to rest on the control, and anything that closes a tip
+ * closes it; nothing is raised over an open menu.
+ */
+function announce(on: HTMLElement): void {
+  const tip = on.getAttribute("data-tip");
+  if (!tip || props.suppressed || !on.isConnected) return;
+  window.clearTimeout(openTimer);
+  open(on, tip);
+  window.clearTimeout(announceTimer);
+  announceTimer = window.setTimeout(() => {
+    announceTimer = 0;
+    if (target === on && !on.matches(":hover")) close();
+  }, ANNOUNCE_MS);
+}
+defineExpose({ announce });
+
 onUnmounted(() => {
   window.clearTimeout(openTimer);
+  window.clearTimeout(announceTimer);
+  watcher?.disconnect();
   document.removeEventListener("pointerover", onOver, true);
   document.removeEventListener("pointerout", onOut, true);
   document.removeEventListener("pointerdown", dismiss, true);

@@ -38,6 +38,7 @@ import type { StepReport } from "@/engine/course";
 import { HAND_NAME, HAND_TITLE, stepName, type StepHand } from "@/engine/hands";
 import RunFigure, { type LaneBarView } from "@/components/RunFigure.vue";
 import { useSheetFit } from "@/composables/useSheetFit";
+import { useFocusOnOpen, useFocusTrap } from "@/composables/useFocusTrap";
 
 const props = defineProps<{
   lessonName: string;
@@ -97,6 +98,19 @@ const palette = computed(() => PALETTE[settings.theme]);
 
 const sheet = ref<HTMLElement | null>(null);
 useSheetFit(sheet, "RunSummary");
+
+/**
+ * Focus goes to the run-again button as the summary opens, and back where it
+ * was as it closes; Tab stays inside until then (handoff 16g, the user's yes
+ * of 23 Dec 2026). Run again even where NEXT is the main button — their
+ * answer to the frame's third question: Space plays the section again, as it
+ * did when nothing here had focus, and a focused button takes Space for
+ * itself (`spaceIsTransport`), so Space and the button are one action.
+ */
+const root = ref<HTMLElement | null>(null);
+const again = ref<HTMLButtonElement | null>(null);
+useFocusTrap(root);
+useFocusOnOpen(() => again.value);
 
 const score = computed(() => Math.round(props.accuracy * 100));
 const isNewBest = computed(
@@ -304,7 +318,7 @@ const chartLabel = computed(() =>
 </script>
 <template>
   <!-- A plain lesson: the sheet over the lane. -->
-  <div v-if="!column" class="scrim" role="dialog" aria-modal="true" aria-label="Run complete">
+  <div v-if="!column" ref="root" class="scrim" role="dialog" aria-modal="true" aria-label="Run complete">
     <div ref="sheet" class="sheet">
       <div class="head">
         <span class="ttl">{{ title }}</span>
@@ -378,7 +392,7 @@ const chartLabel = computed(() =>
       <!-- A plain lesson has nowhere to move on to: a step of a song ends in
            the column, never here. -->
       <div class="actions">
-        <button class="act primary" @click="emit('again')">
+        <button ref="again" class="act primary" @click="emit('again')">
           <i class="tri" aria-hidden="true" />
           <span>{{ againLabel }}</span>
         </button>
@@ -476,12 +490,12 @@ const chartLabel = computed(() =>
         <button class="act primary" @click="goNext">
           <i class="tri" aria-hidden="true" /><span class="what">{{ nextLabel }}</span>
         </button>
-        <button class="act plain" @click="emit('again')">
+        <button ref="again" class="act plain" @click="emit('again')">
           <span class="what">{{ againLabel }}</span><span class="k">SPACE</span>
         </button>
       </template>
       <template v-else>
-        <button class="act primary" @click="emit('again')">
+        <button ref="again" class="act primary" @click="emit('again')">
           <i class="tri" aria-hidden="true" /><span class="what">{{ againLabel }}</span>
           <span class="k">SPACE</span>
         </button>
