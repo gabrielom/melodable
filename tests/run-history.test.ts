@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   AXIS_Y,
   BADGE,
+  COLUMN,
+  COLUMN_LANES,
   FOOT_Y,
   LANES,
   PLOT_END,
@@ -256,7 +258,7 @@ describe("the hovered score's chip", () => {
   });
 
   it("keeps both chips out of the lanes' column when the lanes are shown", () => {
-    const right = chipRight(PLOT_END.withLanes);
+    const right = chipRight(VIEW.w, LANES);
     expect(right).toBeLessThan(LANES.divider);
     const c = historyChart([0.4, 0.5, 0.6], PLOT_END.withLanes);
     for (const point of c.points) {
@@ -264,7 +266,7 @@ describe("the hovered score's chip", () => {
       expect(badgeAt(point, right).x + BADGE.w).toBeLessThanOrEqual(right);
     }
     // Without lanes the whole figure is theirs.
-    expect(chipRight(PLOT_END.full)).toBe(VIEW.w);
+    expect(chipRight(VIEW.w, null)).toBe(VIEW.w);
   });
 
   it("flips above the footer rather than covering it", () => {
@@ -311,6 +313,52 @@ describe("the weakest lanes on the history's axis", () => {
     }
     expect(LANES.divider).toBeGreaterThan(PLOT_END.withLanes);
     expect(LANES.divider).toBeLessThan(LANES.x0);
+  });
+});
+
+describe("the results column beside a song's steps", () => {
+  // Two figures 300 wide, one above the other: the history, and the lanes
+  // under it on the same scale.
+  it("runs the history to the column's edge, this run hard right", () => {
+    const c = historyChart([0.62, 0.7, 0.86], COLUMN.plotEnd);
+    expect(c.points[0].x).toBe(26);
+    expect(c.points[2].x).toBeCloseTo(COLUMN.plotEnd, 9);
+    expect(COLUMN.plotEnd).toBeLessThan(COLUMN.w);
+  });
+
+  it("keeps the BEST badge and the hovered score inside the column at every accuracy", () => {
+    for (let v = 0; v <= 1.0001; v += 0.01) {
+      for (const n of [1, 2, 6, CAP]) {
+        const attempts = Array.from({ length: n }, (_, i) => (i === n - 1 ? v : 0.5));
+        const c = historyChart(attempts, COLUMN.plotEnd);
+        for (const p of [c.points[0], c.points[n - 1]]) {
+          const b = badgeAt(p, chipRight(COLUMN.w, null));
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.x + BADGE.w).toBeLessThanOrEqual(COLUMN.w);
+          const t = tipAt(p, chipRight(COLUMN.w, null));
+          expect(t.x).toBeGreaterThanOrEqual(0);
+          expect(t.x + TIP.w).toBeLessThanOrEqual(COLUMN.w);
+        }
+      }
+    }
+  });
+
+  it("stands five lanes on the history's own scale, inside the figure", () => {
+    const scores = [0.64, 0.71, 0.78, 0.83, 0.9];
+    const bars = laneBars(scores.map((accuracy) => ({ accuracy })), COLUMN_LANES);
+    for (const [i, b] of bars.entries()) {
+      expect(b.y).toBeCloseTo(yOf(scores[i]), 9);
+      expect(b.x).toBeGreaterThanOrEqual(COLUMN_LANES.x0);
+      expect(b.x + COLUMN_LANES.barW).toBeLessThanOrEqual(COLUMN_LANES.x1);
+    }
+    // No divider: the lanes have the figure to themselves.
+    expect(COLUMN_LANES.divider).toBeNull();
+    expect(chipRight(COLUMN.w, COLUMN_LANES)).toBe(COLUMN_LANES.x0 - 2);
+  });
+
+  it("keeps the pitch with fewer lanes, as the summary does", () => {
+    const two = laneBars([{ accuracy: 0.5 }, { accuracy: 0.6 }], COLUMN_LANES);
+    expect(two.map((b) => b.x)).toEqual([COLUMN_LANES.first, COLUMN_LANES.first + COLUMN_LANES.pitch]);
   });
 });
 

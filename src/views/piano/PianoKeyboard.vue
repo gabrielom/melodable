@@ -37,6 +37,11 @@ const props = withDefaults(
     degrees?: boolean;
     /** The key those degrees are counted in, as fifths. */
     keyFifths?: number;
+    /**
+     * Keys being waited for — NOTE BY NOTE's next notes, on a song's steps
+     * screen (turn 14) — ringed in the amber the staff rings them in.
+     */
+    cued?: readonly number[];
   }>(),
   { lowNote: 48, highNote: 72 },
 );
@@ -119,6 +124,7 @@ const flashColor = (n: number): string | null => {
  */
 const usedSet = computed(() => new Set(props.used ?? []));
 const isUsed = (n: number) => usedSet.value.has(n);
+const isCued = (n: number) => props.cued?.includes(n) ?? false;
 </script>
 
 <template>
@@ -128,7 +134,7 @@ const isUsed = (n: number) => usedSet.value.has(n);
       v-for="n in whiteNotes"
       :key="n"
       class="white"
-      :class="{ on: active.has(n), used: isUsed(n) }"
+      :class="{ on: active.has(n), used: isUsed(n), cued: isCued(n) }"
       :style="flashColor(n) ? { boxShadow: `inset 0 0 0 2px ${flashColor(n)}, 0 0 16px ${flashColor(n)}` } : {}"
       @pointerdown.prevent="press(n)"
       @pointerup="release(n)"
@@ -144,7 +150,7 @@ const isUsed = (n: number) => usedSet.value.has(n);
       v-for="n in blackNotes"
       :key="n"
       class="black"
-      :class="{ on: active.has(n), used: isUsed(n) }"
+      :class="{ on: active.has(n), used: isUsed(n), cued: isCued(n) }"
       :style="[blackStyle(n), flashColor(n) ? { boxShadow: `0 0 0 2px ${flashColor(n)}, 0 0 14px ${flashColor(n)}` } : {}]"
       @pointerdown.prevent="press(n)"
       @pointerup="release(n)"
@@ -273,4 +279,9 @@ const isUsed = (n: number) => usedSet.value.has(n);
   text-align: center;
   font-size: 8px;
 }
+/* Waited for: ringed all round, held down or not — a chord's keys keep
+   theirs until the last of them is struck. After every other state so that
+   it wins over each of them. */
+.keyboard .white.cued { box-shadow: inset 0 0 0 2.5px var(--led1); }
+.keyboard .black.cued { box-shadow: inset 0 0 0 2.5px var(--led1), 0 3px 6px rgba(0, 0, 0, 0.6); }
 </style>

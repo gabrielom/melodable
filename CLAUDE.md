@@ -183,56 +183,112 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   complete — ringed in amber, and what the main buttons offer. Don't bring
   gating back without asking. The mark is `PASS_MARK`, and every `80` the
   screens show is `PASS_PERCENT` read off it — the captions, and the tick on
-  the picker's best bar — where each had been typed in by hand.
-  **Opening a song puts its section picker up first** (`SongLightbox`, the
-  user's rule): the trainer loads the suggested section behind it, any row
-  plays its section, `PLAY <suggestion>` plays that one, `✕ LESSONS` goes
-  home. It comes down when a run starts any way at all — a row, Space, the
-  four-corner gesture — because `watch(playing)` clears `songMenu`; and when
-  the view leaves the trainer. (The bar's START is under the scrim and cannot
-  be clicked while the picker is up.) **Handoff 14 (11m) made it a list**: one 38px row per
-  part — chip, length, best bar with the amber 80% tick, score, status, play
-  mark — and the full song under its own rule, because five tiles already
-  filled the width and rows hold eight or ten without shrinking. The summary
-  says the same things as a stepper (`SongProgress`); the three states and
-  the sheet are shared, so the two read as one family. **Eight sections fit
-  at the 1050×620 floor** (seven parts and the full song, measured); the
-  sheet is capped at `calc(100% - 68px)` so it stays centred clear of the
-  bar, and past that the list scrolls while the header and buttons hold.
-  That cap needs the scrim to be **flex, not grid**: a grid item in an
-  auto-sized track has nothing to resolve a percentage max-height against,
-  and the sheet silently grew past the window. That list is now **pads
-  only** — a piano song gets handoff 15's two panes (next-but-one entry).
+  each step card's best bar — where each had been typed in by hand.
+  **Opening a song puts up its steps screen** (turn 14 of the design canvas,
+  14a–14c, built 23 Dec 2026 at the user's request; `SongLightbox` and the
+  summary's stepper `SongProgress` are gone). The user's brief, Melodics as
+  the model: the song's progression as a **column down the right** of the
+  trainer, full height, step by step; **✕ goes back to it, not home**; and
+  the space beside it shows **what to learn first** — the step written out,
+  to play the keys before the run. `openSong` selects the suggested step and
+  puts the screen up; a run hides the column (`watch(playing)` clears
+  `onSteps`) and the end of one brings it back. Only ever up for a step of a
+  song (`stepsShown`): a plain lesson has no steps to show.
+  **The column** (`StepsColumn`, `components/steps.ts` for what it says) is
+  one card a step in the order the song is learned — a song file's
+  exercises a card each ("G left hand"), a piano part combined by hand three
+  (`Part B · right hand`, `· left hand`, `· both hands`, a gap before each
+  part), a pads part one, named after its lesson. A card: the name, the best
+  run, what to listen for (a song file's or a pads lesson's hint; for a clip
+  combined by hand, `describeStep`, what that hand plays), hand · tempo ·
+  length, the best bar with the amber tick at `PASS_PERCENT`, and a status.
+  The selected card is centred, larger and full ink; the rest dimmed; the
+  suggestion keeps the `--led1` ring. Its head says **`PASSED n / N`: parts
+  complete, not which step this is** — the design drew the count bare and
+  the user read it as a position, so the word is there to say which. **No
+  numbered rail**: the design had one beside the cards (1, 2, 3, dark when
+  passed); the user took it out as saying nothing the count and the cards
+  do not. Its foot is the green `START <step>` with `SPACE`, and `↑ ↓ CHOOSE
+  A STEP` / the ✕ hint. **↑ and ↓ choose a step** from anywhere on the
+  screen, unless a field or the tempo readout wants the arrows.
+  **The step written out** is the learn view (`engine/learn.ts`, pure;
+  drawn by `views/sheet/LearnSheet.ts` in SHEET and PAGE, and by the roll's
+  **still page** in ROLL, both orientations). The step's pattern once, with
+  a repeat sign and `×N` for the times the run plays it, the other hand of a
+  one-hand step grey as in a run; a short step written large (`LEARN_SCALES`
+  1.3) across the pane, a long one at the sheet's own size in lines down it,
+  scrolling. **Every line is engraved by `SheetStaff`'s page API**, as the
+  page view's are — one engraver. Drawn from the trainer's one rAF loop
+  (`learnFrame`, `now` and `absBeat` 0), with DOM captions over the canvas
+  whose heights reach the renderer as `learnInsets`. **A pane too narrow for
+  one bar at its natural spacing writes the step smaller rather than crush
+  it** (`learnScale` asks `squeezed` of each size, down to
+  `LEARN_MIN_SCALE`): with the results and the steps both up at the 1050
+  floor the music has under 300px, and the first build closed a bar of
+  eight quavers into 55px on top of its own clefs. Margins shrink with the
+  pane too (`MARGIN_X_SHARE`, `STILL_MARGIN_SHARE`).
+  **Nothing on it is graded.** A key played there lights and sounds and
+  never reaches the scorer (`strike` with no run going is `practise`).
+  **LISTEN** plays the step once at the lesson's tempo, both hands in the
+  guide's voice (`accompanimentVoice`), the keys lit as they sound
+  (`soundingAt`, held at least `LIT_MIN_BEATS`, dark `LIT_GAP_BEATS` before
+  a repeat), a playhead and the staff's rings under the notes; it stops by
+  itself at the end without cutting the last chord, and Esc or the button
+  cuts it. **NOTE BY NOTE** (`NoteByNote`) rings the next onset on the staff
+  and on the keys (`cuedKeys`, `--led1`) and waits: every key of it moves
+  on, in any order; a wrong key only lights, and the ring waits; after the
+  last it starts again. `NOTE k OF n` says where. The two are exclusive,
+  and Start ends either. **DEGREE is greyed** while the step is written out
+  in SHEET or PAGE — the page engraver has no degree row (12f is parked) —
+  and **LOOP** on the whole steps screen, a region being a run's.
+  **✕ goes back one level** (`back`): from a run, stopping it, to the steps;
+  from the steps to the lessons; with a run's results up, it puts them away
+  first. **Esc is ✕ when nothing is playing** (after putting away LISTEN or
+  NOTE BY NOTE, the innermost things there), and stops a run as always.
+  **A run's results stand in a second column glued to the steps column's
+  left**, the same 340px (`RunSummary layout="column"`; the user, 23 Dec:
+  option A of 14d, "not a lightbox… two columns… rearranged" top to bottom).
+  The body grid is `stage | results | steps | monitor` (`bodyColumns`). In
+  order: the header and its flag, the score with `PREV`/`COMBO`/`WRONG`, the
+  step's name and facts, the tally bar and legend, then **two figures one
+  above the other** (`RunFigure`): the run history at 300 wide
+  (`COLUMN.plotEnd`), and the weakest lanes on the same 0–100 scale
+  (`COLUMN_LANES`, no divider). The steps column beside it **is** the song's
+  progress, so the results have no stepper. The buttons hold at its foot
+  and the rest scrolls under a fade on a short window. **NEXT opens the
+  next step written out, not its run** (14b) — always on offer, the main
+  button once this step is passed; Space runs this one again; `✕ BACK TO
+  THE STEP` parks. A plain lesson's run still ends on the sheet over the
+  lane, unchanged: the trainer in every view and theme and that sheet were
+  checked pixel-identical to `main` before this was committed.
+  **`park()` clears a finished run's results** as well as a held frame, so
+  leaving a summary and coming back does not bring the old one back up
+  (the same fix as `39c4e5c` on the unmerged sustain-pedal branch).
   On home a song stands where its first step would be and its steps are not
   drawn. **A song's card is its full song's card, unchanged** — no strip, no
   step count, no progress line; that was built and removed at the user's
   request, and the card was checked pixel-identical to the full song's card,
   **except that it carries the song's own name and description**, which edit
-  mode can rewrite. Where it leads changes too: it opens the song's picker.
-  Progress is shown in the two lightboxes and nowhere else. The bar's
-  `LESSONS` figure counts cards, so a song once. In the summary `SONG
-  PROGRESS` sits **under** the run-history chart, never in place of it — the
-  user's rule: every section is a lesson with a history of its own, and
-  whether you are getting better at *this part* is still the question. (It
-  replaced the chart at first.) Since handoff 14 it is a **stepper**: a dot per
-  section on a track filled as far as the suggestion, the label, the best run
-  and a status (`PASSED`, `JUST PASSED`, `N TO GO` in amber, `NOT PLAYED`).
-  The tallest summary — a song section, three weakest lanes, a full tally —
-  is **531px** at the 1050×620 floor, and `useSheetFit` warns in the dev
-  console the moment a lightbox sheet outgrows the room under the bar, so
-  anything added to it gets measured whether or not anyone remembers to.
+  mode can rewrite. Where it leads changes too: it opens the song's steps
+  screen.
+  Progress is shown on the steps screen and nowhere else. The bar's
+  `LESSONS` figure counts cards, so a song once. **Every step keeps its run
+  history** in the results — the user's rule: every section is a lesson with
+  a history of its own, and whether you are getting better at *this part* is
+  still the question. `useSheetFit` warns in the dev console the moment the
+  summary sheet outgrows the room under the bar at the window floor.
   Completing a section
   (`PART C COMPLETE`, or `SONG COMPLETE` for the last one, whichever that is)
-  outranks `NEW BEST` in the header. **`NEXT` is always on offer**: the main
-  button once this section is complete, and beside `RUN … AGAIN` until then.
-  It selects the next section and plays it, after `nextTick` so the
-  lesson-change reset has run first; any stepper node plays its section. Inside a song
+  outranks `NEW BEST` in the header. Inside a song
   the library's own auto-advance is off, and outside one `advance` skips over
   steps, which are reached only through their song.
   **Neither the section states nor the flags wear a rating colour**: green
-  and red judge a *run*, and a complete section is not one. Complete inverts
-  to the dark chip, the suggestion wears the current card's `--led1` ring,
-  the rest are the plain hairline; the header's song flags are `--led1` too.
+  and red judge a *run*, and a complete section is not one. A passed card
+  says `PASSED` in the quiet ink, the suggestion wears `--led1`'s ring, the
+  rest are plain; the header's song flags and `JUST PASSED` are `--led1` too.
+  **Not designed, and wants drawing**: a pads song's steps screen shows the
+  parked pads lane beside the column (the learn view is piano only), and the
+  learn view's smaller sizes on a narrow pane.
 - **Edit mode edits a card's name, description, tempo and key** (the user's
   list), in place: the card turns into fields where its text sits, at its
   size, so it keeps its shape. It is a `div` while editing, since a `button`
@@ -523,7 +579,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the chip across the dot it names. With lanes shown, both stop short of the
   divider (`chipRight`).
 - **Handoff 14 is built: the summary (11i), edit mode (11l) and the section
-  picker (11m).** It changed those three screens and nothing else. Two things
+  picker (11m)** — the picker since replaced by turn 14's steps screen, and a
+  song step's summary moved into the results column beside it. It changed
+  those three screens and nothing else. Two things
   in it went further than its table says, both on purpose: the summary's
   **score row and legend now match the frame** — `PREV` (the previous best)
   rather than `BEST`, a `%` after the score, labels stacked over their
@@ -546,7 +604,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   with notes in only one hand, and the full song are both hands alone
   (`stepHandsFor`). **A part is complete when its both-hands step passes** —
   R and L are practice, and passing both completes it even if they were
-  never played. Counting stays per part (the `2 / 5`, the stepper). Nothing
+  never played. Counting stays per part (the column's `PASSED 2 / 5`). Nothing
   is locked. The suggestion is the first incomplete part at its first step
   not yet passed (`handToPlay`), so a part already complete is never
   suggested for its hands.
@@ -613,24 +671,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   COMPLETE`, flags `LEFT HAND PASSED` (only a both-hands pass says `PART C
   COMPLETE`), and **NEXT goes to the next step** — R → L → BOTH, then the
   next part at its first open step — both confirmed by the user.
-  **The picker for a piano song is two panes**: parts on the left (chip,
-  R/L/BOTH chips, both-hands best; choosing a row only shows its steps) and
-  the chosen part's step cards on the right, each saying what that hand
-  plays (`describeStep`: chords or single notes, how many, lowest to
-  highest). The parts list scrolls on its own past about eight parts at the
-  1050×620 floor; the steps pane holds still. **Two divergences, both
-  ours:** the steps pane heading says `PART C · 16 BARS` where the frame
-  says `BARS 29–44` — parts are separate clips and where one sits in the
-  song is not known, so a position would be a guess; and a part with one
-  hand gets no hand steps (an empty step would pass itself).
+  **In the steps column a piano part is three cards** (turn 14, 14h, which
+  replaced handoff 15's two-pane picker): `Part C · right hand`, `· left
+  hand`, `· both hands`, each saying what that hand plays (`describeStep`:
+  chords or single notes, how many, lowest to highest), and a gap before
+  each part. A part with one hand gets no hand steps (an empty step would
+  pass itself).
 - **A song file is a practice plan, and the songs that ship are written in
   one** (`engine/song-file.ts`, `src/data/songs/`; the user's spec of 19 Dec
   2026, "progressive piano practice"). One MIDI, byte for byte as base64 in a
   `.json`, and its sections: bars, a hand (`R`, `L` or `BOTH`), `octaves:
   false`, a tempo, repeats, a hint. Read at launch, it becomes a lesson per
   section and a `Course` over them — what edit mode used to make when lessons
-  were combined — so history, progress, the picker, the summary and edit mode
-  all work on it unchanged and nothing downstream learns where it came from.
+  were combined — so history, progress, the steps screen, the summary and
+  edit mode all work on it unchanged and nothing downstream learns where it
+  came from.
   A file also says two things a combined song never could.
   **`Course.names`**: a step is called "Cm left hand", not `PART A` —
   `Step.label` in a chip's capitals, `Step.title` as written; a file naming
@@ -677,13 +732,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   about 20ms each at launch in Chromium. **The licence is the code's, not the
   songs'**: they are transcriptions of recordings, there for the user's own
   practice.
-  **Not designed, and wants drawing**: in the single-list picker the chip
-  column widens to the longest name, and the header's `80%` key goes under its
-  label when that leaves it no room; the summary's stepper gives each node
-  room for its label on two lines and scrolls sideways past eight sections,
-  centred on the section just played; and `RUN AGAIN` does not repeat a
-  step's own name, which the header already says twice and which would not
-  fit beside a `NEXT` naming the following one. **Not built**: assigning a
+  **Not designed, and wants drawing**: `RUN AGAIN` does not repeat a
+  step's own name, which the header already says twice. **Not built**: assigning a
   hand to a note by hand, which the spec asks for when a MIDI does not say —
   the hands are read (`inferHands`), and a song file cannot yet overrule one.
 - **Sheet is a third trainer mode, not a third instrument** (handoff 10 §1).
@@ -1129,7 +1179,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   summary came up on the next one, but the toast, and the title after a
   lesson cleared, could be left as they were. It shipped with the spelling
   work and nothing caught it, because every check of that work was on a piano
-  lesson. **A change to anything the summary, the picker or home reads is
+  lesson. **A change to anything the summary, the steps screen or home reads is
   checked on a pads lesson played to its end as well.**
 - **The `KEY` chip is the design's read-out with a way into the list added.**
   Handoff 11 §1.5 draws a plain `.field`: `gap: 5px`, `0 7px` padding, `KEY` in
@@ -1857,7 +1907,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the **two lowest and two highest keys**, or the **four corner pads**, and a
   run that is going stops (holding its frame, as `stop` does) while one that
   is not starts from the top — Space's job, where Space works (the trainer,
-  no import sheet), from the summary and the song picker too. Melodics has the
+  no import sheet), from the summary and the steps screen too. Melodics has the
   same gesture; the user asked for it for their Launchkey MK4, on both keys
   and pads, and for every controller. The rule is pure in
   `engine/edge-gesture.ts` and is **written in shapes, never note numbers**,
@@ -2135,18 +2185,25 @@ name. Reduced motion is one global `* { animation: none
 **A segment says whether it is the one chosen**: every button of a segmented
 control carries `aria-pressed`, and a menu's either-or rows are
 `menuitemradio` with `aria-checked`. Only the `on` class said it before, which
-is a colour. **The run summary and the song picker take focus too** (handoff
-16g, the user's yes of 23 Dec 2026), and on **the button that does what Space
-did there before anything had focus**: `RUN AGAIN` in the summary, `PLAY` and
-the suggested section in the picker. A focused button takes Space for itself
-(`spaceIsTransport` leaves a button alone), so that is what keeps Space
-starting a run from both — Space and the button are one action, pressed once.
+is a colour. **The run summary takes focus too** (handoff 16g, the user's yes
+of 23 Dec 2026), on **the button that does what Space did there before
+anything had focus**: `RUN AGAIN`, both in the sheet over a plain lesson's lane
+and in the results column beside a song's steps. A focused button takes Space
+for itself (`spaceIsTransport` leaves a button alone), so that is what keeps
+Space starting a run — Space and the button are one action, pressed once.
 `RUN AGAIN` **even where `NEXT` is the main button**, the user's answer to the
-frame's third question: Space plays the section again. The ring is the app's
-one focus rule, shown as `:focus-visible` decides (after a key, not after a
-click); how focus looks on these buttons and rows was asked (question 1) and
-not answered. **Escape is left as it was** — whether it closes them like
-`✕ LESSONS` was question 2, also not answered.
+frame's third question: Space plays the section again. **Only the sheet traps
+Tab**: it is a modal over the lane, and the steps and results columns are
+plain asides, so nothing there carries `ref="root"`; the steps list is a
+focusable `listbox` whose cards are `option`s. Handoff 16g gave the song
+picker focus as well (`PLAY` and the suggested section); the picker is gone,
+replaced by the steps screen, which takes none on open — Space and ↑ ↓ work
+from anywhere on it. The ring is the app's one focus rule, shown as
+`:focus-visible` decides (after a key, not after a click); how focus looks on
+these buttons was asked (question 1) and not answered. **Escape on a plain
+lesson's summary is left as it was** — whether it closes it like `✕ LESSONS`
+was question 2, also not answered; on a song's results it already goes back
+one level (turn 14).
 
 **Packaging.** `docs/packaging.md` is the reference. Signing credentials come
 from environment/secrets only, never a checked-in file, and the release workflow

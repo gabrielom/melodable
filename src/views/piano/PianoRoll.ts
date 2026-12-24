@@ -35,9 +35,10 @@ import {
   ribbonBarAt,
   paintWrong,
 } from "@/views/lane-geometry";
-import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame";
+import type { LaneFrame, LaneRenderer, LearnFrame, VisibleWindow } from "@/views/lane-frame";
 import { countWhiteKeys, isWhiteKey, keyGeometry, pitchClass } from "@/engine/pitch";
 import { degreeLabel, nameOf, spell } from "@/engine/notation";
+import { LIT_GAP_BEATS, LIT_MIN_BEATS, scrollToShow, stillSpacing } from "@/engine/learn";
 
 /**
  * No gutter: the rotated keyboard sits beside the roll and names the pitches,
@@ -115,6 +116,24 @@ const HEAD_CAP = 12;
 const INK = { dark: "#08131a", light: "#f2f2f2" } as const;
 
 /**
+ * The learn view's still page (turn 14, 14c): a step laid out once along the
+ * roll's own rows or columns, beside the keyboard, rather than scrolling onto
+ * a playhead. Its margin before the first beat and after the last (the
+ * design's 90 on a 1030px roll, the same share of a shorter one), and the
+ * most a beat is spread — past that a short step stands centred.
+ */
+const STILL_MARGIN = 90;
+const STILL_MARGIN_SHARE = 0.087;
+const STILL_MAX_BEAT = 220;
+/** NOTE BY NOTE's ring round a note it waits for, and LISTEN's halo round one sounding. */
+const WAIT_RING_GAP = 4;
+const WAIT_RING_W = 2;
+const HALO_GAP = 6;
+const HALO_ALPHA = 0.25;
+/** How quickly a still page follows LISTEN's playhead, a share of the way each frame. */
+const FOLLOW = 0.2;
+
+/**
  * What a note is called: its letter, or its degree in the key.
  *
  * One function so the two orientations cannot drift apart, and so the shape of
@@ -142,6 +161,12 @@ export class PianoRoll implements LaneRenderer {
   private metrics: { letter: number; sharp: number } | null = null;
   /** Accidentals from this frame's notes, drawn together in `endLabels`. */
   private sharps: Array<{ x: number; y: number; mark: string }> = [];
+  /**
+   * A still page's scroll along its time axis, in CSS pixels, and what the
+   * wheel has asked for since the last frame, per axis. Back to the start for
+   * each step.
+   */
+  private still = { scroll: 0, dx: 0, dy: 0, targets: null as LearnFrame["targets"] | null };
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
@@ -163,6 +188,11 @@ export class PianoRoll implements LaneRenderer {
     this.dpr = fitCanvas(this.canvas);
   }
 
+  scrollLearn(dx: number, dy: number): void {
+    this.still.dx += dx;
+    this.still.dy += dy;
+  }
+
   draw(f: LaneFrame): void {
     const ctx = this.ctx;
     const W = this.canvas.width / this.dpr;
@@ -181,14 +211,24 @@ export class PianoRoll implements LaneRenderer {
 
   private drawVertical(f: LaneFrame, W: number, H: number): void {
     const ctx = this.ctx;
+    const learn = f.learn ?? null;
     const low = f.lowNote;
     const high = f.highNote;
     const whiteWidth = W / Math.max(1, countWhiteKeys(low, high));
     // Low in the field, like the pads view — not centred. More of the roll
-    // is given to what is coming than to what has just passed.
-    const hitY = Math.round(Math.max(0, H - HIT_FROM_BOTTOM));
-    const beatPx = pxPerBeat(H, f.beatsPerBar);
-    this.window = { behind: (H - hitY) / beatPx, ahead: hitY / beatPx };
+    // is given to what is coming than to what has just passed. A still page
+    // climbs from the step's first beat instead, above the tools along the
+    // bottom of the pane (`drawHorizontal` says why the clock is all else).
+    // The step climbs the columns, so it scrolls like a page whose end is at
+    // the top: the wheel turned up brings the later bars down into view.
+    const still = learn
+      ? this.stillAxis(learn, f, H - learn.top - learn.bottom, -this.still.dy, f.reducedMotion)
+      : null;
+    const hitY = still
+      ? H - learn!.bottom - still.origin
+      : Math.round(Math.max(0, H - HIT_FROM_BOTTOM));
+    const beatPx = still ? still.beatPx : pxPerBeat(H, f.beatsPerBar);
+    this.window = still ? { behind: 0, ahead: 0 } : { behind: (H - hitY) / beatPx, ahead: hitY / beatPx };
     const pxPerSec = beatPx / f.secPerBeat;
 
     // A hairline at each C. The columns are one bed: falling, the black keys'
@@ -207,8 +247,8 @@ export class PianoRoll implements LaneRenderer {
     paintGrid(ctx, {
       theme: f.theme,
       instrument: "piano",
-      from: f.absBeat - this.window.behind,
-      to: f.absBeat + this.window.ahead,
+      from: still ? 0 : f.absBeat - this.window.behind,
+      to: still ? still.beats : f.absBeat + this.window.ahead,
       beatsPerBar: f.beatsPerBar,
       posOf: (beat) => hitY - (beat - f.absBeat) * beatPx,
       axis: "horizontal-lines",
@@ -217,6 +257,12 @@ export class PianoRoll implements LaneRenderer {
       w: W,
       h: H,
     });
+
+    const colX = (i: LaneFrame["instances"][number]) => {
+      const g = keyGeometry(i.lane, low, whiteWidth);
+      return g.x + g.width / 2;
+    };
+    if (learn) this.paintHalos(f, learn, colX, (i) => hitY - (i.time - f.now) * pxPerSec, low, high);
 
     // Bars first, all of them, so every head sits above every slot.
     for (const inst of f.instances) {
@@ -282,6 +328,15 @@ export class PianoRoll implements LaneRenderer {
         WRONG_DOT_R, f.palette.rating.miss, f.palette.lane);
     }
 
+    if (learn) {
+      this.paintWaiting(f, learn, colX, (i) => hitY - (i.time - f.now) * pxPerSec, low, high);
+      if (learn.playhead !== null) {
+        ctx.fillStyle = f.palette.head;
+        ctx.fillRect(0, Math.round(hitY - learn.playhead * beatPx) - 1, W, 2);
+      }
+      return;
+    }
+
     if (f.playing) paintVeil(ctx, f.palette.lane, [0, H], [0, hitY], [0, hitY, W, H - hitY]);
 
     ctx.fillStyle = f.palette.head;
@@ -293,9 +348,11 @@ export class PianoRoll implements LaneRenderer {
   // ----------------------------------------------------------- horizontal
 
   private drawHorizontal(f: LaneFrame, fullW: number, fullH: number): void {
+    const learn = f.learn ?? null;
     // The ribbon takes a band off the bottom, so the note field is what is
-    // left. Nothing else in here needs to know it is there.
-    const ribbon = f.chords.length > 0 ? RIBBON_H : 0;
+    // left. Nothing else in here needs to know it is there. A still page has
+    // none: the ribbon is a map of time going by.
+    const ribbon = !learn && f.chords.length > 0 ? RIBBON_H : 0;
     const W = fullW;
     const H = fullH - ribbon;
     const ctx = this.ctx;
@@ -305,10 +362,17 @@ export class PianoRoll implements LaneRenderer {
     const rowH = H / rows;
     const trackX = GUTTER;
     const trackW = W - GUTTER;
-    const hitX = trackX + trackW / 2;
-    const beatPx = pxPerBeat(trackW, f.beatsPerBar);
+    // Scrolling, the playhead stands mid-track and the notes come to it. A
+    // still page lays the step out from its first beat instead, and `hitX`
+    // is where that beat is: its frame's clock and beat are both 0, so every
+    // note below lands at its own beat with no other change.
+    // Along the rows, a plain wheel moves on through the step as well as a
+    // sideways swipe does.
+    const still = learn ? this.stillAxis(learn, f, trackW, this.still.dx + this.still.dy, f.reducedMotion) : null;
+    const hitX = still ? trackX + still.origin : trackX + trackW / 2;
+    const beatPx = still ? still.beatPx : pxPerBeat(trackW, f.beatsPerBar);
     const halfBeats = trackW / 2 / beatPx;
-    this.window = { behind: halfBeats, ahead: halfBeats };
+    this.window = still ? { behind: 0, ahead: 0 } : { behind: halfBeats, ahead: halfBeats };
     const pxPerSec = beatPx / f.secPerBeat;
     /** Row 0 is the highest pitch, so pitch rises up the screen. */
     const rowY = (pitch: number) => (high - pitch) * rowH;
@@ -325,24 +389,32 @@ export class PianoRoll implements LaneRenderer {
       }
     }
 
+    // On a still page the time lines stop short of the captions over and
+    // under it, so no line runs through their words.
+    const lineTop = learn ? learn.top : 0;
+    const lineH = learn ? Math.max(0, H - learn.top - learn.bottom) : H;
     paintGrid(ctx, {
       theme: f.theme,
       instrument: "piano",
-      from: f.absBeat - halfBeats,
-      to: f.absBeat + halfBeats,
+      from: still ? 0 : f.absBeat - halfBeats,
+      to: still ? still.beats : f.absBeat + halfBeats,
       beatsPerBar: f.beatsPerBar,
       posOf: (beat) => hitX + (beat - f.absBeat) * beatPx,
       axis: "vertical-lines",
       x: trackX,
-      y: 0,
+      y: lineTop,
       w: trackW,
-      h: H,
+      h: lineH,
     });
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(trackX, 0, trackW, H);
     ctx.clip();
+
+    if (learn) {
+      this.paintHalos(f, learn, (i) => hitX + (i.time - f.now) * pxPerSec, (i) => rowY(i.lane) + rowH / 2, low, high);
+    }
 
     // Bars under every head, so a bar reaching a neighbour passes behind it.
     for (const inst of f.instances) {
@@ -394,7 +466,20 @@ export class PianoRoll implements LaneRenderer {
       paintWrong(ctx, hitX + (m.time - f.now) * pxPerSec, rowY(m.lane) + rowH / 2,
         WRONG_DOT_R, f.palette.rating.miss, f.palette.lane);
     }
+    if (learn) {
+      this.paintWaiting(f, learn, (i) => hitX + (i.time - f.now) * pxPerSec, (i) => rowY(i.lane) + rowH / 2, low, high);
+    }
     ctx.restore();
+
+    if (learn) {
+      // LISTEN's playhead, or the onset NOTE BY NOTE waits on, over the still
+      // page: as tall as its time lines.
+      if (learn.playhead !== null) {
+        ctx.fillStyle = f.palette.head;
+        ctx.fillRect(Math.round(hitX + learn.playhead * beatPx) - 1, lineTop, 2, lineH);
+      }
+      return;
+    }
 
     if (f.playing) {
       paintVeil(ctx, f.palette.lane, [trackX, 0], [hitX, 0], [trackX, 0, hitX - trackX, H]);
@@ -428,6 +513,96 @@ export class PianoRoll implements LaneRenderer {
     ctx.fillRect(Math.round(hitX) - 1, 0, 2, fullH);
 
     paintCountIn(ctx, f, W, H);
+  }
+
+  // ------------------------------------------------------------ still page
+
+  /**
+   * A still page's time axis: pixels a beat, the step's length in beats, and
+   * where its first beat stands — in from the start of `room`, along it, less
+   * however far the page is scrolled. Spread across the room, never closer
+   * than the scrolling roll's own zoom (past that it scrolls), never wider
+   * than `STILL_MAX_BEAT` (past that it is centred). Following LISTEN's
+   * playhead when it would leave the room.
+   */
+  private stillAxis(
+    learn: LearnFrame,
+    f: LaneFrame,
+    room: number,
+    pending: number,
+    reduced: boolean,
+  ): { origin: number; beatPx: number; beats: number } {
+    const beats = Math.max(1, learn.beats);
+    const margin = Math.min(STILL_MARGIN, room * STILL_MARGIN_SHARE);
+    const inner = Math.max(1, room - 2 * margin);
+    const natural = pxPerBeat(room, f.beatsPerBar);
+    const { beatPx, offset, length } = stillSpacing(inner, beats, natural, STILL_MAX_BEAT);
+    const st = this.still;
+    if (st.targets !== learn.targets) {
+      st.targets = learn.targets;
+      st.scroll = 0;
+    }
+    const max = Math.max(0, length - inner);
+    st.scroll = Math.max(0, Math.min(max, st.scroll + pending));
+    st.dx = 0;
+    st.dy = 0;
+    if (learn.playhead !== null && max > 0) {
+      const at = learn.playhead * beatPx;
+      const want = scrollToShow(st.scroll, inner, at - beatPx, at + beatPx, max);
+      st.scroll = reduced || Math.abs(want - st.scroll) < 0.5 ? want : st.scroll + (want - st.scroll) * FOLLOW;
+    }
+    return { origin: margin + offset - st.scroll, beatPx, beats };
+  }
+
+  /**
+   * LISTEN's halo round every note sounding under its playhead — the note's
+   * own ink, faint, behind its head: the roll's answer to the ring the staff
+   * draws under the notes being played.
+   */
+  private paintHalos(
+    f: LaneFrame,
+    learn: LearnFrame,
+    xOf: (i: LaneFrame["instances"][number]) => number,
+    yOf: (i: LaneFrame["instances"][number]) => number,
+    low: number,
+    high: number,
+  ): void {
+    if (learn.playhead === null || learn.waiting) return;
+    const ctx = this.ctx;
+    const at = learn.playhead;
+    ctx.globalAlpha = HALO_ALPHA;
+    for (const inst of f.instances) {
+      if (inst.lane < low || inst.lane > high || inst.accompaniment) continue;
+      const t = learn.targets[inst.index];
+      if (!t || at < t.beat || at >= t.beat + Math.max(t.written, LIT_MIN_BEATS) - LIT_GAP_BEATS) continue;
+      ctx.fillStyle = noteInk(f, inst, this.rankOf(f, inst.lane));
+      ctx.beginPath();
+      ctx.arc(xOf(inst), yOf(inst), NOTE_DIAMETER / 2 + HALO_GAP, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** NOTE BY NOTE's ring, in the amber the keys it waits on are ringed in. */
+  private paintWaiting(
+    f: LaneFrame,
+    learn: LearnFrame,
+    xOf: (i: LaneFrame["instances"][number]) => number,
+    yOf: (i: LaneFrame["instances"][number]) => number,
+    low: number,
+    high: number,
+  ): void {
+    const waiting = learn.waiting;
+    if (!waiting) return;
+    const ctx = this.ctx;
+    ctx.strokeStyle = f.palette.accent;
+    ctx.lineWidth = WAIT_RING_W;
+    for (const inst of f.instances) {
+      if (inst.lane < low || inst.lane > high || !waiting.includes(inst.index)) continue;
+      ctx.beginPath();
+      ctx.arc(xOf(inst), yOf(inst), NOTE_DIAMETER / 2 + WAIT_RING_GAP, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   // ---------------------------------------------------------------- parts
