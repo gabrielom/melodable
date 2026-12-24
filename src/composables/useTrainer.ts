@@ -175,6 +175,13 @@ export function useTrainer(
      * the summary's history chart draws.
      */
     attempts: readonly number[];
+    /**
+     * The tempo the run was played at, as the bar read it when it ended. The
+     * summary names this and not the bar's tempo now: the results column
+     * leaves the bar live beside it, and a nudge of the readout (or Link)
+     * used to rewrite the tempo of a run already played.
+     */
+    bpm: number;
     /** Where this run left its song, when the lesson is a step of one. */
     step: StepReport | null;
     /**
@@ -751,8 +758,13 @@ export function useTrainer(
     const beat = (now - l.start) / l.spb;
     const to = Math.min(beats, beat + LOOKAHEAD / l.spb);
     if (to > l.queued) {
+      // The window never opens behind the playhead, for the reason the
+      // transport's does not (`advanceScheduler`): frames stop while the
+      // window is covered, and a note queued in the past sounds at once —
+      // every note of the gap in one burst on the first frame back.
+      const from = Math.max(l.queued, beat);
       for (const t of targets.value) {
-        if (t.beat >= l.queued && t.beat < to) playLane(t.lane, l.start + t.beat * l.spb);
+        if (t.beat >= from && t.beat < to) playLane(t.lane, l.start + t.beat * l.spb);
       }
       l.queued = to;
     }
@@ -1361,10 +1373,14 @@ export function useTrainer(
     // reached hit nothing and was charged as wrong; and the first frame back
     // spawns that repeat and sweeps the same note as a miss. So a strike
     // brings its own repeat with it, and the one after, whose first note it
-    // may be a moment early for.
-    if (Number.isFinite(transport.totalLoops)) {
-      spawnThrough(Math.floor(transport.position(at).absBeat / transport.loopBeats) + 1);
-    }
+    // may be a moment early for. A loop region's passes too: it never ends,
+    // so the frame spawns only what is in view, and with the window covered
+    // every note played in a later pass was charged as wrong (First Chords,
+    // an eight-bar region covered for three passes and played through: 46
+    // wrong notes for none played wrong).
+    const own = Math.floor(transport.position(at).absBeat / transport.loopBeats);
+    if (Number.isFinite(transport.totalLoops)) spawnThrough(own + 1);
+    else for (let i = Math.max(0, own); i <= own + 1; i++) scorer.spawnLoop(i, timeOf);
     const res = scorer.hit(lane, at);
     // Played along with the other hand of a one-hand step: no charge, and no
     // dot either — it is not a mistake, only not the hand being learned.
@@ -1656,6 +1672,7 @@ export function useTrainer(
       holds: { ...scorer.holdTally },
       wrong: scorer.wrongCount,
       attempts: [...history.attempts(historyKey)],
+      bpm: shownTempo(transport.bpm),
       step,
       lanes: weakestLanes(scorer.laneStats()).map((l) => ({
         ...l,

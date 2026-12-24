@@ -45,16 +45,24 @@ export const useHistory = defineStore("history", () => {
   // Nothing is saved until the store has answered: a write before then held
   // only the runs in memory and went over every run the store had kept.
   let loaded = false;
+  /**
+   * Lessons deleted before the store answered. Their saved runs are not here
+   * to drop yet, so they are dropped when they arrive: this was the one
+   * mutation of the six stores that did not hold in that gap, and a deleted
+   * clip's history came back with the store's answer.
+   */
+  const forgotten: string[] = [];
   void persistGet<unknown>("history").then((stored) => {
     // Checked, not trusted (`usableHistory`). A run recorded before the store
     // answered must not be thrown away, so saved attempts go *before*
     // whatever is already in memory.
-    const saved = usableHistory(stored, MAX_ATTEMPTS);
+    let saved = usableHistory(stored, MAX_ATTEMPTS);
+    for (const id of forgotten) saved = withoutLesson(saved, id);
     const merged: History = { ...saved };
     for (const [id, live] of Object.entries(byLesson.value)) {
       merged[id] = [...(saved[id] ?? []), ...live].slice(-MAX_ATTEMPTS);
     }
-    const pending = Object.keys(byLesson.value).length > 0;
+    const pending = Object.keys(byLesson.value).length > 0 || forgotten.length > 0;
     byLesson.value = merged;
     loaded = true;
     if (pending) void persistSet("history", merged);
@@ -83,6 +91,7 @@ export const useHistory = defineStore("history", () => {
    * was deleted (handoff 16a), and its id will never be used again.
    */
   function forget(lessonId: string): void {
+    if (!loaded) forgotten.push(lessonId);
     const next = withoutLesson(byLesson.value, lessonId);
     if (Object.keys(next).length === Object.keys(byLesson.value).length) return;
     byLesson.value = next;
