@@ -9,6 +9,12 @@ import {
   PAGE_MARGIN_TOP,
   PAGE_TITLE_BLOCK,
   PAGE_W,
+  PRINT_EMPTY_BAR,
+  PRINT_SPACE,
+  type LineSet,
+  type PrintBarline,
+  type PrintColumn,
+  type PrintedLine,
   barsPerLine,
   breakLines,
   fitSpread,
@@ -17,7 +23,14 @@ import {
   lineTops,
   loopSpread,
   packPages,
+  printedBar,
+  printedPlayheadX,
+  printedRoom,
+  printedStretch,
+  printedWidth,
+  printedX,
   setLines,
+  setPrintedLines,
   sideOf,
   spreadPages,
 } from "@/engine/page-layout";
@@ -224,5 +237,210 @@ describe("fitting the desk", () => {
     expect(2 * PAGE_W * scale + 14).toBeCloseTo(600 - 20, 6);
     // Centred down the desk.
     expect(boxes[0].y).toBeCloseTo((900 - PAGE_H * scale) / 2, 6);
+  });
+});
+
+/**
+ * A page spaced as printed (turn 13, 13b–13d): each note's room grows by a
+ * staff space each time its length doubles, ink always gets its room, each
+ * full line fills the page, and the playhead is on every note as it is due.
+ * The ink is the engraver's for a plain notehead: 9.88 either side of its
+ * beat, which is what `SheetStaff` measures off the font.
+ */
+const HEAD = 9.876;
+const BARLINE: PrintBarline = {
+  width: 1.8,
+  headClear: 1.23 * PRINT_SPACE,
+  accidentalClear: 0.34 * PRINT_SPACE,
+  plainHead: HEAD,
+};
+const plain = (at: number): PrintColumn => ({ at, head: HEAD, accidental: 0, right: HEAD });
+/** A bar of the montuno's figure: quaver, crotchet, quaver, then four quavers. */
+const montuno = [0, 0.5, 1.5, 2, 2.5, 3, 3.5].map(plain);
+const quavers = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map(plain);
+
+describe("a note's room, as printed", () => {
+  it("is two staff spaces at the lesson's pace, as on the sheet", () => {
+    expect(printedRoom(0.5, 0.5)).toBeCloseTo(2 * PRINT_SPACE, 9);
+  });
+
+  it("grows by a space each time the length doubles, not in proportion", () => {
+    // Among quavers a crotchet gets one and a half times a quaver's room and
+    // a minim twice, where time gives them two and four times.
+    expect(printedRoom(1, 0.5) / printedRoom(0.5, 0.5)).toBeCloseTo(1.5, 9);
+    expect(printedRoom(2, 0.5) / printedRoom(0.5, 0.5)).toBeCloseTo(2, 9);
+    expect(printedRoom(0.25, 0.5)).toBeCloseTo(PRINT_SPACE, 9);
+  });
+
+  it("never falls under the floor, however short the note", () => {
+    expect(printedRoom(1 / 64, 0.5)).toBeCloseTo(0.6 * PRINT_SPACE, 9);
+  });
+});
+
+describe("a bar, as printed", () => {
+  it("gives a crotchet more room than a quaver, and less than twice", () => {
+    const bar = printedBar(montuno, 4, 0.5, 1, BARLINE);
+    const gaps = bar.x.slice(1).map((x, i) => x - bar.x[i]);
+    expect(gaps[0]).toBeCloseTo(2 * PRINT_SPACE, 9); // the quaver
+    expect(gaps[1]).toBeCloseTo(3 * PRINT_SPACE, 9); // the crotchet
+    for (const g of gaps.slice(2)) expect(g).toBeCloseTo(2 * PRINT_SPACE, 9);
+  });
+
+  it("keeps the first note the sheet's distance from its barline", () => {
+    const bar = printedBar(quavers, 4, 0.5, 1, BARLINE);
+    expect(bar.x[0]).toBeCloseTo(0.9 + HEAD + 1.23 * PRINT_SPACE, 9);
+    const sharp = printedBar([{ at: 0, head: HEAD, accidental: 30, right: HEAD }], 4, 0.5, 1, BARLINE);
+    expect(sharp.x[0]).toBeCloseTo(0.9 + 30 + 0.34 * PRINT_SPACE, 9);
+  });
+
+  it("never sets two columns closer than their ink, however tight", () => {
+    const wide: PrintColumn[] = [
+      { at: 0, head: HEAD, accidental: 0, right: 26 }, // a dotted note
+      { at: 0.25, head: HEAD, accidental: 24, right: HEAD }, // a sharp
+    ];
+    const bar = printedBar(wide, 4, 0.5, 0, BARLINE);
+    expect(bar.x[1] - bar.x[0]).toBeCloseTo(26 + 24 + 0.35 * PRINT_SPACE, 9);
+  });
+
+  it("puts every downbeat somewhere, drawn on or not", () => {
+    const late = printedBar([plain(1), plain(2)], 4, 0.5, 1, BARLINE);
+    expect(late.at).toEqual([0, 1, 2]);
+    expect(late.x[0]).toBeCloseTo(0.9 + HEAD + 1.23 * PRINT_SPACE, 9);
+    const empty = printedBar([], 4, 0.5, 1, BARLINE);
+    expect(empty.at).toEqual([0]);
+    expect(empty.width).toBeGreaterThanOrEqual(PRINT_EMPTY_BAR * PRINT_SPACE);
+  });
+
+  it("stretches the rooms and not the clearances", () => {
+    const a = printedBar(quavers, 4, 0.5, 1, BARLINE);
+    const b = printedBar(quavers, 4, 0.5, 1.25, BARLINE);
+    expect(b.x[0]).toBeCloseTo(a.x[0], 9);
+    expect(b.x[1] - b.x[0]).toBeCloseTo(1.25 * (a.x[1] - a.x[0]), 9);
+  });
+});
+
+describe("a line, as printed", () => {
+  const room = 1088;
+
+  it("is stretched until it fills the page", () => {
+    const bars = [montuno, quavers, montuno, quavers];
+    const k = printedStretch(bars, 4, 0.5, room, BARLINE);
+    expect(printedWidth(bars, 4, 0.5, k, BARLINE)).toBeCloseTo(room, 6);
+  });
+
+  it("is as tight as its ink allows when even that overruns", () => {
+    const crowded = Array.from({ length: 4 }, () =>
+      Array.from({ length: 16 }, (_, i) => ({ at: i / 4, head: 30, accidental: 30, right: 30 })),
+    );
+    expect(printedStretch(crowded, 4, 0.25, room, BARLINE)).toBe(0);
+  });
+
+  /** Lines as `setLines` gives them: four bars, then a ragged two. */
+  const set: LineSet[] = [
+    { firstBar: 0, bars: 4, header: 181, metre: true, beatPx: 70, ragged: false },
+    { firstBar: 4, bars: 4, header: 160, metre: false, beatPx: 72, ragged: false },
+    { firstBar: 8, bars: 2, header: 160, metre: false, beatPx: 72, ragged: true },
+  ];
+  const lines = setPrintedLines({
+    lines: set,
+    beatsPerBar: 4,
+    pace: 0.5,
+    columns: (bar) => (bar % 2 === 0 ? montuno : quavers),
+    barline: BARLINE,
+  });
+
+  it("keeps the bars on each line that spacing by time put there", () => {
+    expect(lines.map((l) => l.barX.length - 1)).toEqual([4, 4, 2]);
+    expect(lines.map((l) => [l.start, l.end])).toEqual([
+      [0, 16],
+      [16, 32],
+      [32, 40],
+    ]);
+  });
+
+  it("ends every full line at the page's edge, and opens it where the header ends", () => {
+    for (const [i, l] of lines.slice(0, 2).entries()) {
+      expect(l.barX[0]).toBeCloseTo(set[i].header - 2, 9);
+      expect(l.barX[l.barX.length - 1]).toBeCloseTo(PAGE_CONTENT_W - 0.9, 4);
+    }
+  });
+
+  it("sets a short last line at the full lines' stretch, ragged", () => {
+    expect(lines[2].stretch).toBeCloseTo(Math.min(lines[0].stretch, lines[1].stretch), 9);
+    expect(lines[2].barX[2]).toBeLessThan(PAGE_CONTENT_W - 0.9 - 100);
+  });
+
+  it("puts a knot on every note, and on every downbeat", () => {
+    const l = lines[0];
+    expect(l.knots.length).toBe(montuno.length * 2 + quavers.length * 2);
+    expect(l.knots.map((k) => k.beat).slice(0, 4)).toEqual([0, 0.5, 1.5, 2]);
+    for (let i = 1; i < l.knots.length; i++) {
+      expect(l.knots[i].beat).toBeGreaterThan(l.knots[i - 1].beat);
+      expect(l.knots[i].x).toBeGreaterThan(l.knots[i - 1].x);
+    }
+  });
+
+  it("takes the width time gave a lesson shorter than one line", () => {
+    const [one] = setPrintedLines({
+      lines: [{ firstBar: 0, bars: 2, header: 181, metre: true, beatPx: 68, ragged: true }],
+      beatsPerBar: 4,
+      pace: 0.5,
+      columns: () => quavers,
+      barline: BARLINE,
+    });
+    expect(one.barX[2] - one.barX[0]).toBeCloseTo(2 * 4 * 68, 4);
+  });
+});
+
+describe("the playhead on a printed line", () => {
+  const line: PrintedLine = setPrintedLines({
+    lines: [{ firstBar: 0, bars: 4, header: 181, metre: true, beatPx: 70, ragged: false }],
+    beatsPerBar: 4,
+    pace: 0.5,
+    columns: (bar) => (bar % 2 === 0 ? montuno : quavers),
+    barline: BARLINE,
+  })[0];
+  const endX = line.barX[line.barX.length - 1];
+
+  it("is on every note exactly as it is due", () => {
+    for (const k of line.knots) {
+      expect(printedX(line, k.beat)).toBeCloseTo(k.x, 9);
+      expect(printedPlayheadX(line, k.beat)).toBeCloseTo(k.x, 9);
+    }
+  });
+
+  it("never stands still or goes back between two notes", () => {
+    let prev = printedX(line, 0);
+    for (let b = 0.001; b < line.end; b += 0.001) {
+      const x = printedX(line, b);
+      expect(x).toBeGreaterThan(prev);
+      prev = x;
+    }
+  });
+
+  it("changes speed without a jolt: the same speed either side of a note", () => {
+    const h = 1e-5;
+    for (const k of line.knots.slice(1)) {
+      const before = (printedX(line, k.beat) - printedX(line, k.beat - h)) / h;
+      const after = (printedX(line, k.beat + h) - printedX(line, k.beat)) / h;
+      expect(after / before).toBeCloseTo(1, 2);
+    }
+  });
+
+  it("slows over the crotchet and hurries through the quavers", () => {
+    // Speed half way through the crotchet against half way through a quaver.
+    const speed = (b: number) => (printedX(line, b + 1e-4) - printedX(line, b - 1e-4)) / 2e-4;
+    expect(speed(1)).toBeLessThan(speed(2.25));
+  });
+
+  it("reaches the closing barline as the line ends, and waits on the first note", () => {
+    expect(printedX(line, line.end - 1e-9)).toBeCloseTo(endX, 4);
+    expect(printedPlayheadX(line, line.end)).toBeCloseTo(endX, 9);
+    expect(printedPlayheadX(line, -2)).toBeCloseTo(line.knots[0].x, 9);
+  });
+
+  it("places the bars either side of the line off its ends, for the ties that cross them", () => {
+    expect(printedX(line, -1)).toBeLessThan(line.knots[0].x);
+    expect(printedX(line, line.end)).toBeGreaterThan(endX);
   });
 });

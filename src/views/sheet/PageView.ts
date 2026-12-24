@@ -13,6 +13,12 @@
  * the line being played, the playhead, the rings under the notes it is on,
  * the wrong-note dots, the loop region and the count-in.
  *
+ * A page is spaced by time, a beat the same width all along a line as on the
+ * scrolling staff, or as printed (turn 13), each note given the room an
+ * engraver gives it. Printed, the lines and pages are the same ones and only
+ * the notes move along each line — and with them the playhead, which keeps
+ * pace with the notes instead of a steady speed (`printedPlayheadX`).
+ *
  * A page holds a few hundred chords, so a line is engraved once into a plate
  * of its own and drawn from that, and engraved again only when one of its
  * notes changes colour. Same shape as the other renderers otherwise: driven by
@@ -28,12 +34,17 @@ import {
   PAGE_MARGIN_X,
   PAGE_TITLE_BLOCK,
   PAGE_W,
+  type PrintColumn,
+  type PrintedLine,
   fitSpread,
   indexAt,
   lineTops,
   loopSpread,
   packPages,
+  printedPlayheadX,
+  printedX,
   setLines,
+  setPrintedLines,
   sideOf,
   spreadPages,
 } from "@/engine/page-layout";
@@ -114,6 +125,8 @@ interface Layout {
   runBeats: number;
   /** The system's height, top line to bottom line. */
   systemH: number;
+  /** Set as printed rather than spaced by time. */
+  printed: boolean;
 }
 
 /** A line engraved once, and what it was engraved from. */
@@ -279,7 +292,8 @@ export class PageView implements LaneRenderer {
       c.passes === page.passes &&
       c.beatsPerBar === f.beatsPerBar &&
       c.keyFifths === f.keyFifths &&
-      c.staves === f.staves
+      c.staves === f.staves &&
+      c.printed === page.printed
     ) {
       return c;
     }
@@ -311,20 +325,37 @@ export class PageView implements LaneRenderer {
     const systemH = this.engraver.pageSystemHeight(ef);
     const loop = score.loopBeats;
 
-    const lines: Line[] = set.map((l) => {
+    // As printed: the same lines, the notes moved along them (turn 13).
+    const printed = page.printed ? this.printedLines(score, bpb, patternBars, set) : null;
+
+    const lines: Line[] = set.map((l, li) => {
       const start = l.firstBar * bpb;
       const end = (l.firstBar + l.bars) * bpb;
-      const leads = this.engraver.pageLeads(ef, score, start, end, l.beatPx);
       const musicX = l.header;
-      const x0 = musicX - LINE_START_INSET + leads.start;
-      const xOf = (b: number) => x0 + (b - start) * l.beatPx;
-      const endX = xOf(end) - leads.end;
-      const barX = [musicX - LINE_START_INSET];
-      for (let k = 1; k < l.bars; k++) {
-        const b = start + k * bpb;
-        barX.push(xOf(b) - this.engraver.pageLeads(ef, score, b, b, l.beatPx).end);
+      let x0: number;
+      let beatPx = l.beatPx;
+      let endX: number;
+      let barX: number[];
+      const print = printed?.[li];
+      if (print) {
+        // What a printed line keeps of these is for whoever asks without
+        // knowing: its first note, and the pace it averages.
+        barX = print.barX;
+        endX = barX[barX.length - 1];
+        x0 = print.knots[0]?.x ?? musicX;
+        beatPx = (endX - x0) / Math.max(1e-6, end - start);
+      } else {
+        const leads = this.engraver.pageLeads(ef, score, start, end, l.beatPx);
+        x0 = musicX - LINE_START_INSET + leads.start;
+        const xOf = (b: number) => x0 + (b - start) * l.beatPx;
+        endX = xOf(end) - leads.end;
+        barX = [musicX - LINE_START_INSET];
+        for (let k = 1; k < l.bars; k++) {
+          const b = start + k * bpb;
+          barX.push(xOf(b) - this.engraver.pageLeads(ef, score, b, b, l.beatPx).end);
+        }
+        barX.push(endX);
       }
-      barX.push(endX);
 
       let above = 0;
       let below = 0;
@@ -349,11 +380,12 @@ export class PageView implements LaneRenderer {
       return {
         start,
         end,
-        beatPx: l.beatPx,
+        beatPx,
         x0,
         musicX,
         endX,
         barX,
+        printed: print,
         top: 0,
         metre: l.metre,
         final: l.firstBar + l.bars === runBars,
@@ -397,6 +429,33 @@ export class PageView implements LaneRenderer {
       starts: lines.map((l) => l.start),
       runBeats: runBars * bpb,
       systemH,
+      printed: page.printed,
+    });
+  }
+
+  /**
+   * The lines spacing by time set, printed: every bar's columns as the
+   * engraver measures them, and `engine/page-layout.ts` spacing them.
+   */
+  private printedLines(
+    score: Score,
+    bpb: number,
+    patternBars: number,
+    set: ReturnType<typeof setLines>,
+  ): PrintedLine[] {
+    const bars: PrintColumn[][] = Array.from({ length: patternBars }, () => []);
+    for (const c of this.engraver.pageColumns(score)) {
+      const bar = Math.max(0, Math.min(patternBars - 1, Math.floor(c.beat / bpb + 1e-6)));
+      bars[bar].push({ at: c.beat - bar * bpb, head: c.head, accidental: c.accidental, right: c.right });
+    }
+    return setPrintedLines({
+      lines: set,
+      beatsPerBar: bpb,
+      // The length that gets two staff spaces: the one the scrolling sheet
+      // gives them, so a page and the staff agree on the music's pace.
+      pace: score.gap > 0 ? score.gap : 1,
+      columns: (runBar) => bars[runBar % patternBars],
+      barline: this.engraver.pageBarline(),
     });
   }
 
@@ -677,9 +736,15 @@ export class PageView implements LaneRenderer {
         if (plate) this.engraver.paintPageRings(ctx, plate.frame, cur, runBeat);
         ctx.restore();
       }
-      // The playhead, at a steady speed along the line — notes on a page are
-      // spaced by time, like the scrolling staff's — on whole device pixels.
-      const x = PAGE_MARGIN_X + Math.min(cur.endX, cur.x0 + (runBeat - cur.start) * cur.beatPx);
+      // The playhead, on whole device pixels. Spaced by time, at a steady
+      // speed along the line, like the scrolling staff's. Printed, keeping
+      // pace with the notes: on each as it is due, slower over a long one
+      // and quicker through short ones (turn 13, 13d row 3).
+      const x =
+        PAGE_MARGIN_X +
+        (cur.printed
+          ? printedPlayheadX(cur.printed, runBeat)
+          : Math.min(cur.endX, cur.x0 + (runBeat - cur.start) * cur.beatPx));
       const px = Math.round((box.x + scale * x) * dpr) / dpr;
       const w = PLAYHEAD_PX / scale;
       ctx.fillStyle = p.head;
@@ -767,7 +832,10 @@ export class PageView implements LaneRenderer {
       if (beat < 0 || beat >= L.runBeats) continue;
       const l = L.lines[indexAt(L.starts, beat)];
       if (l.page !== pg) continue;
-      const x = PAGE_MARGIN_X + l.x0 + (beat - l.start) * l.beatPx;
+      // Printed, where the playhead was when it was struck — between the notes
+      // either side, by time — so a dot's distance from a note is no longer
+      // the same time everywhere on the line.
+      const x = PAGE_MARGIN_X + (l.printed ? printedX(l.printed, beat) : l.x0 + (beat - l.start) * l.beatPx);
       const y = this.engraver.pagePitchY(f, l.top, m.lane);
       paintWrong(this.ctx, box.x + scale * x, box.y + scale * y, WRONG_DOT_R, p.rating.miss, p.lane);
     }

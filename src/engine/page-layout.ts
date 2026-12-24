@@ -14,7 +14,13 @@
  * Everything is in the staff's own units, where a staff space is 17 — the
  * scrolling sheet's engraving size — so a page is engraved by the same code
  * at the same size and only scaled on the way to the screen.
+ *
+ * A page can be spaced two ways (turn 13): **by time**, a beat the same width
+ * all along a line, as the scrolling staff is; or **as printed**, each note
+ * given the room an engraver gives it. The second is the section at the end.
  */
+
+import { MIN_NOTE_GAP_PX } from "./notation";
 
 /** The page's side margins, and the width the music is set in between them. */
 export const PAGE_MARGIN_X = 96;
@@ -314,4 +320,334 @@ export function fitSpread(
     scale,
     boxes: [0, 1].map((i) => ({ x: x0 + i * (pw + gap), y: y0, w: pw, h: ph })),
   };
+}
+
+// ------------------------------------------------------------ as printed
+
+/**
+ * Spaced as printed (turn 13 of the design, 13b and 13c).
+ *
+ * An engraver gives each note room by its length, but not in proportion to
+ * it: each doubling of length adds about one staff space, so among quavers a
+ * crotchet gets about one and a half times a quaver's room and a minim twice,
+ * where time gives them two and four times. Accidentals, dots, flags and
+ * rests always get the room their ink needs, and each line is then stretched
+ * to fill the width of the page. That is what this does.
+ *
+ * **It keeps the lines and the pages spacing by time gives** (13q question
+ * 5): `setPrintedLines` is handed `setLines`'s answer and only moves the
+ * notes along each line, so switching spacing never moves a bar to another
+ * line or page. A note at the lesson's pace gets two staff spaces either way
+ * and anything longer gets less as printed, so a line that holds its bars by
+ * time holds them as printed, stretched rather than squeezed. Only ink that
+ * alone overran a line could not be helped, and then the line is set as
+ * tight as its ink allows.
+ *
+ * The cost is that a beat no longer has one width, so nothing on a printed
+ * line can find a moment by multiplying: where a beat stands is `printedX`,
+ * through the notes' own places, and that is also what moves the playhead.
+ */
+
+/** A staff space, in page units: two of them is the closest notes' room (`MIN_NOTE_GAP_PX`). */
+export const PRINT_SPACE = MIN_NOTE_GAP_PX / 2;
+
+/**
+ * A note's room, in staff spaces: two for a note that moves at the lesson's
+ * own pace — the room the scrolling sheet gives its closest notes — and one
+ * more each time the length doubles. Never under `PRINT_MIN_ROOM`, however
+ * short; what a quick note's ink needs is guarded separately.
+ */
+export const PRINT_PACE_ROOM = 2;
+export const PRINT_DOUBLING_ROOM = 1;
+export const PRINT_MIN_ROOM = 0.6;
+
+/** The least air between one column's ink and the next's, in staff spaces. */
+export const PRINT_INK_AIR = 0.35;
+
+/** The least air between a bar's last ink and its closing barline, in staff spaces. */
+export const PRINT_BARLINE_AIR = 0.45;
+
+/**
+ * The share of a bar's last note's room that stands before its closing
+ * barline. The rest is on the far side: the next bar's first note keeps its
+ * own distance from the line, as after any barline.
+ */
+export const PRINT_BEFORE_BARLINE = 0.6;
+
+/** A bar with nothing in it but its whole rest is at least this wide, in staff spaces. */
+export const PRINT_EMPTY_BAR = 5;
+
+/** Something drawn at a beat of a bar, and how far its ink reaches either side of the beat (page units). */
+export interface PrintColumn {
+  /** Beats from the bar's first. */
+  at: number;
+  /** Left of the beat: the heads (more for a chord stepped aside). */
+  head: number;
+  /** Left of the beat: the accidentals, 0 with none. */
+  accidental: number;
+  /** Right of the beat: a head on the far side of its stem, a dot, a flag. */
+  right: number;
+}
+
+/** What only the renderer can say about a barline and a plain note (page units). */
+export interface PrintBarline {
+  /** The line's own width. */
+  width: number;
+  /** The clearance it keeps from a notehead after it, and from an accidental's ink (the sheet's `leadOf`). */
+  headClear: number;
+  accidentalClear: number;
+  /** Half a plain notehead: where a bar with nothing on its first beat puts that beat. */
+  plainHead: number;
+}
+
+/** A note's room, in page units, at a stretch of 1. */
+export function printedRoom(length: number, pace: number): number {
+  const doublings = Math.log2(Math.max(EPS, length) / Math.max(EPS, pace));
+  return PRINT_SPACE * Math.max(PRINT_MIN_ROOM, PRINT_PACE_ROOM + PRINT_DOUBLING_ROOM * doublings);
+}
+
+/**
+ * A bar as printed at a stretch: its width, barline centre to barline
+ * centre, and every column's place from its opening barline. The bar's first
+ * beat always has a place, so the playhead has somewhere to be on every
+ * downbeat — a column's, or where a note there would stand when nothing is
+ * drawn there (a bar's own rest stands in its middle instead).
+ */
+export interface PrintedBar {
+  width: number;
+  /** Beats from the bar's first, ascending, and x from its opening barline. */
+  at: number[];
+  x: number[];
+}
+
+/**
+ * Set one bar as printed. `stretch` scales the rooms notes ask for and never
+ * the clearances ink asks for, which is how a line is justified.
+ */
+export function printedBar(
+  columns: readonly PrintColumn[],
+  beatsPerBar: number,
+  pace: number,
+  stretch: number,
+  barline: PrintBarline,
+): PrintedBar {
+  const room = (length: number) => printedRoom(length, pace) * stretch;
+  const opening = (c: Pick<PrintColumn, "head" | "accidental">) =>
+    barline.width / 2 +
+    Math.max(c.head + barline.headClear, c.accidental > 0 ? c.accidental + barline.accidentalClear : 0);
+  const cols = columns
+    .filter((c) => c.at > -EPS && c.at < beatsPerBar - EPS)
+    .sort((a, b) => a.at - b.at);
+  const downbeat: PrintColumn = { at: 0, head: barline.plainHead, accidental: 0, right: 0 };
+  if (cols.length === 0) {
+    return {
+      width: Math.max(room(beatsPerBar), PRINT_EMPTY_BAR * PRINT_SPACE),
+      at: [0],
+      x: [opening(downbeat)],
+    };
+  }
+  // Nothing on the downbeat: it still has a place, with no ink of its own.
+  const all = cols[0].at > EPS ? [downbeat, ...cols] : cols;
+  const at = [Math.max(0, all[0].at)];
+  const x = [opening(all[0])];
+  for (let i = 1; i < all.length; i++) {
+    const a = all[i - 1];
+    const b = all[i];
+    const ink = a.right + Math.max(b.head, b.accidental) + PRINT_INK_AIR * PRINT_SPACE;
+    at.push(b.at);
+    x.push(x[i - 1] + Math.max(room(b.at - a.at), ink));
+  }
+  const last = all[all.length - 1];
+  const close = Math.max(
+    room(beatsPerBar - last.at) * PRINT_BEFORE_BARLINE,
+    last.right + PRINT_BARLINE_AIR * PRINT_SPACE + barline.width / 2,
+  );
+  return { width: x[x.length - 1] + close, at, x };
+}
+
+/** How wide some bars are as printed, end to end, at a stretch. */
+export function printedWidth(
+  bars: readonly (readonly PrintColumn[])[],
+  beatsPerBar: number,
+  pace: number,
+  stretch: number,
+  barline: PrintBarline,
+): number {
+  let w = 0;
+  for (const cols of bars) w += printedBar(cols, beatsPerBar, pace, stretch, barline).width;
+  return w;
+}
+
+/**
+ * The stretch at which some bars, printed, fill `room` exactly. Width only
+ * grows with the stretch, so it is found by halving. Bars whose ink alone
+ * overruns the room get 0, the tightest there is.
+ */
+export function printedStretch(
+  bars: readonly (readonly PrintColumn[])[],
+  beatsPerBar: number,
+  pace: number,
+  room: number,
+  barline: PrintBarline,
+): number {
+  const width = (k: number) => printedWidth(bars, beatsPerBar, pace, k, barline);
+  if (width(0) >= room) return 0;
+  let lo = 0;
+  let hi = 1;
+  while (width(hi) < room && hi < 1 << 12) hi *= 2;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (width(mid) > room) hi = mid;
+    else lo = mid;
+  }
+  return lo;
+}
+
+/** A line of the page as printed, in the same page units as `LineSet`. */
+export interface PrintedLine {
+  /** The run beat it starts on, and the one it ends before. */
+  start: number;
+  end: number;
+  /**
+   * Every column on it, and each bar's first beat: run beats and x, both
+   * ascending. A note stands exactly where its knot is.
+   */
+  knots: { beat: number; x: number }[];
+  /** Its barlines: the first (not drawn — the header stands there) to the closing one. */
+  barX: number[];
+  /** The stretch its rooms were set at. */
+  stretch: number;
+}
+
+/**
+ * The lines `setLines` set, printed: the same bars on each, full lines
+ * stretched to the page's width, a short last line at the full lines' own
+ * stretch unless that would overrun — `setLines`'s own policy, for the same
+ * reasons.
+ *
+ * `columns` gives a run bar's columns. A lesson shorter than one line has no
+ * full line to copy, and takes the width spacing by time gave it — which is
+ * what its bars would have on a full line.
+ */
+export function setPrintedLines(o: {
+  lines: readonly LineSet[];
+  beatsPerBar: number;
+  /** The length that gets two staff spaces: the lesson's pace (`Score.gap`). */
+  pace: number;
+  columns: (runBar: number) => readonly PrintColumn[];
+  barline: PrintBarline;
+  contentW?: number;
+}): PrintedLine[] {
+  const contentW = o.contentW ?? PAGE_CONTENT_W;
+  const bpb = o.beatsPerBar;
+  const roomOf = (header: number) => contentW - LINE_END_BARLINE_W / 2 - (header - LINE_START_INSET);
+  const barsOf = (l: LineSet) => Array.from({ length: l.bars }, (_, j) => o.columns(l.firstBar + j));
+  // Every line but the last holds a full line's bars. A lesson of one line
+  // is a full one unless spacing by time left it ragged, short of the bars a
+  // line holds.
+  const isFull = (l: LineSet) => (o.lines.length > 1 ? l.bars === o.lines[0].bars : !l.ragged);
+
+  const stretches = o.lines.map((l) =>
+    isFull(l) ? printedStretch(barsOf(l), bpb, o.pace, roomOf(l.header), o.barline) : -1,
+  );
+  const full = stretches.filter((k) => k >= 0).sort((a, b) => a - b);
+  const typical = full.length > 0 ? full[Math.floor((full.length - 1) / 2)] : -1;
+
+  return o.lines.map((l, i) => {
+    const bars = barsOf(l);
+    const room = roomOf(l.header);
+    let k = stretches[i];
+    if (k < 0) {
+      if (typical >= 0 && printedWidth(bars, bpb, o.pace, typical, o.barline) <= room + EPS) k = typical;
+      else {
+        const wide = typical >= 0 ? room : Math.min(room, l.bars * bpb * l.beatPx);
+        k = printedStretch(bars, bpb, o.pace, wide, o.barline);
+      }
+    }
+    const start = l.firstBar * bpb;
+    const barX = [l.header - LINE_START_INSET];
+    const knots: { beat: number; x: number }[] = [];
+    bars.forEach((cols, j) => {
+      const bar = printedBar(cols, bpb, o.pace, k, o.barline);
+      bar.at.forEach((at, c) => knots.push({ beat: start + j * bpb + at, x: barX[j] + bar.x[c] }));
+      barX.push(barX[j] + bar.width);
+    });
+    return { start, end: start + l.bars * bpb, knots, barX, stretch: k };
+  });
+}
+
+/**
+ * Where a beat stands on a printed line — and so where the playhead is at
+ * that beat (13d, row 3): **exactly on every note as the note is due**, and
+ * between two notes at the speed that brings it to the next one on time,
+ * eased so that it never jerks. It slows over a long note and hurries through
+ * short ones, as an eye following a printed part does.
+ *
+ * The easing is a monotone cubic through the knots (Fritsch and Carlson's,
+ * with Fritsch and Butland's weighted tangents): its speed is continuous along
+ * the line, and it never stands still or runs backwards between two knots, so
+ * it never overshoots a note and comes back. The line's closing barline is
+ * the last knot, reached as the line ends.
+ *
+ * Outside the line — the bars either side, which a line draws and clips so
+ * that a tie runs off its end — beats go on at the line's average pace, the
+ * next bar's first beat standing as far after the closing barline as this
+ * line's first stands after its opening.
+ */
+export function printedX(line: PrintedLine, beat: number): number {
+  const k = line.knots;
+  const endX = line.barX[line.barX.length - 1];
+  if (k.length === 0) return endX;
+  const first = k[0];
+  const avg = (endX - first.x) / Math.max(EPS, line.end - first.beat);
+  if (beat <= first.beat) return first.x - (first.beat - beat) * avg;
+  if (beat >= line.end) return endX + (first.x - line.barX[0]) + (beat - line.end) * avg;
+
+  // The knots and the closing barline, as one run of points.
+  const n = k.length + 1;
+  const tOf = (i: number) => (i < k.length ? k[i].beat : line.end);
+  const xOf = (i: number) => (i < k.length ? k[i].x : endX);
+  const slope = (i: number) => (xOf(i + 1) - xOf(i)) / Math.max(EPS, tOf(i + 1) - tOf(i));
+  const tangent = (i: number) => {
+    if (i <= 0) return slope(0);
+    if (i >= n - 1) return slope(n - 2);
+    const s0 = slope(i - 1);
+    const s1 = slope(i);
+    if (s0 <= 0 || s1 <= 0) return 0;
+    const h0 = tOf(i) - tOf(i - 1);
+    const h1 = tOf(i + 1) - tOf(i);
+    return (3 * (h0 + h1)) / ((2 * h1 + h0) / s0 + (h1 + 2 * h0) / s1);
+  };
+
+  // The last point at or before the beat.
+  let lo = 0;
+  let hi = n - 2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (tOf(mid) <= beat) lo = mid;
+    else hi = mid - 1;
+  }
+  const h = Math.max(EPS, tOf(lo + 1) - tOf(lo));
+  const u = Math.min(1, Math.max(0, (beat - tOf(lo)) / h));
+  const m0 = tangent(lo) * h;
+  const m1 = tangent(lo + 1) * h;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (
+    (2 * u3 - 3 * u2 + 1) * xOf(lo) +
+    (u3 - 2 * u2 + u) * m0 +
+    (-2 * u3 + 3 * u2) * xOf(lo + 1) +
+    (u3 - u2) * m1
+  );
+}
+
+/**
+ * The playhead on a printed line: `printedX`, held on the line's first note
+ * until it is due and on the closing barline once the line is done.
+ */
+export function printedPlayheadX(line: PrintedLine, beat: number): number {
+  const first = line.knots[0];
+  if (first && beat <= first.beat) return first.x;
+  if (beat >= line.end) return line.barX[line.barX.length - 1];
+  return printedX(line, beat);
 }
