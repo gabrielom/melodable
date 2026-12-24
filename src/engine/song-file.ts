@@ -4,12 +4,11 @@
  * A practice plan written down — the transcription byte for byte, and a list
  * of sections, each a stretch of its bars played one way: a hand or both,
  * with or without the hand's octave doublings, at a tempo of its own. It is
- * how the songs that ship with the app are written (`data/songs`), and reading
- * one makes a song exactly like one combined in edit mode — a lesson per
- * section, in order, the last being the whole piece — so the trainer, the
- * scorer and the run history never learn that a lesson came from a file. What
- * a file adds is what edit mode cannot say: a name for each step, and one hand
- * for an exercise that is for one.
+ * how the songs that ship with the app are written (`data/songs`), and the
+ * only way a song is made: reading one gives a lesson per section, in order,
+ * the last being the whole piece, and the trainer, the scorer and the run
+ * history never learn that a lesson came from a file. A file also names each
+ * step, and gives one hand to an exercise that is for one.
  *
  * **Every section is a reading of the one MIDI, never a copy edited by hand**
  * (the user's spec: "represent exercises as transformations of the source

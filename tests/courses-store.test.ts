@@ -48,21 +48,10 @@ describe("the songs store and the built-in songs", () => {
     for (const s of BUILTIN_SONGS) for (const l of s.lessons) expect(members.has(l.id)).toBe(true);
   });
 
-  it("saves only the songs the player made, and puts them after the built-in ones", async () => {
-    let courses = await launch();
-    courses.combine("Mine", ["builtin-backbeat", "builtin-tom-fill"]);
-    await settle();
-    expect(store.saved.get("courses")).toEqual([
-      { id: expect.any(String), name: "Mine", lessonIds: ["builtin-backbeat", "builtin-tom-fill"] },
-    ]);
-    courses = await launch();
-    expect(courses.courses.map((c) => c.name)).toEqual([...BUILTIN_SONGS.map((s) => s.course.name), "Mine"]);
-  });
-
   it("keeps a built-in song's new name apart, and lays it over the song on the next launch", async () => {
     let courses = await launch();
     courses.editCourse(PRACTICE.id, { name: "El Día, mine", hint: "Mine" });
-    expect(courses.courses[0]).toMatchObject({ id: PRACTICE.id, name: "El Día, mine", hint: "Mine", builtin: true });
+    expect(courses.courses[0]).toMatchObject({ id: PRACTICE.id, name: "El Día, mine", hint: "Mine" });
     await settle();
     expect(store.saved.get("builtinSongEdits")).toEqual({ [PRACTICE.id]: { name: "El Día, mine", hint: "Mine" } });
     expect(store.saved.has("courses")).toBe(false);
@@ -77,29 +66,34 @@ describe("the songs store and the built-in songs", () => {
     expect(courses.courses[0]).toMatchObject({ name: "El Día, mine", hint: "Mine, again" });
   });
 
-  it("does not take a built-in song apart", async () => {
-    const courses = await launch();
-    courses.split(PRACTICE.id);
-    expect(courses.courses.map((c) => c.id)).toEqual(BUILTIN_IDS);
-    await settle();
-    expect(store.saved.has("courses")).toBe(false);
-  });
-
-  it("lets no stored song take a built-in song's steps, or its id", async () => {
-    store.saved.set("courses", [
-      {
-        id: "course-1",
-        name: "Odd",
-        lessonIds: [PRACTICE.lessonIds[0], "builtin-backbeat", "builtin-tom-fill"],
-      },
-      { id: BUILTIN_IDS[1], name: "Impostor", lessonIds: ["builtin-four-on-the-floor", "builtin-off-beat-hats"] },
-    ]);
+  it("reads no song an older build combined in edit mode: its lessons are cards again", async () => {
+    // Songs were combined by hand until 23 Dec 2026, and stored under `courses`.
+    const mine = { id: "course-1", name: "Mine", lessonIds: ["builtin-backbeat", "builtin-tom-fill"] };
+    const impostor = { id: BUILTIN_IDS[1], name: "Impostor", lessonIds: ["builtin-four-on-the-floor", "builtin-off-beat-hats"] };
+    store.saved.set("courses", [mine, impostor]);
     const courses = await launch();
     expect(courses.courses.map((c) => [c.id, c.name, c.lessonIds.length])).toEqual([
       [BUILTIN_IDS[0], PRACTICE.name, 19],
       [BUILTIN_IDS[1], BUILTIN_SONGS[1].course.name, 19],
-      ["course-1", "Odd", 2],
     ]);
+    const members = courses.members();
+    for (const id of [...mine.lessonIds, ...impostor.lessonIds]) expect(members.has(id)).toBe(false);
+    expect(courses.courseOf("builtin-backbeat")).toBeNull();
+  });
+
+  it("deletes nothing such a song kept: the key and its progress stay in the store, unread", async () => {
+    const mine = { id: "course-1", name: "Mine", lessonIds: ["builtin-backbeat", "builtin-tom-fill"] };
+    store.saved.set("courses", [mine]);
+    store.saved.set("courseProgress", { "course-1": { "builtin-backbeat": 0.9 } });
+    const courses = await launch();
+    courses.editCourse(PRACTICE.id, { name: "El Día, mine" });
+    courses.record(PRACTICE.id, PRACTICE.lessonIds[0], 0.95, 200, 200);
+    await settle();
+    expect(store.saved.get("courses")).toEqual([mine]);
+    expect(store.saved.get("courseProgress")).toEqual({
+      "course-1": { "builtin-backbeat": 0.9 },
+      [PRACTICE.id]: { [PRACTICE.lessonIds[0]]: 0.95 },
+    });
   });
 
   it("keeps a tempo set on a built-in song's sections, as for any built-in lesson", async () => {

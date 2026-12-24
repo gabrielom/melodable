@@ -1,8 +1,9 @@
 /**
  * A song learned in steps.
  *
- * Several lessons combined into one: the parts of a song in order, the whole
- * song last. **Every step is open from the start** — the player moves between
+ * Lessons in order: the parts of a song, the whole song last. Every song
+ * comes as a song file built into the app (`engine/song-file.ts`,
+ * `data/songs`). **Every step is open from the start** — the player moves between
  * them freely — and 80% at the lesson's own tempo marks one complete. The
  * order is only a suggestion: what is offered next is the first step not yet
  * complete.
@@ -45,25 +46,18 @@ export interface Course {
   id: string;
   name: string;
   /**
-   * The song's description, when one has been written in edit mode. Absent,
+   * The song's description: the file's, or one written in edit mode. Absent,
    * the card shows the full song's own — the song wears that card.
    */
   hint?: string;
   /** Lesson ids in the order they are learned. The last is the whole song. */
   lessonIds: string[];
   /**
-   * What each step is called, as written, index for index with `lessonIds` —
-   * when a song file named them ("Cm left hand"). Absent, a step is named by
-   * its place (`stepLabel`), which is all a song combined by hand can say.
+   * What each step is called, as written, index for index with `lessonIds`:
+   * a song file's "Cm left hand". Absent, a step is named by its place
+   * (`stepLabel`).
    */
   names?: string[];
-  /**
-   * A song that ships with the app (`data/songs`). It comes from the code on
-   * every launch, like a built-in lesson, so it is never stored and cannot
-   * be split; what the player renames is laid over it. A stored song is
-   * never one (`usableCourses` does not read this).
-   */
-  builtin?: boolean;
 }
 
 /**
@@ -79,6 +73,15 @@ export type CourseProgress = Readonly<Record<string, number>>;
 /** Where a step's best is kept: the lesson id, with the hand for one hand. */
 export function stepKey(lessonId: string, hand: StepHand): string {
   return hand === "BOTH" ? lessonId : `${lessonId}#${hand}`;
+}
+
+/**
+ * Whether `key` is one of `stepKey`'s for this lesson: its own id, or the id
+ * with a hand. Exactly that, and not "begins with the id" — `import-1-2` is
+ * a different lesson from `import-1-23`.
+ */
+export function isStepKeyOf(key: string, lessonId: string): boolean {
+  return key === lessonId || key.startsWith(`${lessonId}#`);
 }
 
 /** Complete, or still to do. There is no locked state: any step can be played. */
@@ -118,11 +121,9 @@ export interface Step {
 export type HandsOf = (lessonId: string) => readonly StepHand[];
 
 /**
- * What a step is called: parts by letter, the last one the full song.
- *
- * Positional on purpose. The lessons being combined were imported as separate
- * clips and their names say nothing reliable about which part they are — the
- * order they were picked in is the only statement the player made about it.
+ * What a step is called by its place: parts by letter, the last one the full
+ * song. A step a song file does not name is called this, and a file whose
+ * names are only these says nothing new about its steps (`SongState.named`).
  */
 export function stepLabel(index: number, count: number): string {
   if (index === count - 1) return "FULL SONG";
@@ -217,9 +218,8 @@ export interface SongState {
   complete: boolean;
   /**
    * Some step is called something other than its place (`Course.names`): a
-   * song file's "Cm left hand", where a song combined by hand only ever says
-   * "PART A". A file that names its steps by their places reads as one that
-   * does not.
+   * song file's "Cm left hand", not "PART A". A file that names its steps by
+   * their places reads as one that does not.
    */
   named: boolean;
 }
@@ -363,46 +363,6 @@ export function applySongEdit(course: Course, edit: SongEdit): Course {
   if (typeof edit.name === "string" && edit.name.trim()) next.name = edit.name.trim();
   if (typeof edit.hint === "string") next.hint = edit.hint.trim();
   return next;
-}
-
-/**
- * Songs read back from the store, with anything that no longer holds together
- * dropped.
- *
- * A step whose lesson is gone is removed rather than left as a hole, and a
- * song that ends up with fewer than two steps is not a song any more. Nothing
- * in the store is trusted to be well-formed: it may have been written by an
- * older build, or edited by hand — the same stance `usableImports` takes.
- */
-export function usableCourses(saved: unknown, lessonIds: readonly string[]): Course[] {
-  if (!Array.isArray(saved)) return [];
-  const known = new Set(lessonIds);
-  const claimed = new Set<string>();
-  const songs = new Set<string>();
-  const out: Course[] = [];
-  for (const c of saved) {
-    if (!c || typeof c !== "object") continue;
-    const { id, name, hint, lessonIds: ids } = c as Record<string, unknown>;
-    if (typeof id !== "string" || typeof name !== "string" || !Array.isArray(ids)) continue;
-    // Songs are found by id — progress, the picker, a card's key — so a
-    // second one under an id already taken could only ever be mistaken for
-    // the first.
-    if (!id || songs.has(id)) continue;
-    // A lesson belongs to at most one song, and the first to claim it keeps
-    // it — once. Listed twice in one song it is still one step: progress is
-    // kept by lesson, so two steps of one lesson are two rows sharing a
-    // single score.
-    const steps: string[] = [];
-    for (const x of ids) {
-      if (typeof x !== "string" || !known.has(x) || claimed.has(x) || steps.includes(x)) continue;
-      steps.push(x);
-    }
-    if (steps.length < 2) continue;
-    for (const s of steps) claimed.add(s);
-    songs.add(id);
-    out.push(typeof hint === "string" ? { id, name, hint, lessonIds: steps } : { id, name, lessonIds: steps });
-  }
-  return out;
 }
 
 /**

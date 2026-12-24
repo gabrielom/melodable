@@ -15,7 +15,6 @@ import {
   stepReport,
   stepKey,
   stepsOf,
-  usableCourses,
   usableProgress,
   usableSongEdits,
   withRun,
@@ -301,7 +300,7 @@ describe("a song file's exercises, each played one way", () => {
     ]);
     expect(steps.map((s) => s.title)).toEqual(FILE.names);
     expect(songState(FILE, {}, ONE_WAY).named).toBe(true);
-    // A song combined by hand is still named by its places.
+    // A song that names no step is named by its places.
     expect(stepsOf(SONG, {}).map((s) => s.title)).toEqual(["Part A", "Part B", "Part C", "Part D", "Full song"]);
     expect(songState(SONG, {}).named).toBe(false);
     // Names that are only the places say nothing a place does not.
@@ -339,15 +338,6 @@ describe("a song file's exercises, each played one way", () => {
     });
     expect(r.following).toMatchObject({ index: 1, hand: "R" });
   });
-
-  it("is never read back from the store as built in, or as named", () => {
-    // A song file's songs ship with the app and are never stored, so a
-    // stored song saying it is one was not written by this app.
-    const ids = ["lh", "rh", "both", "full"];
-    expect(usableCourses([{ ...FILE, builtin: true }], ids)).toEqual([
-      { id: "c9", name: "El Día de Mi Suerte new", lessonIds: ids },
-    ]);
-  });
 });
 
 describe("renaming a song", () => {
@@ -378,52 +368,9 @@ describe("renaming a song", () => {
   });
 });
 
-describe("reading songs back from the store", () => {
-  it("keeps a well-formed song", () => {
-    expect(usableCourses([SONG], ["a", "b", "c", "d", "full"])).toEqual([SONG]);
-  });
-
-  it("drops a step whose lesson is gone, and a song left with under two", () => {
-    const got = usableCourses(
-      [SONG, { id: "c2", name: "x", lessonIds: ["q", "gone"] }],
-      ["a", "b", "full", "q"],
-    );
-    expect(got).toEqual([{ ...SONG, lessonIds: ["a", "b", "full"] }]);
-  });
-
-  it("lets a lesson belong to one song only", () => {
-    const got = usableCourses(
-      [SONG, { id: "c2", name: "x", lessonIds: ["a", "b", "z"] }],
-      ["a", "b", "c", "d", "full", "z"],
-    );
-    expect(got.map((c) => c.id)).toEqual(["c1"]);
-  });
-
-  it("takes a lesson listed twice in one song as one step", () => {
-    const got = usableCourses(
-      [{ id: "c2", name: "x", lessonIds: ["a", "a", "b", "a"] }],
-      ["a", "b"],
-    );
-    expect(got).toEqual([{ id: "c2", name: "x", lessonIds: ["a", "b"] }]);
-    // …and a song that was only ever one lesson, twice, is not a song.
-    expect(usableCourses([{ id: "c3", name: "x", lessonIds: ["a", "a"] }], ["a"])).toEqual([]);
-  });
-
-  it("keeps the first of two songs under one id, and none under no id", () => {
-    const got = usableCourses(
-      [
-        { id: "c1", name: "first", lessonIds: ["a", "b"] },
-        { id: "c1", name: "second", lessonIds: ["c", "d"] },
-        { id: "", name: "nameless", lessonIds: ["c", "d"] },
-      ],
-      ["a", "b", "c", "d"],
-    );
-    expect(got.map((c) => c.name)).toEqual(["first"]);
-  });
-
+describe("reading a song's progress back from the store", () => {
   it("does not trust what it is handed", () => {
-    expect(usableCourses(null, [])).toEqual([]);
-    expect(usableCourses([1, { id: 2 }], ["a"])).toEqual([]);
     expect(usableProgress({ c1: { a: 0.9, b: "x", c: 7 }, c2: null })).toEqual({ c1: { a: 0.9 } });
+    expect(usableProgress(null)).toEqual({});
   });
 });

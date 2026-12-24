@@ -7,12 +7,13 @@
  * that reaches `Scorer`, `Transport` or a chart has to be the shape they
  * expect, so it is checked here rather than trusted — a lesson with no notes
  * or no bar length would not fail at the store, it would fail three screens
- * later. (Songs and their progress are checked the same way, beside their
- * rules: `usableCourses` and `usableProgress` in `course.ts`.)
+ * later. (Songs' progress and edits are checked the same way, beside their
+ * rules: `usableProgress` and `usableSongEdits` in `course.ts`.)
  */
 
 import type { Lesson, NoteEvent } from "@/engine/types";
 import { GRIDS } from "@/engine/quantize";
+import { isStepKeyOf } from "@/engine/course";
 
 function isNote(n: unknown): n is NoteEvent {
   if (!n || typeof n !== "object") return false;
@@ -80,6 +81,34 @@ export function usableImports(saved: unknown, knownIds: Iterable<string>): Lesso
     if (!isUsableLesson(entry) || seen.has(entry.id)) continue;
     seen.add(entry.id);
     out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * Whether a lesson can be deleted (handoff 16a, from edit mode): an imported
+ * clip, and nothing else.
+ *
+ * A built-in comes from the code and would be back on the next launch, and
+ * keeping every one of them is also what keeps the library from ever being
+ * empty, a screen nobody has drawn. No song is ever left with a step it
+ * cannot play: songs come as files, made of built-in lessons, and edit mode
+ * no longer combines clips into one.
+ */
+export function isDeletable(lesson: Pick<Lesson, "source">): boolean {
+  return lesson.source === "midi-import";
+}
+
+/**
+ * A record kept by lesson, without one lesson's entries: the lesson's own id,
+ * and for a record kept by step (run history, `stepKey`) its one-hand steps
+ * too. A deleted clip's id is never used again, so whatever was kept under it
+ * would only be weight in the store.
+ */
+export function withoutLesson<T>(record: Readonly<Record<string, T>>, lessonId: string): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (!isStepKeyOf(key, lessonId)) out[key] = value;
   }
   return out;
 }

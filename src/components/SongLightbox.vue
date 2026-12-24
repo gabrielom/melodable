@@ -3,7 +3,7 @@
  * What a song opens on: its sections, to pick from (handoff 14, 11m; handoff
  * 15 for piano).
  *
- * The user's rule — opening a combined song puts this up first, and any
+ * The user's rule — opening a song puts this up first, and any
  * section can be chosen from it. It is the run summary's sheet with a list in
  * it.
  *
@@ -39,6 +39,7 @@ import {
 } from "@/engine/course";
 import { HAND_TITLE, stepName, type StepHand } from "@/engine/hands";
 import { useSheetFit } from "@/composables/useSheetFit";
+import { useFocusOnOpen, useFocusTrap } from "@/composables/useFocusTrap";
 
 /** A section's run length and tempo, in the song's order, and what each of its steps plays. */
 export interface SectionFacts {
@@ -61,6 +62,16 @@ const emit = defineEmits<{
 
 const sheet = ref<HTMLElement | null>(null);
 useSheetFit(sheet, "SongLightbox");
+
+/**
+ * Focus goes to PLAY as the picker opens — the section Space would start, so
+ * Space and the button are one action — and back where it was as it closes;
+ * Tab stays inside until then (handoff 16g, the user's yes of 23 Dec 2026).
+ */
+const root = ref<HTMLElement | null>(null);
+const play = ref<HTMLButtonElement | null>(null);
+useFocusTrap(root);
+useFocusOnOpen(() => play.value);
 
 /** Two panes once any part has hands to learn separately; pads never do. */
 const twoPane = computed(() => props.song.steps.some((s) => s.hands.length > 1));
@@ -188,7 +199,7 @@ const tickLeft = `${PASS_PERCENT}%`;
 </script>
 
 <template>
-  <div class="scrim" role="dialog" aria-modal="true" :aria-label="`${song.courseName}: choose a section`">
+  <div ref="root" class="scrim" role="dialog" aria-modal="true" :aria-label="`${song.courseName}: choose a section`">
     <div ref="sheet" class="sheet">
       <div class="head">
         <span class="ttl">CHOOSE A SECTION</span>
@@ -359,7 +370,11 @@ const tickLeft = `${PASS_PERCENT}%`;
       </div>
 
       <div class="actions">
-        <button class="act primary" @click="emit('step', primary.step.lessonId, primary.hand)">
+        <button
+          ref="play"
+          class="act primary"
+          @click="emit('step', primary.step.lessonId, primary.hand)"
+        >
           <i class="tri" aria-hidden="true" /><span>PLAY {{ primary.name }}</span>
         </button>
         <button class="act ghost" @click="emit('lessons')">✕ LESSONS</button>

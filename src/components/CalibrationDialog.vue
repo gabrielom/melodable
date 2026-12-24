@@ -23,7 +23,7 @@ import {
   latencyFromText,
   type TapSummary,
 } from "@/engine/calibration";
-import { useFocusTrap } from "@/composables/useFocusTrap";
+import { useFocusOnOpen, useFocusTrap } from "@/composables/useFocusTrap";
 
 const props = defineProps<{
   /** The stored offset, in milliseconds. */
@@ -93,23 +93,15 @@ function onKey(e: KeyboardEvent) {
  * outside the thing they just opened.
  */
 const panel = ref<HTMLElement | null>(null);
-let returnTo: HTMLElement | null = null;
 
 useFocusTrap(panel);
+// The panel itself rather than the first control: it carries the dialog's
+// accessible name, so a screen reader announces what opened before what is
+// in it, and Tab from here reaches the controls in order.
+useFocusOnOpen(() => panel.value);
 
-onMounted(() => {
-  window.addEventListener("keydown", onKey);
-  returnTo = document.activeElement as HTMLElement | null;
-  // The panel itself rather than the first control: it carries the dialog's
-  // accessible name, so a screen reader announces what opened before what is
-  // in it, and Tab from here reaches the controls in order.
-  panel.value?.focus();
-});
-
-onUnmounted(() => {
-  window.removeEventListener("keydown", onKey);
-  returnTo?.focus?.();
-});
+onMounted(() => window.addEventListener("keydown", onKey));
+onUnmounted(() => window.removeEventListener("keydown", onKey));
 </script>
 
 <template>

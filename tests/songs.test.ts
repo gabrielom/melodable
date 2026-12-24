@@ -39,7 +39,6 @@ describe("the songs that ship with the app", () => {
       "El Día de Mi Suerte performance",
     ]);
     for (const s of BUILTIN_SONGS) {
-      expect(s.course.builtin).toBe(true);
       expect(s.course.lessonIds).toEqual(s.lessons.map((l) => l.id));
       expect(s.course.names).toHaveLength(19);
       expect(s.course.hint).toBeTruthy();
