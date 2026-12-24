@@ -40,6 +40,22 @@ export const CURRENT_DOT_R = 4.1;
  *  read, not a table. */
 export const GRID_VALUES = [100, 50] as const;
 
+/** Where the weakest lanes stand in a figure. */
+export interface LaneGeometry {
+  /** The rule between the history and the lanes, or null for lanes alone. */
+  divider: number | null;
+  /** The lanes' zero line, end to end. */
+  x0: number;
+  x1: number;
+  /** The first bar's left edge, the distance from one bar to the next, a bar's width. */
+  first: number;
+  pitch: number;
+  barW: number;
+  /** Baselines of the names under the bars and of which way each leant. */
+  nameY: number;
+  leanY: number;
+}
+
 /**
  * The weakest lanes' column (handoff 15 §03). Up to five bars, 24 wide on a 40
  * pitch, rising from the plot's own zero line; the divider stands between the
@@ -55,7 +71,26 @@ export const LANES = {
   barW: 24,
   nameY: 146,
   leanY: 157,
-} as const;
+} as const satisfies LaneGeometry;
+
+/**
+ * The results column beside a song's steps (turn 14, 14d, as the user changed
+ * it on 23 Dec 2026): the summary set top to bottom in 300 pixels, so the
+ * history and the lanes are two figures of that width, one above the other,
+ * each still drawn 1:1. The history's plot runs the whole width; the lanes
+ * stand on their own axis under it, on a wider pitch, so five bars cross it.
+ */
+export const COLUMN = { w: 300, plotEnd: 294 } as const;
+export const COLUMN_LANES = {
+  divider: null,
+  x0: PLOT_X0,
+  x1: COLUMN.plotEnd,
+  first: PLOT_X0 + 14,
+  pitch: 52,
+  barW: 24,
+  nameY: LANES.nameY,
+  leanY: LANES.leanY,
+} as const satisfies LaneGeometry;
 
 /**
  * The BEST badge: handoff 14's own box, 42 × 14, standing up and to the left
@@ -145,9 +180,12 @@ function chipX(point: HistoryPoint, width: number, right: number): number {
   return Math.min(Math.max(0, point.x - width / 2), right - width);
 }
 
-/** The right edge a chip may reach: short of the divider when lanes are shown. */
-export function chipRight(x1: number): number {
-  return x1 === PLOT_END.full ? VIEW.w : LANES.divider - 2;
+/**
+ * The right edge a chip may reach in a figure `width` wide: short of the
+ * lanes when they stand beside the history, the figure's own edge otherwise.
+ */
+export function chipRight(width: number, lanes: LaneGeometry | null): number {
+  return lanes ? (lanes.divider ?? lanes.x0) - 2 : width;
 }
 
 export interface TipBox {
@@ -267,10 +305,13 @@ export interface LaneBar {
  * carrying this run's score across them shows at a glance which fell short.
  * Weakest first, left to right; at most five are ever passed in.
  */
-export function laneBars(lanes: readonly { accuracy: number }[]): LaneBar[] {
+export function laneBars(
+  lanes: readonly { accuracy: number }[],
+  geo: LaneGeometry = LANES,
+): LaneBar[] {
   return lanes.map((l, i) => {
-    const x = LANES.first + i * LANES.pitch;
+    const x = geo.first + i * geo.pitch;
     const y = yOf(l.accuracy);
-    return { x, cx: x + LANES.barW / 2, y, h: PLOT_Y0 - y };
+    return { x, cx: x + geo.barW / 2, y, h: PLOT_Y0 - y };
   });
 }

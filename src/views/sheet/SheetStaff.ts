@@ -307,6 +307,13 @@ const METRE_INSET = 24;
  * bar's own small type, standing above the clef as a printed part has it.
  */
 const BAR_NUMBER_FONT = `500 22px ${MONO}`;
+/**
+ * An end repeat's dots, before the final barline's thin line: the design's
+ * (turn 14), a little over half a space in from the line and a fifth of a
+ * space across, the size of a printed repeat dot.
+ */
+const REPEAT_DOT_X = SPACE * 0.56;
+const REPEAT_DOT_R = SPACE * 0.21;
 const BAR_NUMBER_RISE = 34;
 /** After the metre on a page's first line, before its music. */
 const PAGE_METRE_TAIL = 7;
@@ -417,8 +424,16 @@ export interface PageLine {
   metre: boolean;
   /** The run's last line, which closes with the final barline. */
   final: boolean;
-  /** The number of its first bar, counted from 1. */
-  barNumber: number;
+  /** The number of its first bar, counted from 1, or null for none. */
+  barNumber: number | null;
+  /** The bar number's size in line units, where a page's is 22. */
+  barNumberPx?: number;
+  /**
+   * The final barline as an end repeat, two dots in the middle spaces of each
+   * staff before it: the learn view writes a step once and says how many
+   * times the run plays it.
+   */
+  repeatEnd?: boolean;
   /**
    * Set as printed (turn 13): where each of its beats stands, through its
    * notes' own places, and its barlines. Absent on a line spaced by time,
@@ -581,11 +596,13 @@ export class SheetStaff implements LaneRenderer {
       for (const st of sys.staves) this.staffLines(ctx, ruleX, right - ruleX, st.top, p.txt3);
       this.header(f, marks, sys, line.metre ? this.gutter - METRE_INSET : null);
 
-      ctx.font = BAR_NUMBER_FONT;
-      ctx.fillStyle = p.txt3;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "alphabetic";
-      ctx.fillText(String(line.barNumber), this.braceW + CLEF_X, line.top - BAR_NUMBER_RISE);
+      if (line.barNumber !== null) {
+        ctx.font = line.barNumberPx ? `500 ${line.barNumberPx}px ${MONO}` : BAR_NUMBER_FONT;
+        ctx.fillStyle = p.txt3;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(String(line.barNumber), this.braceW + CLEF_X, line.top - BAR_NUMBER_RISE);
+      }
 
       const printed = line.printed;
       const xOfBeat = printed
@@ -606,6 +623,18 @@ export class SheetStaff implements LaneRenderer {
       }
       rule(line.endX, BARLINE_W);
       if (line.final) rule(line.endX + BARLINE_W / 2 + FINAL_BAR_GAP + FINAL_BAR_W / 2, FINAL_BAR_W);
+      if (line.final && line.repeatEnd) {
+        // An end repeat: a dot in the second and third spaces of each staff,
+        // before the thin line.
+        ctx.beginPath();
+        for (const st of sys.staves) {
+          for (const k of [1.5, 2.5]) {
+            ctx.moveTo(line.endX - REPEAT_DOT_X + REPEAT_DOT_R, st.top + k * SPACE);
+            ctx.arc(line.endX - REPEAT_DOT_X, st.top + k * SPACE, REPEAT_DOT_R, 0, Math.PI * 2);
+          }
+        }
+        ctx.fill();
+      }
 
       if (score) {
         ctx.save();
@@ -635,7 +664,13 @@ export class SheetStaff implements LaneRenderer {
    * line rather than into it, because it is the one part of a line that
    * moves with the playhead.
    */
-  paintPageRings(ctx: CanvasRenderingContext2D, f: LaneFrame, line: PageLine, runBeat: number): void {
+  paintPageRings(
+    ctx: CanvasRenderingContext2D,
+    f: LaneFrame,
+    line: PageLine,
+    runBeat: number,
+    near = 0.25,
+  ): void {
     const score = f.score;
     if (!score || score.loopBeats <= 0) return;
     const loop = score.loopBeats;
@@ -650,8 +685,8 @@ export class SheetStaff implements LaneRenderer {
       const hues = this.hueIndex(f.hueOrder);
       const sys = systemAt(f.staves.clefs, line.top, DEGREE_DROP);
       const origin = pass * loop;
-      // A quarter of a beat either side, as the scrolling staff's highlight.
-      const near = 0.25;
+      // A quarter of a beat either side by default, as the scrolling staff's
+      // highlight; NOTE BY NOTE rings the one beat it waits on.
       for (const chord of score.chords) {
         const beat = origin + chord.beat;
         if (beat < runBeat - near) continue;
