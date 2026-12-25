@@ -122,6 +122,12 @@ export interface ScoreChord {
    * middle, the upper note left of them and the lower right.
    */
   shifted: boolean;
+  /**
+   * The figure of the lower voice's chord, where that one stepped aside into
+   * the place this one's dots would stand: they go past its heads as well,
+   * and the figure is how wide those are. Null for every other chord.
+   */
+  dotsPast: Figure | null;
 }
 
 /** One stroke of a beam, between two of its chords. */
@@ -593,6 +599,7 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
                 struck: p.first && k === 0,
                 beam: -1,
                 shifted: false,
+                dotsPast: null,
               },
             });
           });
@@ -657,6 +664,19 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
                 : Math.min(r.shift, Math.floor(clear / 2) * 2);
           }
         }
+        // A silence the two share only in part is two rests, and each stands
+        // on its own side: the one that ends first sat in the usual place, on
+        // top of the other's longer one.
+        for (const [mine_, theirs] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          for (const r of mine_.rests) {
+            if (r.shift === 0 && theirs.rests.some((x) => x.shift !== 0 && x.beat === r.beat)) {
+              r.shift = mine_.role * VOICE_REST_SHIFT;
+            }
+          }
+        }
         // Both voices silent over the same stretch say so once.
         b.rests = b.rests.filter(
           (r) => !a.rests.some((x) => x.shift === 0 && r.shift === 0 && x.beat === r.beat && x.figure === r.figure),
@@ -708,6 +728,12 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
     flipSeconds(c, notes);
     if (c.dotted) placeDots(c.heads);
   }
+  chords.forEach((c, i) => {
+    if (!c.shifted) return;
+    const over = [chords[i - 1], chords[i + 1]].find((x) => x?.staff === c.staff && x.beat === c.beat);
+    const meets = (h: ScoreHead) => h.dot !== null && c.heads.some((k) => Math.abs(k.step - h.dot!) <= 1);
+    if (over?.heads.some(meets)) over.dotsPast = c.figure;
+  });
   writeAccidentals(chords, spelt, o);
   const beats = [...new Set([...chords.map((c) => c.beat), ...rests.map((r) => r.beat)])].sort(
     (x, y) => x - y,

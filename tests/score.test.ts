@@ -438,6 +438,26 @@ describe("voices", () => {
     expect(restsOf(s)).toEqual(["2:half"]);
   });
 
+  it("stands two rests apart where the voices fall silent together and one comes back first", () => {
+    // Both stop on the fourth beat; the lower one plays again on its second
+    // half. Its quaver rest sat in the usual place, on the upper's crotchet.
+    const s = write([n(79, 0, 3), ...[64, 65, 67, 65, 64, 65].map((l, i) => n(l, i * 0.5, 0.5)), n(64, 3.5, 0.5)]);
+    expect(restsOf(s)).toEqual(expect.arrayContaining(["3:eighth-4", "3:quarter+4"]));
+    expect(s.rests).toHaveLength(2);
+  });
+
+  it("sends a dot past the heads of the voice that stepped aside into its place", () => {
+    // E dotted over a held D: the D stands to the right, where the dot goes.
+    const met = write([n(76, 0, 1.5), n(77, 1.5, 0.5), n(74, 0, 2)]);
+    expect(met.chords.find((c) => c.figure === "half")!.shifted).toBe(true);
+    expect(met.chords.map((c) => c.dotsPast)).toEqual(met.chords.map((c) => (c.dotted ? "half" : null)));
+    // D dotted over a held C: the C steps aside as well, but the D is on a
+    // line, so its dot is in the space above and clear of it.
+    const clear = write([n(74, 0, 1.5), n(76, 1.5, 0.5), n(72, 0, 2)]);
+    expect(clear.chords.find((c) => c.figure === "half")!.shifted).toBe(true);
+    expect(clear.chords.every((c) => c.dotsPast === null)).toBe(true);
+  });
+
   it("steps the lower voice aside where its head would land on the upper's", () => {
     // A second apart: D under E.
     const second = write([n(74, 0, 2), n(76, 0, 0.5), n(76, 0.5, 0.5), n(76, 1, 0.5), n(76, 1.5, 0.5)]);

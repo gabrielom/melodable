@@ -951,8 +951,14 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   until the user agrees to that frame. **The wrong-note dots are drawn at
   screen size**, and the playhead is 2 screen pixels wide: a page is drawn at
   between a third and a quarter of the scrolling staff's size, and a dot
-  scaled with it would be gone. The ring under the notes being played is the staff's own, at the
-  page's size, because it belongs to a notehead.
+  scaled with it would be gone. The ring under the notes being played is the
+  staff's own, at the page's size, because it belongs to a notehead, and comes
+  as early as the staff's, a quarter of a beat before the note: **every line
+  on the page is asked for it, not only the playhead's** (`paintPageRings`).
+  Asked of the playhead's own line and pass, the first note of each line, of
+  each repeat and of the run had no ring until it was already due, and a loop
+  region rang the note after its end. A strike the run takes just before its
+  first beat (`inRun`) keeps its dot there too, where a page used to drop it.
   **Each line is engraved once, into a plate** (a canvas at the screen's own
   scale), and again only when one of its notes changes colour; one line of
   the next page is engraved in any frame that engraved nothing else, so a
@@ -1111,10 +1117,19 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   visitor**: its notes are written and its rests are not, as a piano score
   leaves them out. Otherwise each voice's rests sit two spaces off the middle
   line, up or down, further where they must clear the other voice's heads; a
-  silence the two share is said once, in the usual place. Where the lower
+  silence the two share is said once, in the usual place, and one they share
+  only in part is two rests, each on its own side. Where the lower
   voice's heads would land on the upper's, its chord steps to the right
   (`shifted`) — except the same pitch with the same kind of head, which is
-  one head with two stems and is drawn as exactly that.
+  one head with two stems and is drawn as exactly that — and the upper's dots
+  go past the heads that stepped into their place (`dotsPast`).
+  **A limit, tried and left**: which voice is the upper one is asked once a
+  bar, by their mean pitch, so where an imported piece's two lines cross
+  inside a bar the lower note's stem runs up through the upper's head (40
+  pairs in the five imported pieces with two voices, none in the songs that
+  ship). Asking at each beat instead uncrossed them and set as many stems and
+  flags across the other voice's rests as it cured; it was drawn both ways,
+  was no clearer, and was taken out.
 - **Two hands, two staves; one hand, one staff** (`staffPlan`). A lesson
   played with both hands is written on a grand staff whatever its range, the
   right hand on the treble staff and the left on the bass, **each wherever it
@@ -1425,7 +1440,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the column and the degree digits under it. The whole note is the one glyph
   left, seated by `WHOLE_NOTE_EM`: its head's centre is `0.257em` right of
   the pen (measured off the font; the handoff names the same figure) and its
-  half-width is `0.207em`, a good deal wider than a stemmed head's `0.1464`.
+  half-width is `0.207em`, a good deal wider than a stemmed head's `0.1464`,
+  and its ledger lines are longer by as much (one length for every head left
+  a whole note's sticking out a pixel).
   When lone notes were glyphs and chords were drawn, a single fudged `0.13em`
   put every glyph note about 5px right of the bare heads beside it — two
   paths that disagreed about the same beat, which is the reason there is one.
@@ -1543,7 +1560,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   function and has to go on saying that. The hit geometry is recorded by
   `paintRibbon` and read back through `LaneRenderer.ribbonBarAt`, for the same
   reason `visibleBeats` is recorded rather than recomputed: the blocks scroll,
-  so working it out again a frame later names the wrong bar. The menu's head
+  so working it out again a frame later names the wrong bar — and **forgotten
+  at the start of every frame**, since the strip is not always drawn: with
+  `NOTE` chosen, a click where it had been still opened a bar's menu. The menu's head
   names the **lesson's** bar (`lessonBarOnLane`), the one the name is kept
   against — under a region it used to count from the region's first bar — and
   its `AUTO` row reads `derivedChords`, the notes' own reading, which
@@ -1657,7 +1676,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **A flag still has to hang on it.** On an up-stem it hangs clear of the
   heads, so the stem may come down to the flag's own height (`FLAG_SPACES`,
   the font's ink); on a down-stem it curls back up beside them, so the stem
-  keeps its full length. And a stem from far outside the staff **reaches the
+  keeps its full length, and a quarter of a space more for two flags, whose
+  ink is that much taller. And a stem from far outside the staff **reaches the
   middle line**, as every engraved one does: a note four ledger lines up whose
   stem ends in mid-air above the staff reads as belonging to nothing.
   A **single** note inside the staff is what it always was, one head being

@@ -191,9 +191,10 @@ export class LearnSheet implements LaneRenderer {
     if (cur && learn.playhead !== null) {
       const lx = mx + cur.indent * S;
       const ly = y0;
-      ctx.setTransform(dpr * S, 0, 0, dpr * S, dpr * lx, dpr * ly);
-      const waiting = learn.waiting;
-      this.engraver.paintPageRings(ctx, frame, cur, learn.playhead, waiting ? 1e-3 : 0.25);
+      for (const line of L.lines) {
+        ctx.setTransform(dpr * S, 0, 0, dpr * S, dpr * (mx + line.indent * S), dpr * ly);
+        this.engraver.paintPageRings(ctx, frame, line, learn.playhead, learn.waiting ? { near: 1e-3 } : {});
+      }
       const x = learnPlayheadX(cur, learn.playhead);
       const px = Math.round((lx + x * S) * dpr) / dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

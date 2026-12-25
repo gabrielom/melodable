@@ -237,6 +237,8 @@ describe("stemTip", () => {
     // flags were drawn through its lowest note.
     expect(past([7, 10, 12], false, { flags: 1 })).toBeCloseTo(3.47, 1);
     expect(past([-2], false, { flags: 1 })).toBeCloseTo(3.47, 1);
+    // Two flags reach a quarter of a space further up than one.
+    expect(past([7], false, { flags: 2 })).toBeCloseTo(3.47 + 0.25, 1);
     // An up-stem's hangs clear of them, and needs only its own height.
     expect(past([7, 10, 12], true, { flags: 1 })).toBeCloseTo(3.01, 2);
     expect(past([12], true, { flags: 2 })).toBeCloseTo(3.26, 2);

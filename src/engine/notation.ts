@@ -434,7 +434,8 @@ export function stemsUp(steps: readonly number[]): boolean {
  * from G4 is 2.98), and it is what keeps one hand's stems out of the other
  * hand's staff. A flag still has to hang on it: beside the heads of an
  * up-stem, which may come down to the flag's own height, and back up into
- * them on a down-stem, which therefore keeps its full length.
+ * them on a down-stem, which therefore keeps its full length, and the little
+ * more by which two flags reach further up than one.
  *
  * Two things can still make it longer. A stack of beams (`stack`, in spaces)
  * sits inside the tip, and what is left between it and the nearest head must
@@ -452,7 +453,12 @@ export function stemTip(
   const nearest = up ? Math.max(...steps) : Math.min(...steps);
   const past = Math.max(0, (nearest - MIDDLE_LINE_STEP) * along);
   const flags = o.flags ?? 0;
-  const least = flags === 0 ? STEM_LEAST : up ? FLAG_SPACES[flags] : STEM_SPACES;
+  const least =
+    flags === 0
+      ? STEM_LEAST
+      : up
+        ? FLAG_SPACES[flags]
+        : STEM_SPACES + (FLAG_SPACES[flags] - FLAG_SPACES[1]);
   const length = Math.max(least, STEM_SPACES - past * STEM_SHORTER);
   const tip = nearest * along + 2 * Math.max(length, STEM_CLEAR + (o.stack ?? 0));
   return Math.max(tip, MIDDLE_LINE_STEP * along) * along;

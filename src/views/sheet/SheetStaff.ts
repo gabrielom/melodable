@@ -179,6 +179,7 @@ const GRID_OVERHANG = 10;
 const PLAYHEAD_W = 2;
 const PLAYHEAD_OVERHANG = 26;
 
+/** How long a ledger line is, through a stemmed note's head; a whole note's is wider, and so is its ledger. */
 const LEDGER_LEN = 30;
 const LEDGER_W = 2.6;
 
@@ -265,6 +266,8 @@ const TIE_CREST = 0.75;
 /** Soft highlight behind the note being played right now. */
 const HIGHLIGHT_R = 13;
 const HIGHLIGHT_ALPHA = 0.2;
+/** How long before a note is due it is highlighted, and how long after, in beats. */
+const HIGHLIGHT_NEAR = 0.25;
 
 /**
  * Where the playhead sits across the track.
@@ -677,39 +680,48 @@ export class SheetStaff implements LaneRenderer {
    * struck, on a page's line: the scrolling staff's highlight, drawn over the
    * line rather than into it, because it is the one part of a line that
    * moves with the playhead.
+   *
+   * As long before a note is due as on that staff, whatever stands between
+   * the two — the end of a repeat, or of the line, so the playhead's own line
+   * is not the only one to ask. NOTE BY NOTE rings the one beat it waits on
+   * (`near`), and going round a loop region only what is in it is played
+   * (`region`).
    */
   paintPageRings(
     ctx: CanvasRenderingContext2D,
     f: LaneFrame,
     line: PageLine,
     runBeat: number,
-    near = 0.25,
+    o: { near?: number; region?: { from: number; to: number } | null } = {},
   ): void {
     const score = f.score;
     if (!score || score.loopBeats <= 0) return;
+    const { near = HIGHLIGHT_NEAR, region } = o;
+    const from = Math.max(line.start, region?.from ?? 0);
+    const to = Math.min(line.end, region?.to ?? Infinity);
+    if (runBeat + near < from || runBeat - near >= to) return;
     const loop = score.loopBeats;
-    const pass = Math.floor(runBeat / loop);
-    if (pass < 0 || pass >= f.passes) return;
-    const insts = this.instancesByPass(f.instances).get(pass);
-    if (!insts) return;
+    const byPass = this.instancesByPass(f.instances);
     const saved = this.ctx;
     this.ctx = ctx;
     try {
       const size = SPACE / NOTEHEAD_EM_HEIGHT;
       const hues = this.hueIndex(f.hueOrder);
       const sys = systemAt(f.staves.clefs, line.top, DEGREE_DROP);
-      const origin = pass * loop;
-      // A quarter of a beat either side by default, as the scrolling staff's
-      // highlight; NOTE BY NOTE rings the one beat it waits on.
-      for (const chord of score.chords) {
-        const beat = origin + chord.beat;
-        if (beat < runBeat - near) continue;
-        if (beat > runBeat + near) break;
-        if (!chord.struck || beat < line.start || beat >= line.end) continue;
-        const x = line.printed ? printedX(line.printed, beat) : line.x0 + (beat - line.start) * line.beatPx;
-        const placed = this.place(f, chord, x, sys, insts, hues, size);
-        if (!placed) continue;
-        for (const g of placed.heads) if (!g.inst.resolved && !g.inst.accompaniment) this.ring(g);
+      const last = Math.min(f.passes - 1, Math.floor((runBeat + near) / loop));
+      for (let pass = Math.max(0, Math.floor((runBeat - near) / loop)); pass <= last; pass++) {
+        const insts = byPass.get(pass);
+        if (!insts) continue;
+        for (const chord of score.chords) {
+          const beat = pass * loop + chord.beat;
+          if (beat < runBeat - near) continue;
+          if (beat > runBeat + near) break;
+          if (!chord.struck || beat < from || beat >= to) continue;
+          const x = line.printed ? printedX(line.printed, beat) : line.x0 + (beat - line.start) * line.beatPx;
+          const placed = this.place(f, chord, x, sys, insts, hues, size);
+          if (!placed) continue;
+          for (const g of placed.heads) if (!g.inst.resolved && !g.inst.accompaniment) this.ring(g);
+        }
       }
     } finally {
       this.ctx = saved;
@@ -837,6 +849,8 @@ export class SheetStaff implements LaneRenderer {
     const W = this.el.clientWidth;
     const H = this.el.clientHeight;
     ctx.clearRect(0, 0, W, H);
+    // A click answers to the blocks on screen, and there may be none now.
+    this.ribbon = null;
 
     const marks = this.column(f);
     const trackX = this.gutter;
@@ -1522,9 +1536,9 @@ export class SheetStaff implements LaneRenderer {
     return map;
   }
 
-  /** Half the width of a chord's heads: the whole note's is wider than the rest. */
+  /** Half the width of a chord's heads. */
   private halfWidth(chord: ScoreChord, size: number): number {
-    return size * (chord.figure === "whole" ? WHOLE_NOTE_EM.halfWidth : NOTEHEAD_EM_HALF_WIDTH);
+    return size * headEm(chord.figure);
   }
 
   /**
@@ -1595,7 +1609,7 @@ export class SheetStaff implements LaneRenderer {
       // The highlight is for the strike. The rest of a tied note is held, not
       // played, and the playhead passing it is not a moment to mark.
       if (c.struck) this.highlight(f, g);
-      this.ledgers(heads[i].step, g, c.staff, sys);
+      this.ledgers(heads[i].step, g, c.staff, sys, LEDGER_LEN + 2 * (p.half - size * NOTEHEAD_EM_HALF_WIDTH));
       this.accidental(heads[i], g, p, size);
     }
 
@@ -1898,7 +1912,7 @@ export class SheetStaff implements LaneRenderer {
    */
   private highlight(f: LaneFrame, g: PlacedHead): void {
     if (g.inst.resolved || g.inst.accompaniment) return;
-    if (Math.abs(g.inst.time - f.now) > f.secPerBeat * 0.25) return;
+    if (Math.abs(g.inst.time - f.now) > f.secPerBeat * HIGHLIGHT_NEAR) return;
     this.ring(g);
   }
 
@@ -1914,11 +1928,11 @@ export class SheetStaff implements LaneRenderer {
   }
 
   /** The ledger lines a head needs, each centred on the head itself. */
-  private ledgers(step: number, g: PlacedHead, staff: number, sys: System): void {
+  private ledgers(step: number, g: PlacedHead, staff: number, sys: System, len: number): void {
     const ctx = this.ctx;
     ctx.fillStyle = g.ink;
     for (const s of ledgerSteps(step)) {
-      ctx.fillRect(g.x - LEDGER_LEN / 2, sys.y(staff, s) - LEDGER_W / 2, LEDGER_LEN, LEDGER_W);
+      ctx.fillRect(g.x - len / 2, sys.y(staff, s) - LEDGER_W / 2, len, LEDGER_W);
     }
   }
 
@@ -1956,11 +1970,15 @@ export class SheetStaff implements LaneRenderer {
   /**
    * Where a chord's augmentation dots stand, right of its beat's column: clear
    * of its rightmost head, which for an up-stem chord with a second in it is
-   * the flipped one.
+   * the flipped one — and of the lower voice's heads, where those stepped
+   * aside into the dots' place (`ScoreChord.dotsPast`).
    */
   private dotReach(chord: ScoreChord, half: number): number {
     const rightmost = chord.up && chord.heads.some((x) => x.flipped) ? 2 * half : 0;
-    return (chord.shifted ? 2 * half : 0) + half + rightmost + DOT_CLEAR + DOT_R;
+    const own = (chord.shifted ? 2 * half : 0) + half + rightmost;
+    // Those heads stand one of their own widths right of the beat.
+    const beside = chord.dotsPast ? (3 * half * headEm(chord.dotsPast)) / headEm(chord.figure) : 0;
+    return Math.max(own, beside) + DOT_CLEAR + DOT_R;
   }
 
   /** The same, on the canvas. */
@@ -2020,6 +2038,11 @@ export class SheetStaff implements LaneRenderer {
   private tieBow(w: number): number {
     return Math.min(TIE_BOW_MAX, TIE_BOW_MIN + w * TIE_BOW_RATE);
   }
+}
+
+/** Half the width of a figure's head, in em: the whole note's is wider than the rest. */
+function headEm(figure: Figure): number {
+  return figure === "whole" ? WHOLE_NOTE_EM.halfWidth : NOTEHEAD_EM_HALF_WIDTH;
 }
 
 /** The height of a system of these staves, from the top line to the bottom one. */

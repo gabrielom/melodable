@@ -199,6 +199,8 @@ export class PianoRoll implements LaneRenderer {
     const H = this.canvas.height / this.dpr;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
+    // A click answers to the blocks on screen, and there may be none now.
+    this.ribbon = null;
     // White-key rows are the bed; black-key rows darken over it.
     ctx.fillStyle = f.palette.lane;
     ctx.fillRect(0, 0, W, H);
