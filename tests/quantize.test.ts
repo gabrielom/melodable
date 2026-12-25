@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { GRIDS, gridFor, momentsOf, snapLength, snapTo } from "../src/engine/quantize";
+import { GRIDS, gridFor, gridOf, momentsOf, snapLength, snapTo, wasPlayed } from "../src/engine/quantize";
 import { lessonTargets } from "../src/engine/scoring";
-import { smallestGap, sheetPxPerBeat } from "../src/engine/notation";
+import { sheetPxPerBeat } from "../src/engine/notation";
 import { BUILTIN_LESSONS } from "../src/data/lessons";
 import type { Lesson, NoteEvent } from "../src/engine/types";
 
@@ -99,6 +99,32 @@ describe("gridFor", () => {
   });
 });
 
+describe("wasPlayed", () => {
+  const written: NoteEvent[] = [0, 1, 2, 3].map((time) => ({ time, pitch: 60, duration: 0.5 }));
+
+  it("tells a clip that was played from one that was written", () => {
+    expect(wasPlayed(lessonOf(AVE))).toBe(true);
+    expect(wasPlayed(lessonOf(written))).toBe(false);
+    // Struck in time and let go when the fingers were ready: Live's Quantize
+    // moves where notes start and leaves where they end.
+    expect(wasPlayed(lessonOf(written.map((n) => ({ ...n, duration: 0.42 }))))).toBe(true);
+  });
+
+  it("is not fooled by a program that ends every note a tick early", () => {
+    const early = written.map((n) => ({ ...n, duration: 0.5 - 1 / 96 }));
+    expect(gridFor(momentsOf(early))).toBe(0.5);
+    expect(wasPlayed(lessonOf(early))).toBe(false);
+  });
+
+  it("asks of the grid the lesson states, where it states one", () => {
+    const thirds = [0, 1 / 3, 2 / 3, 1].map((time) => ({ time, pitch: 60, duration: 1 / 3 }));
+    expect(gridOf({ notes: thirds })).toBeCloseTo(1 / 3);
+    expect(wasPlayed({ notes: thirds })).toBe(false);
+    expect(gridOf({ notes: thirds, grid: 0.5 })).toBe(0.5);
+    expect(wasPlayed({ notes: thirds, grid: 0.5 })).toBe(true);
+  });
+});
+
 describe("snapTo", () => {
   it("rounds to the nearest grid point", () => {
     expect(snapTo(0.99, 0.5)).toBe(1);
@@ -157,12 +183,15 @@ describe("lessonTargets straightens an imported clip", () => {
   it("leaves the sheet a zoom it can draw", () => {
     // 0.042 beats apart in this excerpt — 0.031 in the whole clip, which is
     // where the 1090 came from.
-    const raw = smallestGap(AVE.map((n) => n.time));
-    expect(sheetPxPerBeat(raw, 60)).toBeGreaterThan(800);
+    const closest = (beats: number[]): number => {
+      const sorted = [...new Set(beats)].sort((a, b) => a - b);
+      return Math.min(...sorted.slice(1).map((b, i) => b - sorted[i]));
+    };
+    expect(sheetPxPerBeat(closest(AVE.map((n) => n.time)), 60)).toBeGreaterThan(800);
 
     const beats = lessonTargets(lessonOf(AVE), (p) => p).map((t) => t.beat);
-    expect(smallestGap(beats)).toBe(0.5);
-    expect(sheetPxPerBeat(smallestGap(beats), 60)).toBe(68);
+    expect(closest(beats)).toBe(0.5);
+    expect(sheetPxPerBeat(closest(beats), 60)).toBe(68);
   });
 
   it("does not round a hold up past the floor it sits on", () => {

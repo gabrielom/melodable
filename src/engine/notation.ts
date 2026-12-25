@@ -252,6 +252,17 @@ export const FLAG = ["", "\u{1D16E}", "\u{1D16F}", "\u{1D170}"] as const;
 export const FLAG_EM_TIP = 1.009;
 export const STEM_EM_LEN = FLAG_EM_TIP - NOTEHEAD_EM_CENTRE;
 
+/** That stem in staff spaces: 3.47. */
+const STEM_SPACES = STEM_EM_LEN / NOTEHEAD_EM_HEIGHT;
+/** A stem pointing away from the staff loses this much for every step its nearest head is past the middle line. */
+const STEM_SHORTER = 0.25;
+/** And never comes to less than this. */
+const STEM_LEAST = 2.5;
+/** The stem left clear between the nearest head and the innermost beam of a stack, at the least. */
+const STEM_CLEAR = 1;
+/** How far down its stem a flag hangs, in staff spaces from the tip, by how many there are: the font's ink. */
+const FLAG_SPACES = [0, 3.01, 3.26, 3.26] as const;
+
 /**
  * Where each clef's own reference line sits above its baseline, in em.
  *
@@ -401,6 +412,56 @@ export function stemsUp(steps: readonly number[]): boolean {
   let furthest = 0;
   for (const s of steps) furthest = Math.max(furthest, Math.abs(s - MIDDLE_LINE_STEP));
   return steps.every((s) => Math.abs(s - MIDDLE_LINE_STEP) < furthest || s < MIDDLE_LINE_STEP);
+}
+
+/**
+ * Where a stem ends: a step on its own staff, for the heads on it — one, a
+ * chord's, or every head under one beam, all of which end on one line.
+ *
+ * **It is measured from the head nearest the tip**, the last one it passes:
+ * a full stem beyond that one, however many heads it went by on the way. That
+ * is the printed page's rule, measured on every chord of the Lavoe
+ * transcription at 600dpi: crotchets, flags and beams alike end 3.5 spaces
+ * past their nearest head. For three months this was measured from the head
+ * the stem *starts* at instead, on the reading that the page did, and every
+ * chord's stem was short by the chord's own span: a sixth had one space of
+ * stem left past its last head, and a flag is three spaces tall, so it was
+ * drawn through the heads it belonged to.
+ *
+ * **Pointing away from the staff, a stem is shorter**: a quarter of a space
+ * for every step its nearest head is past the middle line on the side the
+ * stem points to. The page again (a down-stem from A4 is 3.25 spaces and one
+ * from G4 is 2.98), and it is what keeps one hand's stems out of the other
+ * hand's staff. A flag still has to hang on it: beside the heads of an
+ * up-stem, which may come down to the flag's own height, and back up into
+ * them on a down-stem, which therefore keeps its full length, and the little
+ * more by which two flags reach further up than one.
+ *
+ * Two things can still make it longer. A stack of beams (`stack`, in spaces)
+ * sits inside the tip, and what is left between it and the nearest head must
+ * read as stem. And a stem from far outside the staff **reaches the middle
+ * line**, as every engraved one does: a note four ledger lines up whose stem
+ * ended above the staff would belong to nothing.
+ */
+export function stemTip(
+  steps: readonly number[],
+  up: boolean,
+  o: { stack?: number; flags?: number } = {},
+): number {
+  // Counted along the stem, so the two directions are one rule.
+  const along = up ? 1 : -1;
+  const nearest = up ? Math.max(...steps) : Math.min(...steps);
+  const past = Math.max(0, (nearest - MIDDLE_LINE_STEP) * along);
+  const flags = o.flags ?? 0;
+  const least =
+    flags === 0
+      ? STEM_LEAST
+      : up
+        ? FLAG_SPACES[flags]
+        : STEM_SPACES + (FLAG_SPACES[flags] - FLAG_SPACES[1]);
+  const length = Math.max(least, STEM_SPACES - past * STEM_SHORTER);
+  const tip = nearest * along + 2 * Math.max(length, STEM_CLEAR + (o.stack ?? 0));
+  return Math.max(tip, MIDDLE_LINE_STEP * along) * along;
 }
 
 /**
@@ -1193,12 +1254,4 @@ export function sheetPxPerBeat(gapBeats: number, rollPxPerBeat: number): number 
   if (!Number.isFinite(gapBeats) || gapBeats <= 0) return rollPxPerBeat;
   const needed = MIN_NOTE_GAP_PX / gapBeats;
   return Math.max(rollPxPerBeat, needed);
-}
-
-/** The closest two onsets in a set of beats. */
-export function smallestGap(beats: readonly number[]): number {
-  const sorted = [...new Set(beats)].sort((a, b) => a - b);
-  let min = Infinity;
-  for (let i = 1; i < sorted.length; i++) min = Math.min(min, sorted[i] - sorted[i - 1]);
-  return Number.isFinite(min) ? min : 0;
 }

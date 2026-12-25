@@ -8,6 +8,7 @@ import { isUsableLesson } from "../src/engine/library";
 import { sheetPxPerBeat } from "../src/engine/notation";
 import { buildScore } from "../src/engine/score";
 import { lessonTargets } from "../src/engine/scoring";
+import { wasPlayed } from "../src/engine/quantize";
 import { TEMPO_MAX, TEMPO_MIN, type Lesson } from "../src/engine/types";
 
 /**
@@ -20,17 +21,19 @@ import { TEMPO_MAX, TEMPO_MIN, type Lesson } from "../src/engine/types";
 const [practice, performance] = BUILTIN_SONGS;
 const handOf = (l: Lesson) => l.hand ?? "BOTH";
 const played = (l: Lesson) => l.notes.filter((n) => handOf(l) === "BOTH" || n.hand === handOf(l)).length;
-/** The pixels a beat of a step is drawn at on the sheet, wherever the roll would draw fewer. */
-const sheetZoom = (l: Lesson) => {
+/** A step written out as the app writes it. */
+const scoreOf = (l: Lesson) => {
   const hands = handsOf(l.notes);
-  const score = buildScore(lessonTargets(l, (p) => p, undefined, hands), {
+  return buildScore(lessonTargets(l, (p) => p, undefined, hands), {
     beatsPerBar: l.beatsPerBar,
     loopBeats: l.bars * l.beatsPerBar,
     keyFifths: lessonKey(l),
     staves: staffPlan(l.notes, hands),
+    played: wasPlayed(l),
   });
-  return sheetPxPerBeat(score.gap, 0);
 };
+/** The pixels a beat of a step is drawn at on the sheet, wherever the roll would draw fewer. */
+const sheetZoom = (l: Lesson) => sheetPxPerBeat(scoreOf(l).gap, 0);
 
 describe("the songs that ship with the app", () => {
   it("are El Día de Mi Suerte, practice then performance, each in 19 steps", () => {
@@ -107,6 +110,18 @@ describe("the songs that ship with the app", () => {
         expect(whole.notes).toHaveLength(4424);
         expect(whole.bars).toBe(255);
       }
+    }
+  });
+
+  it("writes the performance's chords as chords, like the practice version's", () => {
+    // One file was written and the other played, its fingers leaving the keys
+    // one by one: the same chords, which a hundred and two times came out as
+    // two voices with stems both ways.
+    expect(practice.lessons.every((l) => !wasPlayed(l))).toBe(true);
+    expect(performance.lessons.every((l) => wasPlayed(l))).toBe(true);
+    for (const l of [...practice.lessons, ...performance.lessons]) {
+      const beats = scoreOf(l).chords.map((c) => `${c.staff}:${c.beat}`);
+      expect([l.name, beats.length - new Set(beats).size]).toEqual([l.name, 0]);
     }
   });
 

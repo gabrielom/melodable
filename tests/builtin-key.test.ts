@@ -70,21 +70,21 @@ describe("AUTO on a built-in", () => {
     expect(IDS.every((id) => saved[id] === undefined || !("key" in saved[id]))).toBe(true);
   });
 
-  it("keeps a name and a tempo set earlier when the key is handed back", async () => {
+  it("keeps a name and a description set earlier when the key is handed back", async () => {
     const lessons = useLessons();
     await loaded();
     const id = IDS[0];
-    lessons.editLesson(id, { name: "Mine", bpm: 91, key: 1 });
+    lessons.editLesson(id, { name: "Mine", hint: "Slowly", key: 1 });
     lessons.editLesson(id, { key: null });
-    expect(lessons.byId(id)).toMatchObject({ name: "Mine", bpm: 91, key: FILE_KEY });
+    expect(lessons.byId(id)).toMatchObject({ name: "Mine", hint: "Slowly", key: FILE_KEY });
   });
 
   it("reads a null an older build saved as no key edit", async () => {
-    store.saved.set("builtinEdits", Object.fromEntries(IDS.map((id) => [id, { key: null, bpm: 77 }])));
+    store.saved.set("builtinEdits", Object.fromEntries(IDS.map((id) => [id, { key: null, hint: "Slowly" }])));
     const lessons = useLessons();
     await loaded();
     expect(IDS.map((id) => lessonKey(lessons.byId(id)!))).toEqual(IDS.map(() => FILE_KEY));
-    expect(IDS.every((id) => lessons.byId(id)!.bpm === 77)).toBe(true);
+    expect(IDS.every((id) => lessons.byId(id)!.hint === "Slowly")).toBe(true);
   });
 
   it("hands a plain built-in back to its notes, as it always did", async () => {

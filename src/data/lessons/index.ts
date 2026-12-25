@@ -1,9 +1,9 @@
 /**
  * The built-in lessons, in progression order (easy → hard): six for the pads
- * and one for the piano. The trainer moves on through this list as each is
- * cleared (`clearsLesson`), and the home screen lets the player jump
- * anywhere. Imported clips are appended to the runtime list by the lessons
- * store; this file is only what ships.
+ * and one for the piano. Leaving the summary of a run that cleared one
+ * (`clearsLesson`) moves on to the next, and the home screen lets the player
+ * jump anywhere. Imported clips are appended to the runtime list by the
+ * lessons store; this file is only what ships.
  */
 
 import type { Lesson } from "@/engine/types";

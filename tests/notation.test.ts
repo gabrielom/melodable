@@ -7,6 +7,7 @@ import {
   STEM_EM_LEN,
   FLAG_EM_TIP,
   FLAG,
+  stemTip,
   stemsUp,
   BRACE_INK_EM,
   CLEF_INK_EM,
@@ -47,7 +48,6 @@ import {
   figureFor,
   ledgerSteps,
   sheetPxPerBeat,
-  smallestGap,
   staffStep,
   tieSpan,
 } from "@/engine/notation";
@@ -199,6 +199,71 @@ describe("stemsUp", () => {
   });
 });
 
+describe("stemTip", () => {
+  /** How far a stem ends past the nearest of its heads, in staff spaces — half a step each. */
+  const past = (steps: number[], up: boolean, o?: Parameters<typeof stemTip>[2]): number => {
+    const tip = stemTip(steps, up, o);
+    return up ? (tip - Math.max(...steps)) / 2 : (Math.min(...steps) - tip) / 2;
+  };
+
+  it("is as long as the printed page draws it, past the last head it goes by", () => {
+    // Read off the Lavoe transcription at 600dpi, its staff space 47.3px.
+    // The Intro's chords, on their own staves: a third in the right hand, a
+    // sixth in the left, all of them 3.47 to 3.49 past the lowest note.
+    expect(past([5, 7], false)).toBeCloseTo(3.47, 1);
+    expect(past([7, 10, 12], false)).toBeCloseTo(3.47, 1);
+    // Part C's F and A flat, stem up: 3.53 past the A flat.
+    expect(past([1, 3], true)).toBeCloseTo(3.47, 1);
+    // A single note is a chord of one, and its stem the font's own.
+    expect(past([6], false)).toBeCloseTo(3.47, 1);
+    expect(past([1], true)).toBeCloseTo(3.47, 1);
+  });
+
+  it("is shorter pointing away from the staff, as the page's are", () => {
+    // Part C's A flat and C, stem down: 3.25 past the A flat, a step under
+    // the middle line. The Coro's octaves, whose low G is two under: 2.98.
+    expect(past([3, 5], false)).toBeCloseTo(3.25, 1);
+    expect(past([2, 5, 7, 9], false)).toBeCloseTo(2.98, 1);
+    // The same the other way up, and never under two and a half.
+    expect(past([5], true)).toBeCloseTo(past([3], false), 6);
+    expect(past([-6], false)).toBe(2.5);
+    expect(past([14], true)).toBe(2.5);
+  });
+
+  it("leaves a flag room to hang", () => {
+    // A down-stem's flag curls back up beside its own heads, so it takes the
+    // full stem wherever the chord sits: this is the Mambo's left hand, whose
+    // flags were drawn through its lowest note.
+    expect(past([7, 10, 12], false, { flags: 1 })).toBeCloseTo(3.47, 1);
+    expect(past([-2], false, { flags: 1 })).toBeCloseTo(3.47, 1);
+    // Two flags reach a quarter of a space further up than one.
+    expect(past([7], false, { flags: 2 })).toBeCloseTo(3.47 + 0.25, 1);
+    // An up-stem's hangs clear of them, and needs only its own height.
+    expect(past([7, 10, 12], true, { flags: 1 })).toBeCloseTo(3.01, 2);
+    expect(past([12], true, { flags: 2 })).toBeCloseTo(3.26, 2);
+    // Inside the staff nothing is short, flagged or not.
+    expect(past([1], true, { flags: 1 })).toBeCloseTo(3.47, 1);
+  });
+
+  it("keeps a stack of beams off the nearest head", () => {
+    // Three beams are 2.16 spaces deep. On a stem already short for pointing
+    // away from the staff they would leave a third of a space of it.
+    const stack = 0.553 + 2 * 0.803;
+    expect(past([-6], false, { stack })).toBeCloseTo(1 + stack, 6);
+    // One beam leaves plenty, so it changes nothing.
+    expect(past([2, 9], false, { stack: 0.553 })).toBeCloseTo(past([2, 9], false), 6);
+  });
+
+  it("reaches the middle line from far outside the staff", () => {
+    // Four ledger lines up and four down: a full stem would end short of the
+    // staff's own middle, and belong to nothing.
+    expect(stemTip([16], false)).toBe(MIDDLE_LINE_STEP);
+    expect(stemTip([-8], true)).toBe(MIDDLE_LINE_STEP);
+    // One note is enough to need it, but it is the nearest that decides.
+    expect(stemTip([16, 9], false)).toBeCloseTo(9 - 2 * 3.47, 1);
+  });
+});
+
 describe("figureFor", () => {
   it("names the plain values", () => {
     expect(figureFor(4)).toEqual({ figure: "whole", dotted: false });
@@ -332,22 +397,6 @@ describe("the sheet zoom", () => {
     for (const gap of [1, 0.5, 0.25]) {
       expect(sheetPxPerBeat(gap, 64) * gap).toBeGreaterThanOrEqual(MIN_NOTE_GAP_PX);
     }
-  });
-});
-
-describe("smallestGap", () => {
-  it("finds the closest pair", () => {
-    expect(smallestGap([0, 1, 1.25, 3])).toBeCloseTo(0.25, 9);
-  });
-
-  it("ignores notes struck together, which do not crowd each other", () => {
-    // A chord is one column, not two neighbours.
-    expect(smallestGap([0, 0, 0, 2])).toBe(2);
-  });
-
-  it("has an answer for one note, or none", () => {
-    expect(smallestGap([1])).toBe(0);
-    expect(smallestGap([])).toBe(0);
   });
 });
 

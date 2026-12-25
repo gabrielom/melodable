@@ -51,6 +51,7 @@ import { LearnSheet } from "@/views/sheet/LearnSheet";
 import { NoteByNote, onsetsOf, soundingAt } from "@/engine/learn";
 import { useNotationFont } from "@/composables/useNotationFont";
 import { noteNameIn } from "@/engine/notation";
+import { wasPlayed } from "@/engine/quantize";
 import { buildScore } from "@/engine/score";
 import { commonSpellings, spellNotes } from "@/engine/spelling";
 import { chordsForLoop, diatonicTriad, hasHarmony } from "@/engine/harmony";
@@ -184,6 +185,12 @@ export function useTrainer(
     bpm: number;
     /** Where this run left its song, when the lesson is a step of one. */
     step: StepReport | null;
+    /**
+     * The run cleared its lesson (`clearsLesson`), so the summary says so and
+     * leaving it moves the library on (`leave`). Never a step of a song: a
+     * step is passed, and the song's own order is the way on from it.
+     */
+    cleared: boolean;
     /**
      * The lanes that need work most, over the whole run, each with its place
      * in `hueOrder` so the summary paints it the colour it wears on the lane.
@@ -648,6 +655,9 @@ export function useTrainer(
   /** Either of the two that draw notation, which share the colour toggle and the score. */
   const notationOn = computed(() => sheetOn.value || pageOn.value);
 
+  /** The lesson was played rather than written down, which its score is told. */
+  const played = computed(() => wasPlayed(lesson.value));
+
   /**
    * The pattern on the lane, written out as a score — sheet only, and worked
    * out once for as long as the pattern, the key and the staves stand. The
@@ -669,6 +679,7 @@ export function useTrainer(
       loopBeats: p.bars * lesson.value.beatsPerBar,
       keyFifths: keyFifths.value,
       staves: staves.value,
+      played: played.value,
     });
   });
 
@@ -1234,9 +1245,29 @@ export function useTrainer(
   }
 
   /**
+   * Leave the trainer: a run still going is stopped, and what is held or
+   * finished is put away.
+   *
+   * **Leaving the summary of a run that cleared its lesson is what moves the
+   * library on**, to the next lesson on home. The run's end used to do it, and
+   * the lesson changing under the summary put the finished run away before it
+   * was ever drawn: the best runs were the ones with no result screen, only a
+   * toast. RUN AGAIN is not leaving; it plays the same lesson, and what counts
+   * then is how that run ends.
+   */
+  function leave(): void {
+    if (playing.value) stop();
+    const cleared = runResult.value?.cleared ?? false;
+    park();
+    if (!cleared) return;
+    const inSong = courses.members();
+    lessons.advance((l) => inSong.has(l.id));
+  }
+
+  /**
    * Return to an idle, ready state for the current lesson. Called when the
-   * lesson changes — from the library or from clearing one — so the tempo,
-   * lanes, and HUD all reflect the new lesson before the next Play.
+   * lesson changes, so the tempo, lanes, and HUD all reflect the new lesson
+   * before the next Play.
    */
   function resetForLesson(): void {
     // Another step: LISTEN was playing the old one, and NOTE BY NOTE starts
@@ -1693,6 +1724,7 @@ export function useTrainer(
       attempts: [...history.attempts(historyKey)],
       bpm: shownTempo(transport.bpm),
       step,
+      cleared: course === null && clearsLesson(acc, transport.bpm, lesson.value.bpm),
       lanes: weakestLanes(scorer.laneStats()).map((l) => ({
         ...l,
         hue: Math.max(0, lanes.value.indexOf(l.lane)),
@@ -1709,23 +1741,7 @@ export function useTrainer(
     // rings out rather than being cut off under the summary.
     audio.cancelScheduled("metronome", "guide");
 
-    // Inside a song the summary's NEXT is the way forward, and it goes to the
-    // song's next step — the library's own order means nothing there.
-    if (course) {
-      showToast(`Run complete — ${Math.round(acc * 100)}%`);
-    } else if (clearsLesson(acc, transport.bpm, lesson.value.bpm)) {
-      // Clearing the lesson advances the library; the lesson-change watcher
-      // resets the transport and HUD for the new lesson (stopped, ready).
-      const inSong = courses.members();
-      const next = lessons.advance((l) => inSong.has(l.id));
-      showToast(
-        next
-          ? `Lesson cleared at ${Math.round(acc * 100)}% → ${next.name}`
-          : "Lesson cleared — that was the last one. Nice.",
-      );
-    } else {
-      showToast(`Run complete — ${Math.round(acc * 100)}%`);
-    }
+    showToast(`${runResult.value.cleared ? "Lesson cleared at" : "Run complete —"} ${Math.round(acc * 100)}%`);
   }
 
   // -------------------------------------------------------------- feedback
@@ -1780,10 +1796,9 @@ export function useTrainer(
 
   // ------------------------------------------------------------- lifecycle
 
-  // Switching lessons (library pick or a cleared-lesson advance) returns the
-  // trainer to a ready state for the new lesson — and so does editing one,
-  // which replaces the lesson object: a new tempo has to reach the transport,
-  // and the transport is only built here.
+  // Switching lessons returns the trainer to a ready state for the new one —
+  // and so does editing one, which replaces the lesson object: a new tempo has
+  // to reach the transport, and the transport is only built here.
   //
   // Changing hand is the same: the other hand's notes stop being graded, or
   // start, and the scorer is only built here.
@@ -1849,6 +1864,7 @@ export function useTrainer(
     release,
     padAtPoint,
     park,
+    leave,
     loopOn,
     region,
     runBars,

@@ -50,7 +50,7 @@ import {
 } from "@/engine/page-layout";
 import { MIN_NOTE_GAP_PX } from "@/engine/notation";
 import type { NoteInstance } from "@/engine/scoring";
-import type { Score } from "@/engine/score";
+import { notesWritten, type Score } from "@/engine/score";
 import type { Rating } from "@/engine/types";
 import type { LaneFrame, LaneRenderer, PageFrame, VisibleWindow } from "@/views/lane-frame";
 import { MONO, SANS, WRONG_DOT_R, fitCanvas, paintCountIn, paintWrong } from "@/views/lane-geometry";
@@ -323,7 +323,6 @@ export class PageView implements LaneRenderer {
     const spacings = set.map((l) => l.beatPx).sort((a, b) => a - b);
     const reach = this.engraver.barReach(score, bpb, spacings[Math.floor((spacings.length - 1) / 2)] ?? 1);
     const systemH = this.engraver.pageSystemHeight(ef);
-    const loop = score.loopBeats;
 
     // As printed: the same lines, the notes moved along them (turn 13).
     const printed = page.printed ? this.printedLines(score, bpb, patternBars, set) : null;
@@ -366,16 +365,8 @@ export class PageView implements LaneRenderer {
       }
 
       // The notes it draws: its own, and a bar either side for the ties that
-      // cross its ends.
-      const from = start - bpb - 1;
-      const to = end + bpb + 1;
-      const notes: number[] = [];
-      for (let pass = Math.max(0, Math.floor(from / loop)); pass <= Math.min(passes - 1, Math.floor(to / loop)); pass++) {
-        page.targets.forEach((t, index) => {
-          const beat = pass * loop + t.beat;
-          if (beat >= from && beat <= to) notes.push(pass, index);
-        });
-      }
+      // cross its ends — every note with a head there, struck there or held.
+      const notes = notesWritten(score, start - bpb, end + bpb, passes);
 
       return {
         start,
@@ -723,15 +714,21 @@ export class PageView implements LaneRenderer {
     ctx.fillStyle = p.accent;
     for (const e of edges) ctx.fillRect(e.x - EDGE_PX / scale / 2, e.top, EDGE_PX / scale, e.bottom - e.top);
 
-    if (cur.page === pg) {
-      // The rings under the notes the playhead is on, while a run is going.
-      if (f.playing && !f.countIn) {
-        const plate = this.plates.get(ci);
-        ctx.save();
-        ctx.translate(PAGE_MARGIN_X, 0);
-        if (plate) this.engraver.paintPageRings(ctx, plate.frame, cur, runBeat);
-        ctx.restore();
+    // The rings under the notes the playhead is on, while a run is going:
+    // on whichever line they stand, since a line's first notes are nearly due
+    // while the playhead is still at the end of the one before, or in the
+    // count-in, whose last beat runs up to where the run starts.
+    if (f.playing) {
+      const at = f.countIn ? runBeat + f.absBeat : runBeat;
+      ctx.save();
+      ctx.translate(PAGE_MARGIN_X, 0);
+      for (const li of lines) {
+        const plate = this.plates.get(li);
+        if (plate) this.engraver.paintPageRings(ctx, plate.frame, L.lines[li], at, { region: page.loop });
       }
+      ctx.restore();
+    }
+    if (cur.page === pg) {
       // The playhead, on whole device pixels. Spaced by time, at a steady
       // speed along the line, like the scrolling staff's. Printed, keeping
       // pace with the notes: on each as it is due, slower over a long one
@@ -806,6 +803,9 @@ export class PageView implements LaneRenderer {
    * the staff line of the pitch played, and at their screen size — a page is
    * drawn at a third of the staff's, and a dot that small would be gone.
    * While looping, only the time round being played, like the notes.
+   *
+   * The run takes strikes from a moment before its first beat (`inRun`), and
+   * one of those stands that far before the first note.
    */
   private paintWrong(
     f: LaneFrame,
@@ -818,14 +818,14 @@ export class PageView implements LaneRenderer {
     const p = f.palette;
     const loop = page.loop;
     const length = loop ? Math.max(1e-6, loop.to - loop.from) : 0;
-    const round = loop ? Math.floor(f.absBeat / length) : 0;
+    const round = loop ? Math.max(0, Math.floor(f.absBeat / length)) : 0;
     for (const m of f.wrongMarks) {
       let beat = f.absBeat + (m.time - f.now) / f.secPerBeat;
       if (loop) {
-        if (Math.floor(beat / length) !== round) continue;
+        if (Math.max(0, Math.floor(beat / length)) !== round) continue;
         beat = loop.from + (beat - round * length);
       }
-      if (beat < 0 || beat >= L.runBeats) continue;
+      if (beat >= L.runBeats) continue;
       const l = L.lines[indexAt(L.starts, beat)];
       if (l.page !== pg) continue;
       // Printed, where the playhead was when it was struck — between the notes

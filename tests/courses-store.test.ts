@@ -147,18 +147,46 @@ describe("the songs store and the built-in songs", () => {
     });
   });
 
-  it("keeps a tempo set on a built-in song's sections, as for any built-in lesson", async () => {
-    // Edit mode sets a song's tempo on every section (App's editSong).
+  it("keeps a key set on a built-in song's sections, as for any built-in lesson", async () => {
+    // Edit mode sets a song's key on every section (App's editSong).
     let courses = await launch();
     let lessons = useLessons();
-    for (const id of PRACTICE.lessonIds) lessons.editLesson(id, { bpm: 150 });
+    for (const id of PRACTICE.lessonIds) lessons.editLesson(id, { key: 2 });
     await settle();
     expect(Object.keys(store.saved.get("builtinEdits") as object)).toEqual(PRACTICE.lessonIds);
     expect(store.saved.has("importedLessons")).toBe(false);
     courses = await launch();
     lessons = useLessons();
-    const bpms = courses.courses[0].lessonIds.map((id) => lessons.lessons.find((l) => l.id === id)?.bpm);
-    expect(new Set(bpms)).toEqual(new Set([150]));
+    const keys = courses.courses[0].lessonIds.map((id) => lessons.lessons.find((l) => l.id === id)?.key);
+    expect(new Set(keys)).toEqual(new Set([2]));
+  });
+
+  // A song's card had a tempo field until 25 Dec 2026, and it set all nineteen
+  // steps to one tempo, over a file that climbs from 80 to 198. With the field
+  // gone, nothing on screen could take back what an older build had saved.
+  it("plays every section at its song file's tempo, whatever an older build saved for the song", async () => {
+    const plain = "builtin-backbeat";
+    store.saved.set("builtinEdits", {
+      ...Object.fromEntries(PRACTICE.lessonIds.map((id) => [id, { bpm: 150, key: 2 }])),
+      [plain]: { bpm: 71 },
+    });
+    await launch();
+    let lessons = useLessons();
+    const file = BUILTIN_SONGS[0].lessons.map((l) => l.bpm);
+    const bpms = () => PRACTICE.lessonIds.map((id) => lessons.byId(id)?.bpm);
+    expect([Math.min(...file), Math.max(...file)]).toEqual([80, 198]);
+    expect(bpms()).toEqual(file);
+    // The rest of what was saved stands, and a lesson of its own keeps its tempo.
+    expect(PRACTICE.lessonIds.every((id) => lessons.byId(id)?.key === 2)).toBe(true);
+    expect(lessons.byId(plain)?.bpm).toBe(71);
+    // Nor can one be set now, and the saved one is gone with the next edit.
+    lessons.editLessons(PRACTICE.lessonIds, { bpm: 150, key: 1 });
+    expect(bpms()).toEqual(file);
+    await settle();
+    expect(Object.values(store.saved.get("builtinEdits") as object).filter((e) => "bpm" in e)).toEqual([{ bpm: 71 }]);
+    await launch();
+    lessons = useLessons();
+    expect(bpms()).toEqual(file);
   });
 
   it("keeps a built-in song's progress like any song's", async () => {
@@ -201,11 +229,11 @@ describe("edits and attempts during startup", () => {
     store.saved.set("builtinEdits", { [id]: { name: "Earlier name" } });
     const lessons = useLessons();
     lessons.selectId(id);
-    lessons.editLesson(id, { bpm: 151 });
+    lessons.editLesson(id, { hint: "Slowly" });
     await settle();
-    expect(lessons.current).toMatchObject({ id, name: "Earlier name", bpm: 151 });
+    expect(lessons.current).toMatchObject({ id, name: "Earlier name", hint: "Slowly" });
     expect(store.saved.get("lastLessonId")).toBe(id);
-    expect(store.saved.get("builtinEdits")).toEqual({ [id]: { name: "Earlier name", bpm: 151 } });
+    expect(store.saved.get("builtinEdits")).toEqual({ [id]: { name: "Earlier name", hint: "Slowly" } });
   });
 
   it("puts a clip imported early after the saved ones, on it, and saves both", async () => {
@@ -231,14 +259,14 @@ describe("edits and attempts during startup", () => {
     expect([lessons.current.id, lessons.hand]).toEqual(["early", "R"]);
   });
 
-  it("saves an entire song's tempo in one call and reloads every section", async () => {
+  it("saves an entire song's key in one call and reloads every section", async () => {
     const lessons = useLessons();
     await settle();
     store.writes.length = 0;
-    lessons.editLessons(PRACTICE.lessonIds, { bpm: 153 });
+    lessons.editLessons(PRACTICE.lessonIds, { key: 4 });
     expect(store.writes).toEqual(["builtinEdits"]);
     await launch();
-    expect(PRACTICE.lessonIds.every((id) => useLessons().byId(id)?.bpm === 153)).toBe(true);
+    expect(PRACTICE.lessonIds.every((id) => useLessons().byId(id)?.key === 4)).toBe(true);
   });
 
   it("keeps an early run and a cleared chord across a second launch", async () => {

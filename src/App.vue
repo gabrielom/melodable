@@ -148,10 +148,10 @@ function deleteLesson(lessonId: string) {
 }
 
 /**
- * A song's name and description are its own. Its tempo and key belong to its
- * sections — the trainer plays and grades each section by its own lesson — so
- * setting them on the song sets them on every section, which is what a song
- * being one piece means.
+ * A song's name and description are its own. Its key belongs to its sections —
+ * the trainer sets each one's staff by its own lesson — so setting it on the
+ * song sets it on every section. Its tempo is not edited at all: each section
+ * keeps the one its song file gives it.
  */
 function editSong(courseId: string, edit: LessonEdit) {
   const c = courses.courses.find((x) => x.id === courseId);
@@ -159,12 +159,7 @@ function editSong(courseId: string, edit: LessonEdit) {
   if (edit.name !== undefined || edit.hint !== undefined) {
     courses.editCourse(courseId, { name: edit.name, hint: edit.hint });
   }
-  if (edit.bpm !== undefined || edit.key !== undefined) {
-    const shared: LessonEdit = {};
-    if (edit.bpm !== undefined) shared.bpm = edit.bpm;
-    if (edit.key !== undefined) shared.key = edit.key;
-    lessons.editLessons(c.lessonIds, shared);
-  }
+  if (edit.key !== undefined) lessons.editLessons(c.lessonIds, { key: edit.key });
 }
 
 // Editing is a home-screen mode; leaving home ends it.
@@ -179,11 +174,11 @@ const cardCount = computed(() => {
 });
 
 function goHome() {
-  if (playing.value) stop();
   // Stopping holds the run's last frame on the lane; leaving ends that hold,
   // so re-opening a lesson shows what you are about to play rather than where
-  // you left off last sitting.
-  park();
+  // you left off last sitting. Left from the summary of a run that cleared its
+  // lesson, home has the next one chosen.
+  leave();
   onSteps.value = false;
   view.value = "home";
 }
@@ -312,6 +307,7 @@ const {
   release,
   padAtPoint,
   park,
+  leave,
   loopOn,
   region,
   runBars,
@@ -2302,6 +2298,7 @@ for (const { key, bus } of MIXER) {
       :wrong="runResult.wrong"
       :attempts="runResult.attempts"
       :step="runResult.step"
+      :cleared="runResult.cleared"
       :lanes="runResult.lanes"
       :pitch-names="pitchNames"
       :base-bpm="lesson.bpm"

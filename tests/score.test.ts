@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildScore,
+  notesWritten,
   spellLength,
   type Score,
   type ScoreChord,
@@ -32,7 +33,7 @@ const n = (lane: number, beat: number, written: number, hand?: Hand): ScoreNote 
 
 /** One bar of 4/4 on a treble staff in C, unless told otherwise. */
 const write = (notes: ScoreNote[], o: Partial<ScoreOptions> = {}): Score =>
-  buildScore(notes, { beatsPerBar: 4, loopBeats: 4, keyFifths: 0, staves: TREBLE, ...o });
+  buildScore(notes, { beatsPerBar: 4, loopBeats: 4, keyFifths: 0, staves: TREBLE, played: false, ...o });
 
 /** A chord in a line: `~` for the rest of a tied note, a dot for a dotted figure. */
 const shape = (c: ScoreChord): string =>
@@ -380,6 +381,43 @@ describe("voices", () => {
     expect(lanesOf(notes, s.chords[1])).toEqual([76]);
   });
 
+  /** Bar 72 of the performance of El Día de Mi Suerte, as the grid puts it. */
+  const uneven = [n(79, 0, 0.5), n(77, 1, 0.5), n(74, 1, 1), n(72, 2, 0.5), n(75, 3, 0.5), n(72, 3, 1)];
+
+  it("writes a played chord let go unevenly as the chord it is", () => {
+    // One finger off a quaver before the other: one chord, as long as the one
+    // that stayed down, and not a voice either way with rests under it.
+    const s = write(uneven, { played: true });
+    expect(shapes(s)).toEqual(["0:eighth", "1:quarter", "2:eighth", "3:quarter"]);
+    expect(lanesOf(uneven, s.chords[1])).toEqual([74, 77]);
+    expect(lanesOf(uneven, s.chords[3])).toEqual([72, 75]);
+    expect(restsOf(s)).toEqual(["0.5:eighth", "2.5:eighth"]);
+  });
+
+  it("takes a written clip's two lengths at their word", () => {
+    const s = write(uneven);
+    expect(s.chords.filter((c) => c.beat === 1).map((c) => c.figure).sort()).toEqual(["eighth", "quarter"]);
+  });
+
+  it("keeps a played note short where it was let go in the first half of the chord", () => {
+    const s = write([n(60, 0, 4), n(76, 0, 1), n(79, 0, 2)], { played: true });
+    // The minim is half of the semibreve and joins it; the crotchet is a
+    // quarter of it, and short on purpose.
+    expect(shapes(s).sort()).toEqual(["0:quarter", "0:whole"]);
+  });
+
+  it("keeps a played note held under moving ones in a voice of its own", () => {
+    const notes = [n(60, 0, 4), n(76, 0, 2), n(77, 2, 1), n(79, 3, 1)];
+    expect(shapes(write(notes, { played: true }))).toEqual(shapes(write(notes)));
+    expect(shapes(write(notes, { played: true }))).toEqual(["0:whole", "0:half", "2:quarter", "3:quarter"]);
+  });
+
+  it("reads a played chord's last note running into the next strike as legato", () => {
+    const s = write([n(72, 0, 1.25), n(76, 0, 1), n(74, 1, 1)], { played: true });
+    expect(shapes(s)).toEqual(["0:quarter", "1:quarter"]);
+    expect(s.chords[0].heads).toHaveLength(2);
+  });
+
   it("leaves a visiting voice's silences unwritten", () => {
     // A dotted crotchet under a bar of quavers sounds for under half of it:
     // its notes are written, and the bar's rests are not its to give.
@@ -398,6 +436,26 @@ describe("voices", () => {
   it("writes a silence both voices share once, where a rest always sits", () => {
     const s = write([n(60, 0, 2), n(76, 0, 0.5), n(77, 0.5, 0.5), n(79, 1, 0.5), n(81, 1.5, 0.5)]);
     expect(restsOf(s)).toEqual(["2:half"]);
+  });
+
+  it("stands two rests apart where the voices fall silent together and one comes back first", () => {
+    // Both stop on the fourth beat; the lower one plays again on its second
+    // half. Its quaver rest sat in the usual place, on the upper's crotchet.
+    const s = write([n(79, 0, 3), ...[64, 65, 67, 65, 64, 65].map((l, i) => n(l, i * 0.5, 0.5)), n(64, 3.5, 0.5)]);
+    expect(restsOf(s)).toEqual(expect.arrayContaining(["3:eighth-4", "3:quarter+4"]));
+    expect(s.rests).toHaveLength(2);
+  });
+
+  it("sends a dot past the heads of the voice that stepped aside into its place", () => {
+    // E dotted over a held D: the D stands to the right, where the dot goes.
+    const met = write([n(76, 0, 1.5), n(77, 1.5, 0.5), n(74, 0, 2)]);
+    expect(met.chords.find((c) => c.figure === "half")!.shifted).toBe(true);
+    expect(met.chords.map((c) => c.dotsPast)).toEqual(met.chords.map((c) => (c.dotted ? "half" : null)));
+    // D dotted over a held C: the C steps aside as well, but the D is on a
+    // line, so its dot is in the space above and clear of it.
+    const clear = write([n(74, 0, 1.5), n(76, 1.5, 0.5), n(72, 0, 2)]);
+    expect(clear.chords.find((c) => c.figure === "half")!.shifted).toBe(true);
+    expect(clear.chords.every((c) => c.dotsPast === null)).toBe(true);
   });
 
   it("steps the lower voice aside where its head would land on the upper's", () => {
@@ -648,3 +706,37 @@ describe("the other hand's silences", () => {
   });
 });
 
+describe("the notes written in a stretch of a run", () => {
+  /** Pairs as `pass:index`, in the order they come. */
+  const pairs = (list: number[]): string[] =>
+    Array.from({ length: list.length / 2 }, (_, i) => `${list[2 * i]}:${list[2 * i + 1]}`);
+
+  // Eight bars: a chord struck in bar 3 and held to the end of bar 5, with a
+  // crotchet on every downbeat after it.
+  const held = [n(60, 8, 12), n(64, 8, 12), n(67, 20, 1), n(67, 24, 1), n(67, 28, 1)];
+  const score = write(held, { loopBeats: 32 });
+
+  it("has a held note wherever it is written, however far back it was struck", () => {
+    // Bar 5 alone: nothing is struck in it, and both notes of the chord stand
+    // there, tied from the bars before.
+    expect(pairs(notesWritten(score, 16, 19, 1))).toEqual(["0:0", "0:1"]);
+    // Bars 5 to 8: the chord's two notes once each, then what is struck.
+    expect(pairs(notesWritten(score, 16, 32, 1))).toEqual(["0:0", "0:1", "0:2", "0:3", "0:4"]);
+    // From bar 6 the chord is over.
+    expect(pairs(notesWritten(score, 20, 32, 1))).toEqual(["0:2", "0:3", "0:4"]);
+  });
+
+  it("goes round with the run, and not past either end of it", () => {
+    // The last bar of one time round and the first three of the next.
+    expect(pairs(notesWritten(score, 28, 43, 3))).toEqual(["0:4", "1:0", "1:1"]);
+    expect(pairs(notesWritten(score, -8, 8, 3))).toEqual(["0:0", "0:1"]);
+    expect(pairs(notesWritten(score, 88, 120, 3))).toEqual(["2:3", "2:4"]);
+    expect(notesWritten(score, 96, 120, 3)).toEqual([]);
+  });
+
+  it("names every note of a real lesson's score somewhere", () => {
+    const all = pairs(notesWritten(score, 0, 64, 2));
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.length).toBe(2 * held.length);
+  });
+});

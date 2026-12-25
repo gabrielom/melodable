@@ -158,11 +158,12 @@ the same as between two Live sets.
 
 **A run counts at the lesson's own tempo or faster.** Clearing a lesson, and
 completing a step of a song, both ask that of the run — so with Ableton slower
-than the lesson, a clean run is practice and the summary says `PASSES COUNT AT
-<bpm> BPM`. Set Ableton to the lesson's tempo, or lower the lesson's tempo in
-edit mode. The tempo is judged as the bar shows it, to a tenth: Link carries
-tempo as whole microseconds a beat, so Live at 78 BPM reaches Melodable as
-77.99998, and that is 78.
+than the lesson, a clean run is practice, and a step's results say `PASSES
+COUNT AT <bpm> BPM`. Set Ableton to the lesson's tempo, or lower the lesson's
+tempo in edit mode; a step of a song keeps the one its song file gives it, so
+for a step it is Ableton that moves. The tempo is judged as the bar shows it,
+to a tenth: Link carries tempo as whole microseconds a beat, so Live at 78 BPM
+reaches Melodable as 77.99998, and that is 78.
 
 ### No peers?
 

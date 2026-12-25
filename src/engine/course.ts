@@ -343,7 +343,10 @@ export function stepReport(
   };
 }
 
-/** What edit mode changes about a song itself: its tempo and key are its sections'. */
+/**
+ * What edit mode changes about a song itself. Its key is its sections', and
+ * its tempo is not edited: each section plays at the one its file gives it.
+ */
 export interface SongEdit {
   name?: string;
   hint?: string;
