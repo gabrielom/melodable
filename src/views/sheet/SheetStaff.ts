@@ -34,13 +34,11 @@ import {
   FIGURE_BEAMS,
   FLAG,
   FLAG_EM_TIP,
-  MIDDLE_LINE_STEP,
   NOTEHEAD_EM_CENTRE,
   NOTEHEAD_EM_HALF_WIDTH,
   NOTEHEAD_EM_HEIGHT,
   REST_GLYPH,
   REST_SEAT,
-  STEM_EM_LEN,
   WHOLE_NOTE,
   WHOLE_NOTE_EM,
   barlineLead,
@@ -51,6 +49,7 @@ import {
   sheetPxPerBeat,
   signatureMarks,
   spell,
+  stemTip,
   tieSpan,
   type Clef,
   type DegreeSetting,
@@ -223,11 +222,25 @@ const DOT_CLEAR = 5;
  * barlines, ledgers — is deliberately untouched.
  */
 const STEM_W = 1.8;
-/** How far a stem must pass the head at its far end, when a chord is wider than a stem is long. */
-const STEM_MIN_PAST = SPACE;
 const BEAM_H = SPACE * 0.553;
 const BEAM_GAP = SPACE * (0.553 + 0.25);
 const BEAM_STUB = 11;
+
+/** Where a chord's own stem ends, as a step on its staff. */
+const chordTip = (chord: ScoreChord): number =>
+  stemTip(
+    chord.heads.map((h) => h.step),
+    chord.up,
+    { flags: FIGURE_BEAMS[chord.figure] },
+  );
+
+/** Where every stem under a beam ends: the line its outermost stroke is drawn on. */
+const beamTip = (score: Score, beam: ScoreBeam): number =>
+  stemTip(
+    beam.chords.flatMap((i) => score.chords[i].heads.map((h) => h.step)),
+    beam.up,
+    { stack: (BEAM_H + (beam.depth - 1) * BEAM_GAP) / SPACE },
+  );
 
 /**
  * A tie: a thin crescent from one head to the next, the same note held on.
@@ -1247,24 +1260,15 @@ export class SheetStaff implements LaneRenderer {
     const last = score.clefs.length - 1;
     // Pixels below a staff's own top line.
     const yOf = (step: number) => (8 - step) * HALF_SPACE;
-    const middle = yOf(MIDDLE_LINE_STEP);
     const put = (beat: number, staff: number, from: number, to: number) =>
       mark(beat, staff === 0 ? from : Infinity, staff === last ? to : -Infinity);
 
-    const beamLines = score.beams.map((b) =>
-      this.tipOf(
-        b.chords.flatMap((i) => score.chords[i].heads.map((h) => yOf(h.step))),
-        size,
-        b.up,
-        BEAM_H + (b.depth - 1) * BEAM_GAP,
-        middle,
-      ),
-    );
+    const beamLines = score.beams.map((b) => yOf(beamTip(score, b)));
     for (const chord of score.chords) {
       const ys = chord.heads.map((h) => yOf(h.step));
       put(chord.beat, chord.staff, Math.min(...ys) - HALF_SPACE, Math.max(...ys) + HALF_SPACE);
       if (chord.figure !== "whole") {
-        const tip = chord.beam >= 0 ? beamLines[chord.beam] : this.tipOf(ys, size, chord.up, 0, middle);
+        const tip = chord.beam >= 0 ? beamLines[chord.beam] : yOf(chordTip(chord));
         put(chord.beat, chord.staff, tip, tip);
       }
       const half = this.halfWidth(chord, size);
@@ -1487,7 +1491,7 @@ export class SheetStaff implements LaneRenderer {
           this.chord(f, score, p, origin, xOfBeat, size, sys);
           if (p.chord.beam >= 0) beams.add(p.chord.beam);
         }
-        for (const b of beams) this.beam(score.beams[b], placed, size, sys);
+        for (const b of beams) this.beam(score, score.beams[b], placed, size, sys);
         this.rests(f, score, staff, origin, from, to, xOfBeat, size, sys, barMiddle);
       }
       if (insts && f.labelMode === "degree") {
@@ -1607,13 +1611,7 @@ export class SheetStaff implements LaneRenderer {
       // A beamed chord's stem ends on its beam, which only the whole group
       // can place — `beam` draws those.
       if (c.beam < 0) {
-        const tip = this.tipOf(
-          p.heads.map((g) => g.y),
-          size,
-          c.up,
-          0,
-          sys.y(c.staff, MIDDLE_LINE_STEP),
-        );
+        const tip = sys.y(c.staff, chordTip(c));
         this.stem(p, tip, size);
         const flags = FIGURE_BEAMS[c.figure];
         if (flags > 0) this.flag(p, tip, size, flags);
@@ -1686,47 +1684,6 @@ export class SheetStaff implements LaneRenderer {
     ctx.fillRect(this.stemX(p, size) - STEM_W / 2, Math.min(tip, foot), STEM_W, Math.abs(foot - tip));
   }
 
-  /**
-   * The free end of a stem, measured from the head the stem **starts** at.
-   *
-   * Which head that is, is the whole of it. A stem-up chord's stem rises out
-   * of its *lowest* note, so its length is a full stem above that — and the
-   * notes above are simply passed on the way. Measuring from the far head
-   * instead adds the chord's own span to every stem: a chord spanning a fifth
-   * got three and a half spaces plus a fifth, a beamed group spanning an
-   * octave got three and a half plus an octave, and on a grand staff those
-   * stems and their beams sprawled out of the staff and into the gap, where
-   * they tangled with the other hand's ledger lines.
-   *
-   * Two things can make it longer. A chord wider than a stem is long still
-   * needs its stem to pass the far head, so it grows to `STEM_MIN_PAST` beyond
-   * it. And a stem from far outside the staff **reaches the middle line**
-   * (`middle`), as every engraved one does — a note four ledger lines up with a
-   * stem ending in mid-air above the staff reads as belonging to nothing.
-   *
-   * `reserve` is ink that will sit *inside* the tip — a beam stack. Without it
-   * the clamp measures to the stem's end and the beam then grows back toward
-   * the notehead, so a thick beam eats the clearance it was supposed to keep:
-   * at one space past the head a 0.55-space beam leaves 0.45 of visible stem.
-   * Reserving its thickness keeps the clear stem the same whatever the beam
-   * weighs.
-   */
-  private tipOf(
-    heads: readonly number[],
-    size: number,
-    up: boolean,
-    reserve: number,
-    middle: number,
-  ): number {
-    const len = STEM_EM_LEN * size;
-    const top = Math.min(...heads);
-    const bottom = Math.max(...heads);
-    const past = STEM_MIN_PAST + reserve;
-    return up
-      ? Math.min(bottom - len, top - past, middle)
-      : Math.max(top + len, bottom + past, middle);
-  }
-
   /** A flag, hung off the stem's tip — mirrored about it when the stem is down. */
   private flag(p: Placed, tip: number, size: number, flags: number): void {
     const ctx = this.ctx;
@@ -1758,7 +1715,13 @@ export class SheetStaff implements LaneRenderer {
    * after the first stack back *toward* the heads, so the outermost is always
    * the one the stems reach.
    */
-  private beam(beam: ScoreBeam, placed: ReadonlyMap<number, Placed>, size: number, sys: System): void {
+  private beam(
+    score: Score,
+    beam: ScoreBeam,
+    placed: ReadonlyMap<number, Placed>,
+    size: number,
+    sys: System,
+  ): void {
     const members: Placed[] = [];
     for (const i of beam.chords) {
       const p = placed.get(i);
@@ -1769,17 +1732,10 @@ export class SheetStaff implements LaneRenderer {
     }
     const ctx = this.ctx;
     const up = beam.up;
-    // Every stem ends on the same line, a full stem clear of the group's
-    // outermost head — and the whole stack has to clear the nearest one, not
-    // just the first stroke.
-    const stack = BEAM_H + (beam.depth - 1) * BEAM_GAP;
-    const line = this.tipOf(
-      members.flatMap((p) => p.heads.map((g) => g.y)),
-      size,
-      up,
-      stack,
-      sys.y(members[0].chord.staff, MIDDLE_LINE_STEP),
-    );
+    // Every stem ends on the same line, a full stem past the group's nearest
+    // head — and the whole stack stays clear of that head, not just the first
+    // stroke.
+    const line = sys.y(members[0].chord.staff, beamTip(score, beam));
     for (const p of members) this.stem(p, line, size);
 
     /** The top of the stroke at `level`, counting inwards from the stems' tips. */

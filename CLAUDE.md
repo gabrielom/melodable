@@ -1618,27 +1618,36 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   was little over half the one on the single note beside it; one number now,
   and an assembled note is the glyph's twin. `FLAG_EM_TIP` is where a flag
   meets that same tip.
-- **A stem's length is measured from the head it starts at, never the far
-  one** (`tipOf`). Which head that is, is the whole of the rule: a stem-up
-  chord rises out of its *lowest* note, so it is a full stem above **that**,
-  and the notes above are passed on the way. Measured from the far head
-  instead — which is what shipped first — every stem gains the chord's own
-  span: a chord spanning a fifth got three and a half spaces plus a fifth, a
-  beamed group spanning an octave got three and a half plus an octave, and on
-  a grand staff those stems and their beams sprawled out of the staff into the
-  gap and tangled with the other hand's ledger lines. **That was the "still
-  looks really bad" against the printed Lavoe transcription, and it was worth
-  measuring rather than guessing**: the horizontal spacing was the suspect and
-  it is *not* the problem — the score's tightest pair is 1.20 staff spaces
-  (29px against a 23.7px space at 300dpi) and `MIN_NOTE_GAP_PX` is 1.29, so
-  ours is already the more generous. Every stem simply being half again too
-  long was. The clamp is the other half: a chord wider than a stem is long
-  still has to pass its far head, so it grows to `STEM_MIN_PAST` past it and
-  no further. And a stem from far outside the staff **reaches the middle
-  line**, as every engraved one does: a note four ledger lines up whose stem
-  ends in mid-air above the staff reads as belonging to nothing.
-  A **single** note is unaffected either way — one head is both ends — which
-  is why this survived the check that an assembled note matches the glyph.
+- **A stem's length is measured from the head nearest its tip** (`stemTip`,
+  `engine/notation.ts`): a full stem, 3.47 spaces, past the last head it goes
+  by — for a note, a chord and everything under one beam. That is the printed
+  page: all 126 chord stems the Lavoe transcription has were measured off it
+  at 600dpi (its space 47.3px), crotchets, flags and beams in both hands, and
+  they end 3.2 to 3.56 spaces past their nearest head, 3.5 at the median.
+  **It was measured from the head the stem starts at between 15 Sep and 25 Dec
+  2026, on a misreading of that page** (`748521d` says the page does so; it
+  does not). What that change was curing, stems tangled in the gap of a grand
+  staff, had three other causes, all since put right: a gap of four spaces,
+  beams at under half weight, and notes half the page's distance apart. What
+  it cost: a chord's stem came out short by the chord's own span, so the
+  Mambo's left hand, a sixth, had one space of stem past its last head — and
+  a flag is three spaces tall, so it was drawn **through the heads it hangs
+  from**. That is what the line-by-line review of the notation found, drawing
+  every piece and looking for ink on ink.
+  **Pointing away from the staff a stem is shorter**, a quarter of a space for
+  every step its nearest head is past the middle line, and never under two and
+  a half: the page again, 3.25 from the A♭ under a C, and 2.97 to 3.01 from
+  the low G of all 96 of the octaves' stems. It is what keeps one hand's stems
+  out of the other's staff.
+  **A flag still has to hang on it.** On an up-stem it hangs clear of the
+  heads, so the stem may come down to the flag's own height (`FLAG_SPACES`,
+  the font's ink); on a down-stem it curls back up beside them, so the stem
+  keeps its full length. And a stem from far outside the staff **reaches the
+  middle line**, as every engraved one does: a note four ledger lines up whose
+  stem ends in mid-air above the staff reads as belonging to nothing.
+  A **single** note inside the staff is what it always was, one head being
+  both ends. The user was shown the three side by side (their page, before,
+  after).
 - **The beam's weight is the printed page's; every other rule on the staff is
   not.** `BEAM_H` is `0.553` of a staff space, measured off the Lavoe
   transcription at 600dpi where its space is 47px and its beams are 26px. It
@@ -1660,16 +1669,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   2.4-space spacing and more stem clearance but cost a bar of lookahead; C
   kept the beams lighter at 0.40.
 - **A beam stack is reserved inside the stem, not added on top of it**
-  (`tipOf`'s `reserve`). The clamp that keeps a stem clear of the nearest head
-  measures to the stem's *tip*, and for a beamed group the beam then grows
-  back **toward** the notehead — so thickening the beam ate the very clearance
-  the clamp existed to keep: at one space past the head a `0.553` beam leaves
-  `0.45` of visible stem, and the group reads as heads stuck to a slab. That
-  is what "on no one it looked odd with the notes that were close to the
-  glyph" was. The beam passes the whole stack's depth — `BEAM_H +
+  (`stemTip`'s `stack`). A stem is measured to its *tip*, and a beam then grows
+  back **toward** the notehead, so a space of stem is kept clear between the
+  nearest head and the innermost stroke whatever the stack weighs: `BEAM_H +
   (depth - 1) * BEAM_GAP`, `ScoreBeam.depth` being the most strokes on any one
-  stem, so a semiquaver group clears as well as a quaver one — and the clear
-  stem is then the same whatever the beam weighs.
+  stem. A full stem past the nearest head has that room to spare under two
+  beams; it is felt under three, on a stem that points away from the staff.
+  "On no one it looked odd with the notes that were close to the glyph" was
+  the short stems' doing: one space past the head, a `0.553` beam left `0.45`
+  of visible stem, and the group read as heads stuck to a slab.
   **In two voices the direction is not the note's to choose**: the upper
   voice's stems go up and the lower's down wherever they sit, and `stemsUp`
   decides only for a voice alone in its bar.
@@ -1712,8 +1720,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **What the row clears is the score's lowest ink, not its lowest notehead**
   (`reach`). Once a staff could hold two voices the lower one's stems point
   down whatever its notes are, so a held middle C under a melody hangs three
-  and a half spaces under the staff with its ties beside it, and the row sat
-  across all of it — the last four bars of the imported Ave Maria arpeggio.
+  and a half spaces under the staff (two and a half since its stem points away
+  from it) with its ties beside it, and the row sat across all of it — the
+  last four bars of the imported Ave Maria arpeggio.
   `reach` measures everything the score writes outside its staves (heads,
   stems and their beams, ties, accidentals, dots, rests) with the functions
   that draw them, once per score and zoom. The price is that one low passage
