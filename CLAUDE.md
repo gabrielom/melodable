@@ -916,7 +916,13 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   within a bar of them, so a chord held for three bars into the next line left
   that line's first bar blank, with not even a rest in it (seen drawn; of the
   53 piano pieces there are, 18 heads of the imported Song of Storms and one
-  of zd64-03; the built-in songs hold nothing that long).
+  of zd64-03; the built-in songs hold nothing that long). **And it draws
+  its own bars only**: the bars either side lend it their ties, which run in
+  from the clefs and off the end (`music`'s `line`). They were drawn whole
+  and clipped, as the scrolling staff's are, and the last note of the line
+  above left the edge of its head beside the signature: 20 of the 53 pieces,
+  about a hundred heads in each complete performance of El Día, on the page
+  and in a step written out alike.
   **The layout is fixed per lesson, like a PDF**: four bars a line, fewer only
   where four bars of this music at its natural spacing cannot fit — and that
   spacing is the scrolling sheet's own (`Score.gap`, a quick note passing
@@ -2722,8 +2728,9 @@ is was also drawn with each mark's outline kept, and every two marks that
 met were counted by kind — 39 different scores, 64,000 marks — because a
 reader sees a fault and a count says whether it is one bar or all of them.
 What it found is in the entries it changed: a note held over a line break
-missing from the page, chord stems measured from the wrong end of the chord,
-a played chord written as two voices, and the small ones (rests, dots, flags,
+missing from the page, the edge of the line above's last note left at the
+start of a line, chord stems measured from the wrong end of the chord, a
+played chord written as two voices, and the small ones (rests, dots, flags,
 ledgers, rings, the chord strip's clicks). **Met and left, on purpose**: a
 note is drawn where its beat is, so in a fast passage an accidental or a
 stepped-aside head still runs into the note before it, a tie crosses the
