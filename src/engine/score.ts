@@ -954,3 +954,38 @@ function writeAccidentals(
     }
   }
 }
+
+// ------------------------------------------------------------- reading it back
+
+/**
+ * The notes with a head standing between `from` and `to`, in beats of a run of
+ * `passes` times round, both ends included: pass and index pairs, each once.
+ *
+ * **Written there, not struck there.** A long note is a head in every bar it
+ * sounds through, tied to the one before, and every one of those heads is
+ * inked from the note that was struck, however many bars back that was. So
+ * whoever draws part of a run has to be handed that note too: a page used to
+ * take only what was struck within a bar of its line, and a chord held for
+ * three bars into the next line left that line's first bar blank, with not
+ * even a rest in it.
+ */
+export function notesWritten(score: Score, from: number, to: number, passes: number): number[] {
+  const out: number[] = [];
+  const loop = score.loopBeats;
+  if (loop <= 0) return out;
+  const last = Math.min(passes - 1, Math.floor((to + EPS) / loop));
+  for (let pass = Math.max(0, Math.floor((from - EPS) / loop)); pass <= last; pass++) {
+    const seen = new Set<number>();
+    for (const chord of score.chords) {
+      const beat = pass * loop + chord.beat;
+      if (beat < from - EPS) continue;
+      if (beat > to + EPS) break;
+      for (const h of chord.heads) {
+        if (seen.has(h.note)) continue;
+        seen.add(h.note);
+        out.push(pass, h.note);
+      }
+    }
+  }
+  return out;
+}

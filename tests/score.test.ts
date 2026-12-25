@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildScore,
+  notesWritten,
   spellLength,
   type Score,
   type ScoreChord,
@@ -648,3 +649,37 @@ describe("the other hand's silences", () => {
   });
 });
 
+describe("the notes written in a stretch of a run", () => {
+  /** Pairs as `pass:index`, in the order they come. */
+  const pairs = (list: number[]): string[] =>
+    Array.from({ length: list.length / 2 }, (_, i) => `${list[2 * i]}:${list[2 * i + 1]}`);
+
+  // Eight bars: a chord struck in bar 3 and held to the end of bar 5, with a
+  // crotchet on every downbeat after it.
+  const held = [n(60, 8, 12), n(64, 8, 12), n(67, 20, 1), n(67, 24, 1), n(67, 28, 1)];
+  const score = write(held, { loopBeats: 32 });
+
+  it("has a held note wherever it is written, however far back it was struck", () => {
+    // Bar 5 alone: nothing is struck in it, and both notes of the chord stand
+    // there, tied from the bars before.
+    expect(pairs(notesWritten(score, 16, 19, 1))).toEqual(["0:0", "0:1"]);
+    // Bars 5 to 8: the chord's two notes once each, then what is struck.
+    expect(pairs(notesWritten(score, 16, 32, 1))).toEqual(["0:0", "0:1", "0:2", "0:3", "0:4"]);
+    // From bar 6 the chord is over.
+    expect(pairs(notesWritten(score, 20, 32, 1))).toEqual(["0:2", "0:3", "0:4"]);
+  });
+
+  it("goes round with the run, and not past either end of it", () => {
+    // The last bar of one time round and the first three of the next.
+    expect(pairs(notesWritten(score, 28, 43, 3))).toEqual(["0:4", "1:0", "1:1"]);
+    expect(pairs(notesWritten(score, -8, 8, 3))).toEqual(["0:0", "0:1"]);
+    expect(pairs(notesWritten(score, 88, 120, 3))).toEqual(["2:3", "2:4"]);
+    expect(notesWritten(score, 96, 120, 3)).toEqual([]);
+  });
+
+  it("names every note of a real lesson's score somewhere", () => {
+    const all = pairs(notesWritten(score, 0, 64, 2));
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.length).toBe(2 * held.length);
+  });
+});

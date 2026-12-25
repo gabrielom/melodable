@@ -909,7 +909,14 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   its own, but on a page it is a tinted stretch of the music it belongs to. A
   note is inked from the run's ratings map — the overview strip's own — and
   not from a live instance, because a page shows notes the transport pruned
-  long ago and notes it has not spawned yet.
+  long ago and notes it has not spawned yet. **A line is given the notes
+  written on it, not the notes struck on it** (`notesWritten`,
+  `engine/score.ts`): a long note is a head in every bar it sounds through,
+  and each is inked from the one it was struck as. Lines took what was struck
+  within a bar of them, so a chord held for three bars into the next line left
+  that line's first bar blank, with not even a rest in it (seen drawn; of the
+  53 piano pieces there are, 18 heads of the imported Song of Storms and one
+  of zd64-03; the built-in songs hold nothing that long).
   **The layout is fixed per lesson, like a PDF**: four bars a line, fewer only
   where four bars of this music at its natural spacing cannot fit — and that
   spacing is the scrolling sheet's own (`Score.gap`, a quick note passing

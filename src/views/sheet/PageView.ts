@@ -50,7 +50,7 @@ import {
 } from "@/engine/page-layout";
 import { MIN_NOTE_GAP_PX } from "@/engine/notation";
 import type { NoteInstance } from "@/engine/scoring";
-import type { Score } from "@/engine/score";
+import { notesWritten, type Score } from "@/engine/score";
 import type { Rating } from "@/engine/types";
 import type { LaneFrame, LaneRenderer, PageFrame, VisibleWindow } from "@/views/lane-frame";
 import { MONO, SANS, WRONG_DOT_R, fitCanvas, paintCountIn, paintWrong } from "@/views/lane-geometry";
@@ -323,7 +323,6 @@ export class PageView implements LaneRenderer {
     const spacings = set.map((l) => l.beatPx).sort((a, b) => a - b);
     const reach = this.engraver.barReach(score, bpb, spacings[Math.floor((spacings.length - 1) / 2)] ?? 1);
     const systemH = this.engraver.pageSystemHeight(ef);
-    const loop = score.loopBeats;
 
     // As printed: the same lines, the notes moved along them (turn 13).
     const printed = page.printed ? this.printedLines(score, bpb, patternBars, set) : null;
@@ -366,16 +365,8 @@ export class PageView implements LaneRenderer {
       }
 
       // The notes it draws: its own, and a bar either side for the ties that
-      // cross its ends.
-      const from = start - bpb - 1;
-      const to = end + bpb + 1;
-      const notes: number[] = [];
-      for (let pass = Math.max(0, Math.floor(from / loop)); pass <= Math.min(passes - 1, Math.floor(to / loop)); pass++) {
-        page.targets.forEach((t, index) => {
-          const beat = pass * loop + t.beat;
-          if (beat >= from && beat <= to) notes.push(pass, index);
-        });
-      }
+      // cross its ends — every note with a head there, struck there or held.
+      const notes = notesWritten(score, start - bpb, end + bpb, passes);
 
       return {
         start,
