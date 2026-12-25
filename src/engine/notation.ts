@@ -327,6 +327,46 @@ export function beatsOf(e: Engraved): number {
   return FIGURE_BEATS[e.figure] * (e.dotted ? 1.5 : 1);
 }
 
+/**
+ * Where a tie starts and how long it is, in the air between the head it
+ * leaves (`from`, that head's far edge, or its dots') and the head it is held
+ * on to (`to`, the near edge). With room it stands `gap` clear of both, as
+ * it always has.
+ *
+ * **A tie is never left out for want of room.** It used to be, under three
+ * gaps of air: a note held on then read as a note struck again, which is a
+ * different rhythm. The scrolling staff and a page spaced by time never set
+ * two tied notes that close; a line set as printed does, where its rooms have
+ * shrunk to their ink, and a line closed up to its pane closes further. So
+ * the clearances give way first, the tie keeping its least length between
+ * the two; and with less air than that it is as long as the air. Null only
+ * where the heads leave none.
+ *
+ * **Its least length is its two clearances together**, `2 * gap`: a third of
+ * a staff space at the staff's own 3px, and under that a tie is a speck. A
+ * tie that kept only one gap was a tick 4px long between two full
+ * clearances on a line closed up to its pane (seen in the browser); the
+ * same air draws it half as long again, nearer its heads. Under its least
+ * length of air it fills the air and touches both heads.
+ *
+ * No lesson there is sets a tied pair that close on the scrolling staff or
+ * on a page by time (their closest leaves 13.8px, and the rule changes
+ * under 12), nor on a step written out by time in a pane of 258px or more.
+ * It is not a rule of printed lines alone, though: a by-time step in a
+ * narrower pane, and a clip whose tied pair stands closer by time (a head
+ * across the stem tied to a plain one), are drawn by it too.
+ */
+export function tieSpan(from: number, to: number, gap: number): { x0: number; w: number } | null {
+  const least = 2 * gap;
+  const x0 = from + gap;
+  const w = to - gap - x0;
+  if (w >= least) return { x0, w };
+  const air = to - from;
+  if (air <= 0) return null;
+  const length = Math.min(least, air);
+  return { x0: from + (air - length) / 2, w: length };
+}
+
 // ------------------------------------------------------------------- pitch
 
 /** The white key each pitch class is, or is the sharp of: C C♯ D D♯ E F F♯ G G♯ A A♯ B. */

@@ -49,6 +49,7 @@ import {
   sheetPxPerBeat,
   smallestGap,
   staffStep,
+  tieSpan,
 } from "@/engine/notation";
 import { noteName } from "@/engine/pitch";
 
@@ -1206,6 +1207,74 @@ describe("degreeRowFit", () => {
   it("stops at the least readable setting and lets the row collide", () => {
     // Six digits on each quaver do not fit at any size worth reading.
     expect(fit([at(0, 6, 2), at(0.5, 6, 2)])).toEqual(least);
+  });
+});
+
+/**
+ * A tie in the air between two heads, the staff's own clearance of 3 either
+ * side. Left out, a note held on reads as a note struck again.
+ */
+describe("a tie's span", () => {
+  const GAP = 3;
+
+  it("stands its clearance from both heads where there is room", () => {
+    // Heads 14.25 apart, edge to edge: the scrolling staff's closest two.
+    expect(tieSpan(9.9, 24.15, GAP)).toEqual({ x0: 12.9, w: 24.15 - GAP - 12.9 });
+    // And exactly four gaps of air is still room: its clearances, and its least length between them.
+    expect(tieSpan(10, 22, GAP)).toEqual({ x0: 13, w: 6 });
+  });
+
+  it("gives up its clearances before its length where there is less", () => {
+    // A line closed up to its pane leaves about 10 between two tied heads:
+    // the tie keeps its 6 and stands 2 from each, where it was 4 long between 3 and 3.
+    expect(tieSpan(10, 20, GAP)).toEqual({ x0: 12, w: 6 });
+    // The same a hair above its least length, and well under its clearances.
+    expect(tieSpan(10, 17.5, GAP)).toEqual({ x0: 10.75, w: 6 });
+    // No jump where the room runs out: a hair under four gaps is a hair off.
+    const near = tieSpan(10, 22 - 1e-6, GAP)!;
+    expect(near.x0).toBeCloseTo(13, 5);
+    expect(near.w).toBeCloseTo(6, 5);
+  });
+
+  it("is as long as the air where even its least length does not fit", () => {
+    expect(tieSpan(10, 15.95, GAP)).toEqual({ x0: 10, w: 15.95 - 10 });
+    expect(tieSpan(10, 12, GAP)).toEqual({ x0: 10, w: 2 });
+    // And exactly its least length of air is exactly filled.
+    expect(tieSpan(10, 16, GAP)).toEqual({ x0: 10, w: 6 });
+  });
+
+  it("is never left out while the heads leave any air at all", () => {
+    for (const air of [0.001, 0.01, 0.1, ...Array.from({ length: 60 }, (_, i) => (i + 1) / 4)]) {
+      const span = tieSpan(10, 10 + air, GAP);
+      expect(span).not.toBeNull();
+      expect(span!.w).toBeGreaterThan(0);
+      // Inside the air, never over a head.
+      expect(span!.x0).toBeGreaterThanOrEqual(10);
+      expect(span!.x0 + span!.w).toBeLessThanOrEqual(10 + air + 1e-9);
+      // As clear of the one head as of the other.
+      expect(span!.x0 - 10).toBeCloseTo(10 + air - (span!.x0 + span!.w), 9);
+    }
+    // Heads that touch or overlap leave nowhere to draw one.
+    expect(tieSpan(10, 10, GAP)).toBeNull();
+    expect(tieSpan(10, 8, GAP)).toBeNull();
+  });
+
+  it("takes its least length from its clearance, whatever that is", () => {
+    // Two clearances together: at a gap of 2 that is 4, where the staff's own 3 gives 6.
+    expect(tieSpan(0, 20, 2)).toEqual({ x0: 2, w: 16 });
+    expect(tieSpan(0, 8, 2)).toEqual({ x0: 2, w: 4 });
+    expect(tieSpan(0, 7, 2)).toEqual({ x0: 1.5, w: 4 });
+    expect(tieSpan(0, 3, 2)).toEqual({ x0: 0, w: 3 });
+    expect(tieSpan(0, 18, 5)).toEqual({ x0: 4, w: 10 });
+  });
+
+  it("is never shorter with more air", () => {
+    let last = 0;
+    for (let air = 0.05; air <= 20; air += 0.05) {
+      const w = tieSpan(10, 10 + air, GAP)!.w;
+      expect(w).toBeGreaterThanOrEqual(last - 1e-9);
+      last = w;
+    }
   });
 });
 

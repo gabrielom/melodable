@@ -51,6 +51,7 @@ import {
   sheetPxPerBeat,
   signatureMarks,
   spell,
+  tieSpan,
   type Clef,
   type DegreeSetting,
   type Figure,
@@ -76,7 +77,7 @@ import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame"
 import type { NoteInstance } from "@/engine/scoring";
 import type { Score, ScoreBeam, ScoreChord, ScoreHead } from "@/engine/score";
 import { staffOf } from "@/engine/hands";
-import { printedX, type PrintBarline, type PrintedLine } from "@/engine/page-layout";
+import { neighbourTies, printedX, type PrintBarline, type PrintedLine, type PrintTie } from "@/engine/page-layout";
 
 /** Distance between two staff lines — every other measurement scales off it. */
 const SPACE = 17;
@@ -708,30 +709,60 @@ export class SheetStaff implements LaneRenderer {
    * the heads, the accidentals before them, and a dot, a flag or a head on
    * the far side of the stem after. Pattern beats, ascending. A bar's own
    * rest is not here: it stands in the middle of its bar, not on a beat.
+   *
+   * `tie` is on a column a tie leaves for the very next one: where that tie
+   * starts, right of the beat — its head's far edge, or its dots' (`tieSpan`).
+   * The two columns must leave a tie room between them, and only this says
+   * from where. A tie that passes over a column on its way has all the room
+   * that column takes.
    */
-  pageColumns(score: Score): { beat: number; head: number; accidental: number; right: number }[] {
+  pageColumns(score: Score): { beat: number; head: number; accidental: number; right: number; tie?: number }[] {
     const size = SPACE / NOTEHEAD_EM_HEIGHT;
-    const byBeat = new Map<number, { beat: number; head: number; accidental: number; right: number }>();
+    interface Column {
+      beat: number;
+      head: number;
+      accidental: number;
+      right: number;
+      tie?: number;
+    }
+    const keyOf = (beat: number) => Math.round(beat * 1e6);
+    const byBeat = new Map<number, Column>();
     const put = (beat: number, head: number, accidental: number, right: number) => {
-      const key = Math.round(beat * 1e6);
-      const c = byBeat.get(key);
-      if (!c) byBeat.set(key, { beat, head, accidental, right });
+      const c = byBeat.get(keyOf(beat));
+      if (!c) byBeat.set(keyOf(beat), { beat, head, accidental, right });
       else {
         c.head = Math.max(c.head, head);
         c.accidental = Math.max(c.accidental, accidental);
         c.right = Math.max(c.right, right);
       }
     };
+    /** Every tie between two chords, and where it starts; which of them count is the layout's (`neighbourTies`). */
+    const ties: PrintTie[] = [];
     for (const chord of score.chords) {
       const ink = this.chordInk(chord, size);
       put(chord.beat, ink.left, ink.accidental, Math.max(ink.right, this.flagReach(chord, size)));
+      const half = this.halfWidth(chord, size);
+      for (const h of chord.heads) {
+        if (h.tieTo < 0) continue;
+        const next = score.chords[h.tieTo];
+        if (!next.heads.some((x) => x.note === h.note)) continue;
+        const start = chord.dotted ? this.dotReach(chord, half) + DOT_R : this.headX(chord, h, 0, size) + half;
+        ties.push({ from: chord.beat, to: next.beat, start });
+      }
     }
     for (const r of score.rests) {
       if (r.wholeBar) continue;
       const half = this.restHalf(r.figure, size);
       put(r.beat, half, 0, half);
     }
-    return [...byBeat.values()].sort((a, b) => a.beat - b.beat);
+    const columns = [...byBeat.values()].sort((a, b) => a.beat - b.beat);
+    neighbourTies(
+      columns.map((c) => c.beat),
+      ties,
+    ).forEach((start, i) => {
+      if (start !== undefined) columns[i].tie = start;
+    });
+    return columns;
   }
 
   /** What a barline keeps clear of, for a page set as printed: the same as on the staff (`leadOf`). */
@@ -742,6 +773,15 @@ export class SheetStaff implements LaneRenderer {
       accidentalClear: BARLINE_ACCIDENTAL_CLEAR,
       plainHead: (SPACE / NOTEHEAD_EM_HEIGHT) * NOTEHEAD_EM_HALF_WIDTH,
     };
+  }
+
+  /**
+   * How far before the final barline an end repeat's dots reach, for a step
+   * set as printed: the last note keeps clear of them (`setPrintedLines`'s
+   * `endInk`).
+   */
+  pageRepeatInk(): number {
+    return REPEAT_DOT_X + REPEAT_DOT_R;
   }
 
   /**
@@ -2008,7 +2048,8 @@ export class SheetStaff implements LaneRenderer {
    * Where a tie starts and how long it is, from its chord's column: from just
    * past the head — past the chord's dots when it has them, so the curve
    * starts in the open — to just short of `to`, the near edge of the head it
-   * is held on to. Null where there is no room to draw one.
+   * is held on to. How it fits where there is little air between the two is
+   * the engine's rule (`tieSpan`); null only where there is none.
    */
   private tieSpan(
     chord: ScoreChord,
@@ -2016,9 +2057,7 @@ export class SheetStaff implements LaneRenderer {
     half: number,
     to: number,
   ): { x0: number; w: number } | null {
-    const x0 = (chord.dotted ? this.dotReach(chord, half) + DOT_R : headX + half) + TIE_GAP;
-    const w = to - TIE_GAP - x0;
-    return w < TIE_GAP ? null : { x0, w };
+    return tieSpan(chord.dotted ? this.dotReach(chord, half) + DOT_R : headX + half, to, TIE_GAP);
   }
 
   /** How far a tie of this length bows: longer ties bow further, up to a point. */

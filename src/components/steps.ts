@@ -70,9 +70,9 @@ export function stepCards(song: SongState, lessonOf: (id: string) => Lesson | un
     const bpm = `${tempo(lesson.bpm)} BPM`;
     step.hands.forEach((hs, k) => {
       const several = step.hands.length > 1;
-      // Named by the song file, a step is its name. Combined by hand, a part
-      // with hands is named for the hand, and one played one way only is
-      // named for its lesson — "Part B" says nothing about what is in it.
+      // Named by the song file, a step is its name. Left unnamed by it, a
+      // part with hands is named for the hand, and one played one way only
+      // is named for its lesson — "Part B" says nothing about what is in it.
       const title = song.named
         ? step.title
         : several

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  LINE_END_BARLINE_W,
   LINE_GAP_MAX,
   LINE_GAP_MIN,
   MAX_BARS_PER_LINE,
@@ -11,10 +12,13 @@ import {
   PAGE_W,
   PRINT_EMPTY_BAR,
   PRINT_SPACE,
+  PRINT_TIE_AIR,
   type LineSet,
   type PrintBarline,
   type PrintColumn,
   type PrintedLine,
+  barColumns,
+  neighbourTies,
   barsPerLine,
   breakLines,
   fitSpread,
@@ -317,6 +321,173 @@ describe("a bar, as printed", () => {
     expect(b.x[0]).toBeCloseTo(a.x[0], 9);
     expect(b.x[1] - b.x[0]).toBeCloseTo(1.25 * (a.x[1] - a.x[0]), 9);
   });
+
+  it("keeps its last note clear of an end repeat's dots, which stand before the barline", () => {
+    // The dots reach 13 before the line's centre. Set tight, the last quaver
+    // would stand 18.4 before it and its head run into them.
+    const DOTS = 13;
+    const last = (bar: { width: number; x: number[] }) => bar.width - bar.x[bar.x.length - 1];
+    const tight = printedBar(quavers, 4, 0.5, 0, BARLINE, DOTS);
+    expect(last(tight)).toBeCloseTo(HEAD + 0.45 * PRINT_SPACE + DOTS, 9);
+    // Where the note's own room already clears them, nothing moves.
+    const loose = printedBar(quavers, 4, 0.5, 3, BARLINE, DOTS);
+    expect(last(loose)).toBeCloseTo(last(printedBar(quavers, 4, 0.5, 3, BARLINE)), 9);
+    // And a bar with no dots is as it was.
+    expect(last(printedBar(quavers, 4, 0.5, 0, BARLINE))).toBeCloseTo(HEAD + 0.45 * PRINT_SPACE + 0.9, 9);
+  });
+
+  it("keeps an empty bar five spaces wide for its rest, however tight the line", () => {
+    // Set tight, the room four beats ask for shrinks to nothing; the whole
+    // rest still needs somewhere to stand.
+    expect(printedBar([], 4, 0.5, 0, BARLINE).width).toBeCloseTo(5 * PRINT_SPACE, 9);
+    expect(printedBar([], 4, 0.5, 0.5, BARLINE).width).toBeCloseTo(5 * PRINT_SPACE, 9);
+    // Loose, it is as wide as its four beats.
+    expect(printedBar([], 4, 0.5, 2, BARLINE).width).toBeCloseTo(2 * printedRoom(4, 0.5), 9);
+  });
+
+  it("stands the closing barline 0.6 of the last note's room after it, the rest being the next bar's", () => {
+    const last = (bar: { width: number; x: number[] }) => bar.width - bar.x[bar.x.length - 1];
+    // A quaver's two spaces, stretched by three: 0.6 of that is before the line.
+    expect(last(printedBar(quavers, 4, 0.5, 3, BARLINE))).toBeCloseTo(0.6 * 3 * 2 * PRINT_SPACE, 9);
+    // A crotchet's three spaces likewise, whatever stands before it.
+    expect(last(printedBar([plain(0), plain(3)], 4, 0.5, 3, BARLINE))).toBeCloseTo(0.6 * 3 * 3 * PRINT_SPACE, 9);
+  });
+
+  it("leaves out a column that is not in the bar", () => {
+    const own = printedBar(quavers, 4, 0.5, 1, BARLINE);
+    // The bar before's last quaver, and a column on the next barline, which
+    // is where `barColumns` puts one past the pattern's end.
+    const strays = printedBar([plain(-0.5), ...quavers, plain(4)], 4, 0.5, 1, BARLINE);
+    expect(strays.at).toEqual(own.at);
+    expect(strays.x).toEqual(own.x);
+    expect(strays.width).toBe(own.width);
+    // A bar of nothing but strays is an empty bar.
+    expect(printedBar([plain(4), plain(5.5)], 4, 0.5, 1, BARLINE)).toEqual(printedBar([], 4, 0.5, 1, BARLINE));
+    // A downbeat a hair early is still this bar's downbeat, ink and all.
+    const sharp = { at: -1e-12, head: HEAD, accidental: 30, right: HEAD };
+    const early = printedBar([sharp, plain(1)], 4, 0.5, 1, BARLINE);
+    expect(early.at).toEqual([0, 1]);
+    expect(early.x[0]).toBeCloseTo(0.9 + 30 + 0.34 * PRINT_SPACE, 9);
+  });
+
+  it("keeps two notes a tie joins a tie's room apart, however tight", () => {
+    // Two quavers, the first held on to the second, its tie leaving the head's edge.
+    const tied: PrintColumn[] = [{ ...plain(0), tie: HEAD }, plain(0.5), plain(1)];
+    const tight = printedBar(tied, 4, 0.5, 0, BARLINE);
+    // Head to head, 0.85 of a space of air: what the sheet's closest two notes have.
+    expect(tight.x[1] - tight.x[0]).toBeCloseTo(HEAD + HEAD + 0.85 * PRINT_SPACE, 9);
+    expect(tight.x[1] - tight.x[0]).toBeGreaterThanOrEqual(2 * PRINT_SPACE);
+    // The pair after it has no tie, and closes to its ink as ever.
+    expect(tight.x[2] - tight.x[1]).toBeCloseTo(HEAD + HEAD + 0.35 * PRINT_SPACE, 9);
+    // Where the notes' own room is more than that already, the tie asks nothing.
+    const loose = printedBar(tied, 4, 0.5, 2, BARLINE);
+    expect(loose.x).toEqual(printedBar([plain(0), plain(0.5), plain(1)], 4, 0.5, 2, BARLINE).x);
+  });
+
+  it("measures a tie's room from where the tie starts, not from the column's furthest ink", () => {
+    // A flag reaches 26 right of the beat, high on its stem; the tie leaves
+    // the head, 9.9 from it, and is held on to a head with a sharp before it.
+    const flagged: PrintColumn = { at: 0, head: HEAD, accidental: 0, right: 26, tie: HEAD };
+    const far = printedBar([flagged, plain(0.5)], 4, 0.5, 0, BARLINE);
+    // The flag's own ink is the wider claim here, and the tie fits inside it.
+    expect(far.x[1] - far.x[0]).toBeCloseTo(26 + HEAD + 0.35 * PRINT_SPACE, 9);
+    // After its dots a tie starts further out, and the room is counted from there.
+    const dotted: PrintColumn = { at: 0, head: HEAD, accidental: 0, right: 22, tie: 22 };
+    const after = printedBar([dotted, plain(1.5)], 4, 0.5, 0, BARLINE);
+    expect(after.x[1] - after.x[0]).toBeCloseTo(22 + HEAD + PRINT_TIE_AIR * PRINT_SPACE, 9);
+    // It runs to the head, whatever accidental another note of that chord carries.
+    const sharp: PrintColumn = { at: 0.5, head: HEAD, accidental: 30, right: HEAD };
+    const to = printedBar([{ ...plain(0), tie: HEAD }, sharp], 4, 0.5, 0, BARLINE);
+    expect(to.x[1] - to.x[0]).toBeCloseTo(HEAD + 30 + 0.35 * PRINT_SPACE, 9);
+  });
+
+  it("asks nothing of a bar for a tie that leaves it", () => {
+    // The last note tied into the next bar: the barline's own clearances are
+    // more than a tie needs, and they are the next bar's to keep.
+    const out: PrintColumn[] = [plain(0), { ...plain(3.5), tie: HEAD }];
+    expect(printedBar(out, 4, 0.5, 0, BARLINE)).toEqual(printedBar([plain(0), plain(3.5)], 4, 0.5, 0, BARLINE));
+  });
+
+  it("sorts a score's columns into its bars, each counted from the bar's first beat", () => {
+    const col = (beat: number) => ({ beat, head: HEAD, accidental: 0, right: HEAD });
+    const bars = barColumns([col(0), col(0.5), col(4), col(7.5)], 4, 2);
+    expect(bars.map((b) => b.map((c) => c.at))).toEqual([
+      [0, 0.5],
+      [0, 3.5],
+    ]);
+    // Where a tie leaves a column for the next is the engraver's to say, and is passed on:
+    // from a bar's first column and from any other, in any bar.
+    const tied = barColumns([{ ...col(0), tie: 9.9 }, col(0.5), { ...col(5), tie: 12.5 }, col(5.5)], 4, 2);
+    expect(tied[0][0].tie).toBe(9.9);
+    expect("tie" in tied[0][1]).toBe(false);
+    expect(tied[1].map((c) => c.tie)).toEqual([12.5, undefined]);
+    expect(barColumns([col(0), { ...col(0.5), tie: 9.9 }, col(1)], 4, 1)[0].map((c) => c.tie)).toEqual([
+      undefined,
+      9.9,
+      undefined,
+    ]);
+    // A bar with nothing drawn in it is still a bar, and nothing falls off the end.
+    expect(barColumns([col(8)], 4, 3).map((b) => b.length)).toEqual([0, 0, 1]);
+    expect(barColumns([col(12)], 4, 3)[2][0].at).toBe(4);
+  });
+});
+
+describe("the ties a printed line makes room for", () => {
+  const beats = [0, 0.5, 1, 2, 3.5];
+
+  it("says where a tie starts on the column just before the one it is held on to", () => {
+    expect(neighbourTies(beats, [{ from: 0.5, to: 1, start: 9.9 }])).toEqual([
+      undefined,
+      9.9,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // A head across a down stem starts its tie left of the beat: that is still where it starts.
+    expect(neighbourTies(beats, [{ from: 1, to: 2, start: -9.9 }])[2]).toBe(-9.9);
+  });
+
+  it("reads a beat as the engraver does, to a millionth and no finer", () => {
+    // Under half a millionth off is the same beat.
+    expect(neighbourTies(beats, [{ from: 2 + 4e-7, to: 3.5 - 4e-7, start: 9.9 }])[3]).toBe(9.9);
+    // A millionth apart is two columns: a tie to the further one passes over the nearer.
+    const close = [0, 1, 1.000001, 2];
+    expect(neighbourTies(close, [{ from: 0, to: 1.000001, start: 9.9 }])).toEqual(close.map(() => undefined));
+    expect(neighbourTies(close, [{ from: 0, to: 1, start: 9.9 }])[0]).toBe(9.9);
+    expect(neighbourTies(close, [{ from: 1, to: 1.000001, start: 9.9 }])[1]).toBe(9.9);
+  });
+
+  it("asks nothing for a tie that passes over a column on its way", () => {
+    // Held from the first beat to the third, over the note on the second.
+    expect(neighbourTies(beats, [{ from: 0, to: 1, start: 9.9 }])).toEqual(beats.map(() => undefined));
+  });
+
+  it("asks nothing for a tie that leaves the pattern, or joins a beat nothing is drawn at", () => {
+    expect(neighbourTies(beats, [{ from: 3.5, to: 4, start: 9.9 }])).toEqual(beats.map(() => undefined));
+    expect(neighbourTies(beats, [{ from: 2, to: 3, start: 9.9 }])).toEqual(beats.map(() => undefined));
+    expect(neighbourTies(beats, [{ from: 0.25, to: 0.5, start: 9.9 }])).toEqual(beats.map(() => undefined));
+    expect(neighbourTies([], [{ from: 0, to: 1, start: 9.9 }])).toEqual([]);
+  });
+
+  it("goes by the tie that starts furthest right where several leave a column for the next", () => {
+    // A head across the stem, or a dotted chord's dots: that tie has the least air.
+    const ties = [
+      { from: 1, to: 2, start: 9.9 },
+      { from: 1, to: 2, start: 29.6 },
+      { from: 1, to: 2, start: 9.9 },
+    ];
+    expect(neighbourTies(beats, ties)[2]).toBe(29.6);
+  });
+
+  it("keeps a column's tie to its neighbour apart from its tie over it", () => {
+    // Two voices on one beat: one held on to the next column, one past it.
+    const ties = [
+      { from: 0, to: 1, start: 40 },
+      { from: 0, to: 0.5, start: 9.9 },
+      { from: 0.5, to: 1, start: 12 },
+    ];
+    expect(neighbourTies(beats, ties)).toEqual([9.9, 12, undefined, undefined, undefined]);
+  });
 });
 
 describe("a line, as printed", () => {
@@ -328,11 +499,22 @@ describe("a line, as printed", () => {
     expect(printedWidth(bars, 4, 0.5, k, BARLINE)).toBeCloseTo(room, 6);
   });
 
+  /** Four bars of sixteenths whose ink, not their rooms, decides every place until the stretch is near two. */
+  const crowded = Array.from({ length: 4 }, () =>
+    Array.from({ length: 16 }, (_, i) => ({ at: i / 4, head: 30, accidental: 30, right: 30 })),
+  );
+
   it("is as tight as its ink allows when even that overruns", () => {
-    const crowded = Array.from({ length: 4 }, () =>
-      Array.from({ length: 16 }, (_, i) => ({ at: i / 4, head: 30, accidental: 30, right: 30 })),
-    );
     expect(printedStretch(crowded, 4, 0.25, room, BARLINE)).toBe(0);
+  });
+
+  it("is the tightest there is where the ink fills the room exactly", () => {
+    // Every stretch up to one sets these bars the same, ink deciding it all,
+    // so any of them fills the room. The answer is the least: one number, and
+    // not wherever the halving happened to stop.
+    const exact = printedWidth(crowded, 4, 0.25, 0, BARLINE);
+    expect(printedWidth(crowded, 4, 0.25, 1, BARLINE)).toBe(exact);
+    expect(printedStretch(crowded, 4, 0.25, exact, BARLINE)).toBe(0);
   });
 
   /** Lines as `setLines` gives them: four bars, then a ragged two. */
@@ -390,6 +572,84 @@ describe("a line, as printed", () => {
     });
     expect(one.barX[2] - one.barX[0]).toBeCloseTo(2 * 4 * 68, 4);
   });
+
+  it("still fills the page where ties hold some of its notes apart", () => {
+    // Every other quaver held on to the next: more of the line is ink, and
+    // the stretch that fills it is found all the same.
+    const held = quavers.map((c, i) => (i % 2 === 0 ? { ...c, tie: HEAD } : c));
+    const [tight] = setPrintedLines({
+      lines: [{ firstBar: 0, bars: 4, header: 181, metre: true, beatPx: 62, ragged: false }],
+      beatsPerBar: 4,
+      pace: 0.5,
+      columns: () => held,
+      barline: BARLINE,
+      contentW: 1280,
+    });
+    expect(tight.stretch).toBeGreaterThan(0);
+    expect(tight.stretch).toBeLessThan(1);
+    expect(tight.barX[4]).toBeCloseTo(1280 - LINE_END_BARLINE_W / 2, 6);
+    // Each tied pair has its tie's room; the pairs between give the line its fit.
+    const gaps = tight.knots.slice(1, 8).map((k, i) => k.x - tight.knots[i].x);
+    for (const g of [gaps[0], gaps[2], gaps[4], gaps[6]]) expect(g).toBeCloseTo(2 * HEAD + 0.85 * PRINT_SPACE, 9);
+    for (const g of [gaps[1], gaps[3], gaps[5]]) expect(g).toBeLessThan(2 * PRINT_SPACE);
+  });
+
+  it("clears an end repeat's dots on the last line only, and still fills a full one", () => {
+    const full = set.slice(0, 2);
+    const o = { lines: full, beatsPerBar: 4, pace: 0.5, columns: () => quavers, barline: BARLINE };
+    const plainLines = setPrintedLines(o);
+    const dotted = setPrintedLines({ ...o, endInk: 60 });
+    // The line before the last is untouched.
+    expect(dotted[0]).toEqual(plainLines[0]);
+    // The last still ends at the page's edge, its last note further from the line.
+    const tail = (l: PrintedLine) => l.barX[l.barX.length - 1] - l.knots[l.knots.length - 1].x;
+    expect(dotted[1].barX[4]).toBeCloseTo(PAGE_CONTENT_W - 0.9, 4);
+    expect(tail(dotted[1])).toBeGreaterThanOrEqual(HEAD + 0.45 * PRINT_SPACE + 60 - 1e-9);
+    expect(tail(plainLines[1])).toBeLessThan(HEAD + 0.45 * PRINT_SPACE + 60);
+  });
+
+  // A step usually ends on a short line, and the dots stand on that one.
+  const DOTS = 13.09;
+  const tailOf = (l: PrintedLine) => l.barX[l.barX.length - 1] - l.knots[l.knots.length - 1].x;
+  const fullLine = { firstBar: 0, bars: 2, header: 181, metre: true, beatPx: 68, ragged: false };
+
+  it("counts the dots where a short last line is too crowded for the full lines' stretch", () => {
+    const whole = [plain(0)];
+    const semiquavers = Array.from({ length: 16 }, (_, i) => plain(i / 4));
+    const [full, last] = setPrintedLines({
+      lines: [fullLine, { firstBar: 2, bars: 1, header: 160, metre: false, beatPx: 68, ragged: true }],
+      beatsPerBar: 4,
+      pace: 0.5,
+      columns: (bar) => (bar < 2 ? whole : semiquavers),
+      barline: BARLINE,
+      contentW: 800,
+      endInk: DOTS,
+    });
+    // Two whole notes stretch a long way to fill a line; sixteen semiquavers cannot follow them.
+    expect(last.stretch).toBeLessThan(full.stretch);
+    expect(last.barX[1]).toBeCloseTo(800 - 0.9, 4);
+    expect(tailOf(last)).toBeGreaterThanOrEqual(HEAD + 0.45 * PRINT_SPACE + DOTS - 1e-9);
+  });
+
+  it("does not give a short last line the full lines' stretch where the dots alone make it overrun", () => {
+    const o = { beatsPerBar: 4, pace: 0.5, columns: () => quavers, barline: BARLINE, contentW: 800 };
+    const [alone] = setPrintedLines({ ...o, lines: [fullLine] });
+    const bare = printedWidth([quavers], 4, 0.5, alone.stretch, BARLINE);
+    const dotted = printedWidth([quavers], 4, 0.5, alone.stretch, BARLINE, DOTS);
+    expect(dotted).toBeGreaterThan(bare + 1);
+    // A last line with room for its bar at that stretch, and not for its bar and the dots.
+    const room = (bare + dotted) / 2;
+    const header = 800 - 0.9 - room + 2;
+    const [full, last] = setPrintedLines({
+      ...o,
+      lines: [fullLine, { firstBar: 2, bars: 1, header, metre: false, beatPx: 68, ragged: true }],
+      endInk: DOTS,
+    });
+    expect(full.stretch).toBeCloseTo(alone.stretch, 9);
+    expect(last.stretch).toBeLessThan(full.stretch);
+    expect(last.barX[1]).toBeLessThanOrEqual(800 - 0.9 + 1e-6);
+    expect(tailOf(last)).toBeGreaterThanOrEqual(HEAD + 0.45 * PRINT_SPACE + DOTS - 1e-9);
+  });
 });
 
 describe("the playhead on a printed line", () => {
@@ -437,6 +697,73 @@ describe("the playhead on a printed line", () => {
     expect(printedX(line, line.end - 1e-9)).toBeCloseTo(endX, 4);
     expect(printedPlayheadX(line, line.end)).toBeCloseTo(endX, 9);
     expect(printedPlayheadX(line, -2)).toBeCloseTo(line.knots[0].x, 9);
+  });
+
+  it("never runs past a note and back where a long note meets a run of short ones", () => {
+    // A semibreve, then sixteenths with a sharp each: the playhead crawls
+    // over the one and then moves seven times as fast. Eased with a plain
+    // mean of the two speeds it would run past the first sixteenth before it
+    // is due and come back to it.
+    const sharps: PrintColumn[] = Array.from({ length: 16 }, (_, i) => ({
+      at: i / 4,
+      head: HEAD,
+      accidental: 24,
+      right: HEAD,
+    }));
+    const [uneven] = setPrintedLines({
+      lines: [{ firstBar: 0, bars: 2, header: 181, metre: true, beatPx: 70, ragged: false }],
+      beatsPerBar: 4,
+      pace: 0.25,
+      columns: (bar) => (bar === 0 ? [plain(0)] : sharps),
+      barline: BARLINE,
+      contentW: 900,
+    });
+    const speeds = uneven.knots.slice(1).map((k, i) => (k.x - uneven.knots[i].x) / (k.beat - uneven.knots[i].beat));
+    expect(Math.max(...speeds) / Math.min(...speeds)).toBeGreaterThan(5);
+    let prev = printedX(uneven, 0);
+    for (let b = 0.001; b < uneven.end; b += 0.001) {
+      const x = printedX(uneven, b);
+      expect(x).toBeGreaterThan(prev);
+      prev = x;
+    }
+  });
+
+  it("passes a note at Fritsch and Butland's weighted speed, which leans to the nearer neighbour", () => {
+    // By hand: three beats at 10 a beat, then one at 40. At the note between,
+    // 3(3 + 1) / ((2·1 + 3)/10 + (1 + 2·3)/40) = 160/9, where the plain mean
+    // of the two speeds is 25 and their unweighted harmonic mean 16.
+    const hand: PrintedLine = {
+      start: 0,
+      end: 5,
+      knots: [
+        { beat: 0, x: 0 },
+        { beat: 3, x: 30 },
+        { beat: 4, x: 70 },
+      ],
+      barX: [-10, 110],
+      stretch: 1,
+    };
+    const h = 1e-6;
+    expect((printedX(hand, 3 + h) - printedX(hand, 3 - h)) / (2 * h)).toBeCloseTo(160 / 9, 4);
+  });
+
+  it("stays a number on a line whose notes turn back, which no layout makes", () => {
+    // The weighted mean divides by each speed, and two speeds of opposite
+    // sign cancel to a division by nothing. Such a note is passed at rest.
+    const back: PrintedLine = {
+      start: 0,
+      end: 3,
+      knots: [
+        { beat: 0, x: 0 },
+        { beat: 1, x: 50 },
+        { beat: 2, x: 0 },
+      ],
+      barX: [-10, 50],
+      stretch: 1,
+    };
+    for (let b = 0; b <= 3; b += 0.01) expect(Number.isFinite(printedX(back, b))).toBe(true);
+    const h = 1e-6;
+    expect((printedX(back, 1 + h) - printedX(back, 1 - h)) / (2 * h)).toBeCloseTo(0, 3);
   });
 
   it("places the bars either side of the line off its ends, for the ties that cross them", () => {

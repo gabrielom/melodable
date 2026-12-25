@@ -229,6 +229,62 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   floor the music has under 300px, and the first build closed a bar of
   eight quavers into 55px on top of its own clefs. Margins shrink with the
   pane too (`MARGIN_X_SHARE`, `STILL_MARGIN_SHARE`).
+  **In PAGE the step is written in the page's own spacing** (24 Dec 2026):
+  `BY TIME`, or `AS PRINTED` as the run's pages will be. It was spaced by
+  time whatever the menu said, so with `AS PRINTED` chosen the step beside
+  the steps and the pages of its run were two different settings of one
+  music — the gap the user was told of after PR 6 and 7 merged, and asked
+  about. **The page's own rule and its own function** (`learnPrintedLines`
+  hands `learnLines`'s answer to `setPrintedLines`): the same lines at the
+  same size, so switching spacing never moves a bar to another line nor
+  changes the size the step is written at, and only the notes move along
+  each. The size and the lines are still chosen from the by-time set
+  (`learnScale`, `squeezed`); a one-line step held at `LEARN_MAX_BEAT` keeps
+  its width and its place in the middle of the pane. LISTEN's playhead keeps
+  pace with the notes as the page's does (`learnPlayheadX`, which is the
+  page's `printedPlayheadX` on a printed line and the steady one otherwise),
+  and NOTE BY NOTE's stands on the onset it waits for. **No line ends past
+  the pane** (`closedUp`): where a line's ink alone is wider than its room
+  the page lets it run into the paper's margin, and a pane has the canvas's
+  edge there. Such a line is closed up to the pane's edge, every place on it
+  nearer its first barline by one share, so it is still the line as printed,
+  only tighter — what an engraver does with a crowded line. The review of
+  this change found it, two readers apart: the performance El Día's Mambo
+  at 1160×760 ran its sixth line 60px past the column with no closing
+  barline, the whole song four lines of 85 at 1452×900, and the one-bar
+  steps by the width of the dots alone on a narrow pane (seen in the browser
+  before, gone after). **Not** set by time instead, which would leave one
+  line in the other spacing and, for the one-bar steps, quietly do nothing;
+  and **not** written smaller, which was tried in review: the size jumps
+  (1.00 to 0.60 at one width) and some lines still overran. That Mambo line
+  closes up by under a tenth, which the air between two columns' ink
+  (`PRINT_INK_AIR`) still covers. **Checked again after it was built, by a
+  reader set to break it**: every piano step of both songs at 123 pane
+  widths from 280px to 1500 and three heights, 546,723 lines of which 4,211
+  are closed up (4,175 before a tie had its room, below), and none ends past
+  its pane; the least share anywhere is 0.87 (the complete performance
+  song's bars 253-254 in a 400px pane). A
+  pane under 280px is only reached with the results, the steps and the
+  monitor all up, where it is the window less 960 (90px at the floor): there
+  the share falls to nothing, by time is as crushed, and neither spacing can
+  write a bar. What that pane should show is undrawn. **The repeat sign's dots are ink
+  before the closing barline**, which a page never has: `setPrintedLines`
+  takes `endInk` (the engraver's `pageRepeatInk`) for the last line's last
+  bar, so the last note keeps clear of them, and a page passes none.
+  `barColumns` sorts the engraver's columns into bars for the page and the
+  step alike. **SHEET and ROLL stay by time**, with `AS PRINTED` still the
+  page's setting: the sheet is spaced by time until it can be printed too,
+  and a roll has nothing to print (`learnFrame`'s `printed` is `pageOn` and
+  the setting). The run's page in both spacings, the sheet, the roll and
+  the steps screen in `ROLL`, `SHEET` and `PAGE` by time were drawn against
+  `main` and are identical (254 screens, a dozen or so of them off by 2
+  levels at most in the DOM keyboard's labels, which `main` drawn twice
+  shows too) — the steps screen in `SHEET` with `AS PRINTED` still the
+  page's choice among them, which is the one state the `pageOn` half of
+  that rule decides.
+  **Not drawn**:
+  it applies turn 13's agreed spacing to turn 14's agreed screen, and no
+  frame shows the two together.
   **Nothing on it is graded.** A key played there lights and sounds and
   never reaches the scorer (`strike` with no run going is `practise`).
   **LISTEN** plays the step once at the lesson's tempo, both hands in the
@@ -850,7 +906,37 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   times; never under 0.6 of a space. **And never less than the ink**: a
   column's ink to its right, the next one's head or accidental, and 0.35 of
   a space between, so a dot, a flag, an accidental or a head stepped aside
-  always has its room. A barline keeps the scrolling staff's clearances from
+  always has its room. **A tie is ink as well** (`PrintColumn.tie`,
+  `PRINT_TIE_AIR`): two neighbouring columns a tie joins keep 0.85 of a space
+  between where the tie leaves the one (its head's far edge, or its dots':
+  the engraver measures where every tie starts, in `pageColumns`, and
+  `neighbourTies` says which of them join two neighbours, where a test can
+  see the rule) and the head it is held on to —
+  the air the scrolling sheet's closest two notes leave one, so a tie on a
+  tight printed line is the tie that sheet draws. No stretch closes it, as
+  none closes ink. Without it the two heads closed to 0.35 of a space and
+  the tie was **left out**: a note held on read as a note struck again. The
+  reader set to break the step's close-up found it, on the step written out
+  (the performance El Día's Section C lost two of its five ties in a 1100px
+  pane, a window about 1450 wide, on a line that was not closed up; the
+  complete song three of 59 at 46 of 123 widths); a page is wider and lost
+  none, but drew ties down to a third of a space, and the rule is the
+  page's too. So **the run's printed pages moved where a tied pair stood
+  closer than that** (the performance song's Section C and its Intro,
+  drawn before and after: the same lines, the tied pairs a few units
+  further apart; every by-time screen and every page with no such pair is
+  identical). A tie that passes over a column on its way, or crosses a
+  barline, has all the room it needs and asks for none. **Checked by
+  another reader set to break it**: 215,439 ties, on every piano step of
+  both songs at 123 pane widths and on the run's pages, none missing and
+  none over a head, a dot or an accidental; the engraver's answer against
+  the score's on 1,511 written and random scores besides (a tie over a
+  column, across a barline, from a dotted chord, from a head across the
+  stem, in two voices, on both staves); 43 of the run's 736 printed lines
+  moved, every one holding a tied pair, by 0.8 to 3.2 units, and no line
+  that fitted its page runs past it. **Not counted, and
+  it shows**: a ledger line is wider than its head, so on a tight printed
+  line the ledgers of two neighbours can run together into one. A barline keeps the scrolling staff's clearances from
   the note after it (`leadOf`'s), and stands 0.6 of the bar's last note's
   room after that note, at least 0.45 of a space clear of its ink; a bar with nothing but its whole
   rest is at least five spaces. A bar with nothing on its first beat still
@@ -887,7 +973,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   are pixel-identical**: parked, at 1440×900 in light at scale 1 and dark at
   scale 2, and at the 1050×620 floor, every frame identical but for ten
   pixels of the DOM keyboard's label row at the floor, off by 2 levels at
-  most and in no canvas. **Not built**: the sheet as printed (13e), which
+  most and in no canvas. **The two spacings are the user's two options, in
+  their words** (24 Dec 2026): "like printed, where the playhead adjusts
+  dynamically" is `AS PRINTED`, and "we adjust each figure to a position
+  where the playhead can move along evenly without moving fast and slow" is
+  `BY TIME`. Measured in the app along one line of El Día's Section C at 100
+  BPM: by time the playhead covers the same distance every eighth of a beat,
+  to the half pixel it is snapped to; as printed it runs between 0.74 and
+  1.64 times its average speed over half a beat. **A step written out beside
+  a song's steps follows the same setting** (the learn view's entry).
+  **Not built**: the sheet as printed (13e), which
   the user put after trying the page; its recommendation (13e row 2) is that
   the paper scrolls steadily and the playhead sways to meet each note.
 - **The staff is drawn from a score, and the score is written once**
@@ -1620,7 +1715,35 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   Before this a note held over a barline was the nearest single figure, which
   is a different rhythm, and the bar it started in did not add up.
   A tie runs from each head to the same note's next figure, curving away from
-  the stem, or away from the other voice when there are two. The tied figure
+  the stem, or away from the other voice when there are two. **It is never
+  left out for want of room** (`tieSpan`, `engine/notation.ts`): it stood
+  3px clear of both heads and was dropped under 9px of air between them,
+  which the scrolling staff and a page spaced by time never come to and a
+  line set as printed, or closed up to its pane, does. Its clearances give
+  way first, the tie keeping 6px of length between them — its two
+  clearances together, a third of a staff space — and with less air than
+  that it is as long as the air; only heads that touch have none. Every tie
+  of the lessons there are is drawn exactly as it was on the scrolling
+  staff (their closest tied pair leaves 14.2px of air), on a page by time
+  (13.8) and on a step written out by time in a pane of 258px and wider
+  (12.2 at 258, 13.5 from 280): the rule changes under 12 (314 screens
+  redrawn, identical). **It is not a rule of printed lines alone**, which
+  this said at first: a by-time step in a narrower pane, the one already
+  too small to write a bar in, squeezes its tied pairs under 12 and they
+  follow it (seen by the last reader: results, steps and monitor all up in
+  an 1180px window, a 220px pane, its five ties 3.6 to 6px long where they
+  were 3),
+  and a clip can set a tied pair that close by time, a head across the stem
+  tied to a plain one. Under 6px of air the tie fills the air and touches
+  both heads, where it kept up to 1.5px clear; no printed line in a pane of
+  280px and more comes near that (least 9.9). Under a third of a space a tie is a
+  speck, which is why a printed line also gives a tie room (the `AS
+  PRINTED` entry). **On a line closed up to its pane that room closes with
+  the rest**, to about 10px at the tightest, and the tie there is its 6px,
+  2 clear of each head. It kept 3px first, and was a tick 4px long between
+  two full clearances: there, and hard to read as a tie (the reader who
+  checked the tie's room said so, and it was seen in the browser before
+  and after). The tied figure
   is `struck: false`: drawn, and inked from the note it continues, but not a
   target, not in the degree row, and silent about its accidental.
   A length no chain of figures can spell — a triplet's third of a beat —
