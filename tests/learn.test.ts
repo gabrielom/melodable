@@ -324,6 +324,20 @@ describe("a step set as printed", () => {
     expect(set.barX[1]).toBeCloseTo(closeByTime(lines[0]), 6);
   });
 
+  it("sets a short step in its own centred width, as the page would set a line that wide", () => {
+    // The same one bar with nothing crowding it: held at its widest spacing
+    // by time, it is justified to that width as printed and to no more. Set
+    // in the pane's whole width and then closed up, its ink would be squeezed
+    // with its rooms, which is another line.
+    const lines = learnLines({ ...base, bars: 1, contentW: 2000 });
+    const own = 2000 - 2 * lines[0].indent;
+    expect(own).toBeLessThan(1900);
+    const set = learnPrintedLines({ ...print, lines, contentW: 2000 });
+    expect(set).toEqual(setPrintedLines({ ...print, lines, contentW: own }));
+    expect(set[0].stretch).toBeGreaterThan(0);
+    expect(set[0].barX[1]).toBeCloseTo(own - LINE_END_BARLINE_W / 2, 6);
+  });
+
   it("leaves a line that fits exactly as the page sets it", () => {
     const lines = learnLines({ ...base, bars: 10, contentW: 1100 });
     expect(learnPrintedLines({ ...print, lines, contentW: 1100 })).toEqual(

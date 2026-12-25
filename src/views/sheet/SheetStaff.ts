@@ -77,7 +77,7 @@ import type { LaneFrame, LaneRenderer, VisibleWindow } from "@/views/lane-frame"
 import type { NoteInstance } from "@/engine/scoring";
 import type { Score, ScoreBeam, ScoreChord, ScoreHead } from "@/engine/score";
 import { staffOf } from "@/engine/hands";
-import { printedX, type PrintBarline, type PrintedLine } from "@/engine/page-layout";
+import { neighbourTies, printedX, type PrintBarline, type PrintedLine, type PrintTie } from "@/engine/page-layout";
 
 /** Distance between two staff lines — every other measurement scales off it. */
 const SPACE = 17;
@@ -736,8 +736,8 @@ export class SheetStaff implements LaneRenderer {
         c.right = Math.max(c.right, right);
       }
     };
-    /** Each column's ties: the beat one is held on to, and where it starts. */
-    const ties = new Map<number, Map<number, number>>();
+    /** Every tie between two chords, and where it starts; which of them count is the layout's (`neighbourTies`). */
+    const ties: PrintTie[] = [];
     for (const chord of score.chords) {
       const ink = this.chordInk(chord, size);
       put(chord.beat, ink.left, ink.accidental, Math.max(ink.right, this.flagReach(chord, size)));
@@ -746,10 +746,8 @@ export class SheetStaff implements LaneRenderer {
         if (h.tieTo < 0) continue;
         const next = score.chords[h.tieTo];
         if (!next.heads.some((x) => x.note === h.note)) continue;
-        const from = chord.dotted ? this.dotReach(chord, half) + DOT_R : this.headX(chord, h, 0, size) + half;
-        const mine = ties.get(keyOf(chord.beat)) ?? new Map<number, number>();
-        mine.set(keyOf(next.beat), Math.max(mine.get(keyOf(next.beat)) ?? -Infinity, from));
-        ties.set(keyOf(chord.beat), mine);
+        const start = chord.dotted ? this.dotReach(chord, half) + DOT_R : this.headX(chord, h, 0, size) + half;
+        ties.push({ from: chord.beat, to: next.beat, start });
       }
     }
     for (const r of score.rests) {
@@ -758,9 +756,11 @@ export class SheetStaff implements LaneRenderer {
       put(r.beat, half, 0, half);
     }
     const columns = [...byBeat.values()].sort((a, b) => a.beat - b.beat);
-    columns.forEach((c, i) => {
-      const from = i + 1 < columns.length ? ties.get(keyOf(c.beat))?.get(keyOf(columns[i + 1].beat)) : undefined;
-      if (from !== undefined) c.tie = from;
+    neighbourTies(
+      columns.map((c) => c.beat),
+      ties,
+    ).forEach((start, i) => {
+      if (start !== undefined) columns[i].tie = start;
     });
     return columns;
   }

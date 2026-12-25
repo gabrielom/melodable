@@ -419,6 +419,40 @@ export interface PrintBarline {
   plainHead: number;
 }
 
+/** A tie as the engraver measures it: the beats of the two columns it joins, and where it starts, right of its own. */
+export interface PrintTie {
+  from: number;
+  to: number;
+  start: number;
+}
+
+/**
+ * Which columns a tie leaves for **the very next one**, and where it starts
+ * there (`PrintColumn.tie`): one answer a column, in the columns' own order,
+ * `undefined` where no tie does. Only a neighbour's tie needs room made for
+ * it. One that passes over a column on its way has that column's whole room,
+ * and one held on to a beat nothing is drawn at joins nothing here. Where
+ * several heads of a column are tied to the next, the one starting furthest
+ * right decides: its tie has the least air.
+ *
+ * `beats` are the columns' beats, ascending. The engraver measures where a
+ * tie starts and this says which of them count, so that the rule is where a
+ * test can see it: no unit test sees a canvas.
+ */
+export function neighbourTies(beats: readonly number[], ties: readonly PrintTie[]): (number | undefined)[] {
+  // The engraver's own reading of "the same beat" (`pageColumns`): a millionth.
+  const keyOf = (beat: number) => Math.round(beat * 1e6);
+  const index = new Map<number, number>();
+  beats.forEach((b, i) => index.set(keyOf(b), i));
+  const out: (number | undefined)[] = beats.map(() => undefined);
+  for (const t of ties) {
+    const i = index.get(keyOf(t.from));
+    if (i === undefined || i + 1 >= beats.length || keyOf(beats[i + 1]) !== keyOf(t.to)) continue;
+    out[i] = Math.max(out[i] ?? -Infinity, t.start);
+  }
+  return out;
+}
+
 /**
  * A score's columns, as the engraver measures them at their pattern beats
  * (`SheetStaff.pageColumns`), sorted into the pattern's bars: each bar's

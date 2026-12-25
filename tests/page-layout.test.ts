@@ -18,6 +18,7 @@ import {
   type PrintColumn,
   type PrintedLine,
   barColumns,
+  neighbourTies,
   barsPerLine,
   breakLines,
   fitSpread,
@@ -414,13 +415,68 @@ describe("a bar, as printed", () => {
       [0, 0.5],
       [0, 3.5],
     ]);
-    // Where a tie leaves a column for the next is the engraver's to say, and is passed on.
-    const tied = barColumns([{ ...col(0), tie: 9.9 }, col(0.5)], 4, 1)[0];
-    expect(tied[0].tie).toBe(9.9);
-    expect("tie" in tied[1]).toBe(false);
+    // Where a tie leaves a column for the next is the engraver's to say, and is passed on:
+    // from a bar's first column and from any other, in any bar.
+    const tied = barColumns([{ ...col(0), tie: 9.9 }, col(0.5), { ...col(5), tie: 12.5 }, col(5.5)], 4, 2);
+    expect(tied[0][0].tie).toBe(9.9);
+    expect("tie" in tied[0][1]).toBe(false);
+    expect(tied[1].map((c) => c.tie)).toEqual([12.5, undefined]);
+    expect(barColumns([col(0), { ...col(0.5), tie: 9.9 }, col(1)], 4, 1)[0].map((c) => c.tie)).toEqual([
+      undefined,
+      9.9,
+      undefined,
+    ]);
     // A bar with nothing drawn in it is still a bar, and nothing falls off the end.
     expect(barColumns([col(8)], 4, 3).map((b) => b.length)).toEqual([0, 0, 1]);
     expect(barColumns([col(12)], 4, 3)[2][0].at).toBe(4);
+  });
+});
+
+describe("the ties a printed line makes room for", () => {
+  const beats = [0, 0.5, 1, 2, 3.5];
+
+  it("says where a tie starts on the column just before the one it is held on to", () => {
+    expect(neighbourTies(beats, [{ from: 0.5, to: 1, start: 9.9 }])).toEqual([
+      undefined,
+      9.9,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // Read as the engraver reads a beat, to a millionth.
+    expect(neighbourTies(beats, [{ from: 2 + 1e-9, to: 3.5 - 1e-9, start: 9.9 }])[3]).toBe(9.9);
+  });
+
+  it("asks nothing for a tie that passes over a column on its way", () => {
+    // Held from the first beat to the third, over the note on the second.
+    expect(neighbourTies(beats, [{ from: 0, to: 1, start: 9.9 }])).toEqual(beats.map(() => undefined));
+  });
+
+  it("asks nothing for a tie that leaves the pattern, or joins a beat nothing is drawn at", () => {
+    expect(neighbourTies(beats, [{ from: 3.5, to: 4, start: 9.9 }])).toEqual(beats.map(() => undefined));
+    expect(neighbourTies(beats, [{ from: 2, to: 3, start: 9.9 }])).toEqual(beats.map(() => undefined));
+    expect(neighbourTies(beats, [{ from: 0.25, to: 0.5, start: 9.9 }])).toEqual(beats.map(() => undefined));
+    expect(neighbourTies([], [{ from: 0, to: 1, start: 9.9 }])).toEqual([]);
+  });
+
+  it("goes by the tie that starts furthest right where several leave a column for the next", () => {
+    // A head across the stem, or a dotted chord's dots: that tie has the least air.
+    const ties = [
+      { from: 1, to: 2, start: 9.9 },
+      { from: 1, to: 2, start: 29.6 },
+      { from: 1, to: 2, start: 9.9 },
+    ];
+    expect(neighbourTies(beats, ties)[2]).toBe(29.6);
+  });
+
+  it("keeps a column's tie to its neighbour apart from its tie over it", () => {
+    // Two voices on one beat: one held on to the next column, one past it.
+    const ties = [
+      { from: 0, to: 1, start: 40 },
+      { from: 0, to: 0.5, start: 9.9 },
+      { from: 0.5, to: 1, start: 12 },
+    ];
+    expect(neighbourTies(beats, ties)).toEqual([9.9, 12, undefined, undefined, undefined]);
   });
 });
 

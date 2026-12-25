@@ -260,9 +260,10 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   closes up by under a tenth, which the air between two columns' ink
   (`PRINT_INK_AIR`) still covers. **Checked again after it was built, by a
   reader set to break it**: every piano step of both songs at 123 pane
-  widths from 280px to 1500 and three heights, 546,723 lines of which 4,175
-  are closed up, and none ends past its pane; the least share anywhere is
-  0.87 (the complete performance song's bars 253-254 in a 400px pane). A
+  widths from 280px to 1500 and three heights, 546,723 lines of which 4,211
+  are closed up (4,175 before a tie had its room, below), and none ends past
+  its pane; the least share anywhere is 0.87 (the complete performance
+  song's bars 253-254 in a 400px pane). A
   pane under 280px is only reached with the results, the steps and the
   monitor all up, where it is the window less 960 (90px at the floor): there
   the share falls to nothing, by time is as crushed, and neither spacing can
@@ -907,8 +908,10 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   a space between, so a dot, a flag, an accidental or a head stepped aside
   always has its room. **A tie is ink as well** (`PrintColumn.tie`,
   `PRINT_TIE_AIR`): two neighbouring columns a tie joins keep 0.85 of a space
-  between where the tie leaves the one (its head's far edge, or its dots',
-  which the engraver says in `pageColumns`) and the head it is held on to —
+  between where the tie leaves the one (its head's far edge, or its dots':
+  the engraver measures where every tie starts, in `pageColumns`, and
+  `neighbourTies` says which of them join two neighbours, where a test can
+  see the rule) and the head it is held on to —
   the air the scrolling sheet's closest two notes leave one, so a tie on a
   tight printed line is the tie that sheet draws. No stretch closes it, as
   none closes ink. Without it the two heads closed to 0.35 of a space and
@@ -923,7 +926,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   drawn before and after: the same lines, the tied pairs a few units
   further apart; every by-time screen and every page with no such pair is
   identical). A tie that passes over a column on its way, or crosses a
-  barline, has all the room it needs and asks for none. **Not counted, and
+  barline, has all the room it needs and asks for none. **Checked by
+  another reader set to break it**: 215,439 ties, on every piano step of
+  both songs at 123 pane widths and on the run's pages, none missing and
+  none over a head, a dot or an accidental; the engraver's answer against
+  the score's on 1,511 written and random scores besides (a tie over a
+  column, across a barline, from a dotted chord, from a head across the
+  stem, in two voices, on both staves); 43 of the run's 736 printed lines
+  moved, every one holding a tied pair, by 0.8 to 3.2 units, and no line
+  that fitted its page runs past it. **Not counted, and
   it shows**: a ledger line is wider than its head, so on a tight printed
   line the ledgers of two neighbours can run together into one. A barline keeps the scrolling staff's clearances from
   the note after it (`leadOf`'s), and stands 0.6 of the bar's last note's
@@ -1709,11 +1720,19 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   3px clear of both heads and was dropped under 9px of air between them,
   which the scrolling staff and a page spaced by time never come to and a
   line set as printed, or closed up to its pane, does. Its clearances give
-  way first, the tie keeping 3px of length between them, and with less air
-  than that it is as long as the air; only heads that touch have none.
-  Every tie that was drawn before is drawn exactly as it was (308 screens
-  redrawn, identical). Under a third of a space it is a speck, which is why
-  a printed line also gives a tie room (the `AS PRINTED` entry). The tied figure
+  way first, the tie keeping 6px of length between them — its two
+  clearances together, a third of a staff space — and with less air than
+  that it is as long as the air; only heads that touch have none. Every tie
+  the scrolling staff and a page by time draw is drawn exactly as it was:
+  their closest tied pair leaves 13.8px of air and the rule changes under
+  12 (314 screens redrawn, identical). Under a third of a space a tie is a
+  speck, which is why a printed line also gives a tie room (the `AS
+  PRINTED` entry). **On a line closed up to its pane that room closes with
+  the rest**, to about 10px at the tightest, and the tie there is its 6px,
+  2 clear of each head. It kept 3px first, and was a tick 4px long between
+  two full clearances: there, and hard to read as a tie (the reader who
+  checked the tie's room said so, and it was seen in the browser before
+  and after). The tied figure
   is `struck: false`: drawn, and inked from the note it continues, but not a
   target, not in the degree row, and silent about its accidental.
   A length no chain of figures can spell — a triplet's third of a beat —

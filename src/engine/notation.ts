@@ -338,17 +338,26 @@ export function beatsOf(e: Engraved): number {
  * different rhythm. The scrolling staff and a page spaced by time never set
  * two tied notes that close; a line set as printed does, where its rooms have
  * shrunk to their ink, and a line closed up to its pane closes further. So
- * the clearances give way first, the tie keeping its least length, `gap`,
- * between the two; and with less air than that it is as long as the air.
- * Null only where the heads leave none.
+ * the clearances give way first, the tie keeping its least length between
+ * the two; and with less air than that it is as long as the air. Null only
+ * where the heads leave none.
+ *
+ * **Its least length is its two clearances together**, `2 * gap`: a third of
+ * a staff space at the staff's own 3px, and under that a tie is a speck. A
+ * tie that kept only one gap was a tick 4px long between two full
+ * clearances on a line closed up to its pane (seen in the browser); the
+ * same air draws it half as long again, nearer its heads. Nothing the
+ * scrolling staff or a page by time draws has so little air (their closest
+ * tied pair leaves 13.8px, and the rule changes under 12).
  */
 export function tieSpan(from: number, to: number, gap: number): { x0: number; w: number } | null {
+  const least = 2 * gap;
   const x0 = from + gap;
   const w = to - gap - x0;
-  if (w >= gap) return { x0, w };
+  if (w >= least) return { x0, w };
   const air = to - from;
   if (air <= 0) return null;
-  const length = Math.min(gap, air);
+  const length = Math.min(least, air);
   return { x0: from + (air - length) / 2, w: length };
 }
 
