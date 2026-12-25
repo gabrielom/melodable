@@ -91,12 +91,6 @@ export class NoteByNote {
     this.struck.clear();
     return true;
   }
-
-  /** Back to the first onset. */
-  reset(): void {
-    this.at = 0;
-    this.struck.clear();
-  }
 }
 
 // ------------------------------------------------------------------ listen

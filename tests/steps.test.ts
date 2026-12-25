@@ -117,6 +117,22 @@ describe("a piano song whose file names no step and no hand", () => {
     expect(cards[6].facts).toBe("FULL SONG · BOTH HANDS · 90 BPM · 1 BAR × 8");
   });
 
+  it("rings one card: the step to play next, not every step of its part", () => {
+    expect(cards.map((c) => c.suggested)).toEqual([true, false, false, false, false, false, false]);
+    // The right hand passed: the ring moves to the left, in the same part.
+    const after = cardsOf(course, lessons, { [stepKey("a", "R")]: 0.9 });
+    expect(after.map((c) => c.suggested)).toEqual([false, true, false, false, false, false, false]);
+  });
+
+  it("leaves out a part whose lesson is no longer there, and keeps the rest", () => {
+    const lessonOf = (id: string) => [lessons[0], lessons[2]].find((l) => l.id === id);
+    const state = songState(course, {}, (id) => {
+      const l = lessonOf(id);
+      return l ? stepHandsFor(l) : ["BOTH"];
+    });
+    expect(stepCards(state, lessonOf).map((c) => c.lessonId)).toEqual(["a", "a", "a", "full"]);
+  });
+
   it("finds a card by its lesson and hand, or the lesson's first", () => {
     expect(cardIndex(cards, "b", "L")).toBe(4);
     expect(cardIndex(cards, "b", "BOTH")).toBe(5);

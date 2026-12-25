@@ -5,7 +5,14 @@ import { stepHandsFor, type StepHand } from "@/engine/hands";
 import { BUILTIN_LESSONS } from "@/data/lessons";
 import { BUILTIN_SONGS } from "@/data/songs";
 import { isDeletable, usableImports } from "@/engine/library";
-import { applyEdit, usableEdits, type LessonEdit } from "@/engine/lesson-edit";
+import {
+  applyEdit,
+  derivedKey,
+  lessonKey,
+  mergeBuiltinEdit,
+  usableEdits,
+  type LessonEdit,
+} from "@/engine/lesson-edit";
 import { persistGet, persistSet } from "./persist";
 
 /**
@@ -15,8 +22,17 @@ import { persistGet, persistSet } from "./persist";
  * Selection and advancement live here so the trainer and the home screen
  * share one source of truth.
  */
+/**
+ * Every built-in as the code gives it, by id. A built-in on screen is this
+ * with the player's edits laid over it, and is always made from this — never
+ * from the lesson already edited — so that taking an edit back gives back
+ * what the code said.
+ */
+const PRISTINE: readonly Lesson[] = [...BUILTIN_LESSONS, ...BUILTIN_SONGS.flatMap((s) => s.lessons)];
+const PRISTINE_BY_ID = new Map(PRISTINE.map((l) => [l.id, l]));
+
 export const useLessons = defineStore("lessons", () => {
-  const lessons = ref<Lesson[]>([...BUILTIN_LESSONS, ...BUILTIN_SONGS.flatMap((s) => s.lessons)]);
+  const lessons = ref<Lesson[]>([...PRISTINE]);
   const currentIndex = ref(0);
   const hydrated = ref(false);
 
@@ -102,6 +118,14 @@ export const useLessons = defineStore("lessons", () => {
    */
   let builtinEdits: Record<string, LessonEdit> = {};
 
+  /**
+   * The edits made to built-ins before the store answered, in order, to be
+   * laid over the saved ones when it does. Kept as they were made rather than
+   * merged: `AUTO` is the taking away of a key edit, and until the saved
+   * edits are here there is nothing to take it from.
+   */
+  const early: [id: string, edit: LessonEdit][] = [];
+
   /** Save the imported clips, in the order they were added. */
   const saveImports = () =>
     persistSet(
@@ -163,11 +187,15 @@ export const useLessons = defineStore("lessons", () => {
     for (const id of ids) {
       const i = indices.value.get(id);
       if (i === undefined) continue;
-      next[i] = applyEdit(next[i], edit);
-      if (next[i].source === "midi-import") imports = true;
-      else {
-        builtinEdits[id] = { ...builtinEdits[id], ...edit };
+      const pristine = PRISTINE_BY_ID.get(id);
+      if (pristine) {
+        if (!hydrated.value) early.push([id, edit]);
+        builtinEdits[id] = mergeBuiltinEdit(builtinEdits[id], edit);
+        next[i] = applyEdit(pristine, builtinEdits[id]);
         builtins = true;
+      } else {
+        next[i] = applyEdit(next[i], edit);
+        imports = true;
       }
     }
     if (!imports && !builtins) return;
@@ -182,6 +210,16 @@ export const useLessons = defineStore("lessons", () => {
     editLessons([id], edit);
   }
 
+  /**
+   * The key `AUTO` hands a lesson back to, which a card's menu names beside
+   * the word: what the code gave a built-in (a song file's key for its
+   * sections, else its notes' own), and an import's own notes.
+   */
+  function autoKeyOf(lesson: Lesson): number {
+    const pristine = PRISTINE_BY_ID.get(lesson.id);
+    return pristine ? lessonKey(pristine) : derivedKey(lesson);
+  }
+
   // Restore the library, then the lesson the player was last on. Order
   // matters: `lastLessonId` may name an import, which has to be back in the
   // list before it can be selected. Whatever was done before the store
@@ -193,13 +231,15 @@ export const useLessons = defineStore("lessons", () => {
     persistGet<string>("lastLessonId"),
     persistGet<unknown>("builtinEdits"),
   ]).then(([saved, id, edits]) => {
-    const pending = Object.entries(builtinEdits);
-    builtinEdits = usableEdits(edits);
-    for (const [key, edit] of pending) builtinEdits[key] = { ...builtinEdits[key], ...edit };
+    // Each saved edit goes through the same merge an edit made now does, so a
+    // `key: null` an older build saved for a song's sections is read as what
+    // it was meant as: no key edit.
+    builtinEdits = Object.fromEntries(
+      Object.entries(usableEdits(edits)).map(([id, edit]) => [id, mergeBuiltinEdit(undefined, edit)]),
+    );
+    for (const [key, edit] of early) builtinEdits[key] = mergeBuiltinEdit(builtinEdits[key], edit);
     const added = lessons.value.filter((l) => l.source === "midi-import");
-    const builtins = lessons.value
-      .filter((l) => l.source === "builtin")
-      .map((l) => (builtinEdits[l.id] ? applyEdit(l, builtinEdits[l.id]) : l));
+    const builtins = PRISTINE.map((l) => (builtinEdits[l.id] ? applyEdit(l, builtinEdits[l.id]) : l));
     const selected = selectedEarly ? current.value.id : id;
     // A store written by an older build, or edited by hand, is not trusted to
     // be well-formed — a lesson with no notes would not fail here, it would
@@ -213,7 +253,7 @@ export const useLessons = defineStore("lessons", () => {
     if (selected) selectId(selected, hand.value);
     hydrated.value = true;
     if (added.length) void saveImports();
-    if (pending.length) void persistSet("builtinEdits", { ...builtinEdits });
+    if (early.length) void persistSet("builtinEdits", { ...builtinEdits });
   });
 
   return {
@@ -231,5 +271,6 @@ export const useLessons = defineStore("lessons", () => {
     removeLesson,
     editLesson,
     editLessons,
+    autoKeyOf,
   };
 });

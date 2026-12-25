@@ -17,7 +17,10 @@ import { invoke, isTauri, useNativeEvent } from "./tauri";
  * could fail without anything on screen saying so. It also hears a device
  * going and coming back (handoff 16d).
  */
-export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: string) => void = () => {}) {
+export function useMidi(
+  onMessage: (m: MidiMessage) => void,
+  onNotice: (text: string, about?: MidiMessage["port"]) => void = () => {},
+) {
   const ports = ref<string[]>([]);
   const connectedIndex = ref<number | null>(null);
   const connectedName = ref<string>("");
@@ -35,11 +38,32 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
   const subscribe = useNativeEvent<MidiMessage>("midi://message", onMessage);
 
   /**
+   * One thing at a time. A scan, a pick, a Disconnect and the reopening of a
+   * device that came back each ask Rust for several things in turn and set
+   * what the chip says in between, and nothing kept them apart. The scan
+   * runs every three seconds by itself, so each of the others could land in
+   * the middle of it. Shown with Rust faked as the queue it is: a device
+   * picked while the scan that found the old one gone was in flight was
+   * opened and then closed by that scan's own close, the chip saying it was
+   * connected; Disconnect pressed in the same moment left the chip waiting
+   * for a device nobody was waiting for; and a pick made while a device was
+   * being reopened left Rust on one device and the chip on the other. Each
+   * waits its turn now, in the order asked.
+   */
+  let last: Promise<unknown> = Promise.resolve();
+  function inTurn<T>(job: () => Promise<T>): Promise<T> {
+    const run = last.then(job, job);
+    last = run.catch(() => {});
+    return run;
+  }
+
+  /**
    * `quiet` is the background scan that waits for a device to be plugged in:
    * it leaves `busy` and `error` alone, so an open menu doesn't flicker to
    * "scanning…" every few seconds or lose an error the player is reading.
    */
-  async function refreshPorts(quiet = false): Promise<void> {
+  const refreshPorts = (quiet = false): Promise<void> => inTurn(() => scan(quiet));
+  async function scan(quiet: boolean): Promise<void> {
     if (!quiet) error.value = "";
     if (!isTauri()) {
       ports.value = [];
@@ -80,7 +104,7 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     connectedIndex.value = null;
     connectedName.value = "";
     gone.value = name;
-    onNotice(`device gone · ${name} · waiting for it to come back`);
+    onNotice(`device gone · ${name} · waiting for it to come back`, "main");
     try {
       await invoke("close_midi_port");
     } catch (e) {
@@ -88,9 +112,31 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     }
   }
 
-  async function connect(index: number): Promise<void> {
+  /**
+   * Open the port at `index` of the list as it stands when this is asked.
+   * It is opened by its name: by the time its turn comes a scan may have
+   * found the list changed, and the same place in it is another device.
+   *
+   * `unlessOpen` is for a device the app opens by itself: by its turn the
+   * player may have picked one, and a pick is not to be undone by a guess.
+   */
+  function connect(index: number, unlessOpen = false): Promise<void> {
+    const wanted = ports.value[index];
+    return inTurn(() => open(index, wanted, unlessOpen));
+  }
+  async function open(
+    asked: number,
+    wanted: string | undefined,
+    unlessOpen: boolean,
+  ): Promise<void> {
+    if (unlessOpen && connectedIndex.value !== null) return;
     error.value = "";
     if (!isTauri()) return;
+    const index = wanted === undefined ? asked : ports.value.indexOf(wanted);
+    if (index < 0) {
+      error.value = `${wanted} is no longer there`;
+      return;
+    }
     try {
       busy.value = true;
       // Listening before the port is opened: opened first, as it was, a port
@@ -99,7 +145,7 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
       const name = await invoke<string>("open_midi_port", { index });
       connectedIndex.value = index;
       connectedName.value = name;
-      if (gone.value === name) onNotice(`device back · ${name}`);
+      if (gone.value === name) onNotice(`device back · ${name}`, "main");
       gone.value = "";
 
       // The device's DAW port too, for its drum pads: a DAW taking the
@@ -123,7 +169,8 @@ export function useMidi(onMessage: (m: MidiMessage) => void, onNotice: (text: st
     }
   }
 
-  async function disconnect(): Promise<void> {
+  const disconnect = (): Promise<void> => inTurn(close);
+  async function close(): Promise<void> {
     gone.value = "";
     if (!isTauri()) return;
     try {

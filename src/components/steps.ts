@@ -47,7 +47,7 @@ export function lengthFacts(bars: number, repeats: number): string {
   return repeats > 1 ? `${b} × ${repeats}` : b;
 }
 
-/** A card's status line: the stepper's and the picker's three states. */
+/** A card's status line, in its three states. */
 export function statusOf(state: StepState, best: number | null): StepCard["status"] {
   if (state === "passed") return { text: "PASSED", tone: "quiet" };
   if (best !== null) return { text: `${pointsToGo(best)} TO GO`, tone: "mark" };

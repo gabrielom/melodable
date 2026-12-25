@@ -84,7 +84,9 @@ describe("the songs that ship with the app", () => {
         ...["L", "R", "R", "BOTH", "L", "R", "R", "BOTH"],
         ...Array(11).fill("BOTH"),
       ]);
-      expect(songState(s.course, {}, (id) => stepHandsFor(s.lessons.find((l) => l.id === id)!)).stepCount).toBe(19);
+      expect(
+        songState(s.course, {}, (id) => stepHandsFor(s.lessons.find((l) => l.id === id)!)).steps.flatMap((p) => p.hands),
+      ).toHaveLength(19);
     }
     expect(practice.lessons.map((l) => l.bpm)).toEqual([
       ...Array(8).fill(80),

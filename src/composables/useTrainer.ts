@@ -16,7 +16,7 @@ import { useCourses } from "@/stores/courses";
 import { qualifies, stepKey, stepReport, type StepReport } from "@/engine/course";
 import { handsOf, staffPlan, stepHandsFor, type StaffPlan, type StepHand } from "@/engine/hands";
 import { lessonKey } from "@/engine/lesson-edit";
-import type { HoldResult, LinkState, Rating } from "@/engine/types";
+import type { HoldResult, LinkState, MidiMessage, Rating } from "@/engine/types";
 import { shownTempo } from "@/engine/types";
 import {
   Transport,
@@ -175,6 +175,13 @@ export function useTrainer(
      * the summary's history chart draws.
      */
     attempts: readonly number[];
+    /**
+     * The tempo the run was played at, as the bar read it when it ended. The
+     * summary names this and not the bar's tempo now: the results column
+     * leaves the bar live beside it, and a nudge of the readout (or Link)
+     * used to rewrite the tempo of a run already played.
+     */
+    bpm: number;
     /** Where this run left its song, when the lesson is a step of one. */
     step: StepReport | null;
     /**
@@ -206,7 +213,23 @@ export function useTrainer(
   const NO_MARKS: readonly WrongMark[] = [];
   const NO_RATINGS: ReadonlyMap<string, Rating> = new Map();
 
-  const midiClock = new HostClock();
+  /**
+   * A clock a connection, forgotten when the device changes. midir promises
+   * its timestamps count from one moment only for as long as a connection
+   * lives: Core MIDI's happen to be the machine's own clock, the same for
+   * every port, while Windows and ALSA start again each time a port is
+   * opened. One clock was kept for the whole sitting, and it trusts the
+   * smallest gap it has seen in its last 64 messages — so on those systems,
+   * after a device was unplugged and reopened by itself, every strike was
+   * placed where the old connection's count would have put it, minutes in
+   * the past, until 64 messages had gone by (shown with the stamps faked:
+   * a run played on the beat scored nothing). The DAW port is a connection
+   * of its own, opened a moment after the main one, so it keeps its own.
+   */
+  const midiClocks = new Map<MidiMessage["port"], HostClock>();
+  function forgetMidiClocks(): void {
+    midiClocks.clear();
+  }
 
   const isPiano = computed(() => lesson.value.instrument === "piano");
 
@@ -468,8 +491,6 @@ export function useTrainer(
     return barsOnLane(lessonOverrides.value, r, bars, lesson.value.bars);
   });
   const totalLoops = computed(() => lessonRepeats(lesson.value));
-  /** The whole run in beats — what the overview strip spans. */
-  const runBeats = computed(() => totalLoops.value * loopBeats.value);
   /** The run in bars — what the strip spans and what a region is placed in. */
   const runBars = computed(() => lesson.value.bars * totalLoops.value);
 
@@ -751,8 +772,13 @@ export function useTrainer(
     const beat = (now - l.start) / l.spb;
     const to = Math.min(beats, beat + LOOKAHEAD / l.spb);
     if (to > l.queued) {
+      // The window never opens behind the playhead, for the reason the
+      // transport's does not (`advanceScheduler`): frames stop while the
+      // window is covered, and a note queued in the past sounds at once —
+      // every note of the gap in one burst on the first frame back.
+      const from = Math.max(l.queued, beat);
       for (const t of targets.value) {
-        if (t.beat >= l.queued && t.beat < to) playLane(t.lane, l.start + t.beat * l.spb);
+        if (t.beat >= from && t.beat < to) playLane(t.lane, l.start + t.beat * l.spb);
       }
       l.queued = to;
     }
@@ -1364,10 +1390,14 @@ export function useTrainer(
     // reached hit nothing and was charged as wrong; and the first frame back
     // spawns that repeat and sweeps the same note as a miss. So a strike
     // brings its own repeat with it, and the one after, whose first note it
-    // may be a moment early for.
-    if (Number.isFinite(transport.totalLoops)) {
-      spawnThrough(Math.floor(transport.position(at).absBeat / transport.loopBeats) + 1);
-    }
+    // may be a moment early for. A loop region's passes too: it never ends,
+    // so the frame spawns only what is in view, and with the window covered
+    // every note played in a later pass was charged as wrong (First Chords,
+    // an eight-bar region covered for three passes and played through: 46
+    // wrong notes for none played wrong).
+    const own = Math.floor(transport.position(at).absBeat / transport.loopBeats);
+    if (Number.isFinite(transport.totalLoops)) spawnThrough(own + 1);
+    else for (let i = Math.max(0, own); i <= own + 1; i++) scorer.spawnLoop(i, timeOf);
     const res = scorer.hit(lane, at);
     // Played along with the other hand of a one-hand step: no charge, and no
     // dot either — it is not a mistake, only not the hand being learned.
@@ -1441,8 +1471,8 @@ export function useTrainer(
   }
 
   /** Audio-clock time of a hardware hit, from its midir timestamp. */
-  function hardwareHitTime(stampMicros: number): number {
-    return rawHitTime(stampMicros) - settings.latencyMs / 1000;
+  function hardwareHitTime(stampMicros: number, port: MidiMessage["port"] = "main"): number {
+    return rawHitTime(stampMicros, port) - settings.latencyMs / 1000;
   }
 
   /**
@@ -1450,9 +1480,11 @@ export function useTrainer(
    * test measures against, since applying the offset it is trying to find
    * would only ever report the residual.
    */
-  function rawHitTime(stampMicros: number): number {
-    midiClock.sync(stampMicros, audio.now);
-    return midiClock.toAudioTime(stampMicros, audio.now);
+  function rawHitTime(stampMicros: number, port: MidiMessage["port"] = "main"): number {
+    let clock = midiClocks.get(port);
+    if (!clock) midiClocks.set(port, (clock = new HostClock()));
+    clock.sync(stampMicros, audio.now);
+    return clock.toAudioTime(stampMicros, audio.now);
   }
 
   // ------------------------------------------------------------------ frame
@@ -1659,6 +1691,7 @@ export function useTrainer(
       holds: { ...scorer.holdTally },
       wrong: scorer.wrongCount,
       attempts: [...history.attempts(historyKey)],
+      bpm: shownTempo(transport.bpm),
       step,
       lanes: weakestLanes(scorer.laneStats()).map((l) => ({
         ...l,
@@ -1801,15 +1834,12 @@ export function useTrainer(
     lessonPitches,
     pitchNames,
     totalLoops,
-    loopBeats,
     linkQuantum,
     sheetAvailable,
-    sheetOn,
     pageOn,
     notationOn,
     keyFifths,
     autoKey,
-    runBeats,
     play,
     stop,
     forgetMarksSince,
@@ -1833,6 +1863,7 @@ export function useTrainer(
     setChordOverride,
     hardwareHitTime,
     rawHitTime,
+    forgetMidiClocks,
     twoHands,
     learnInsets,
     listening,

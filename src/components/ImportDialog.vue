@@ -100,6 +100,7 @@ function confirm() {
           <button
             class="segbtn"
             :class="{ on: instrument === 'pads' }"
+            :aria-pressed="instrument === 'pads'"
             @click="emit('instrument', 'pads')"
           >
             Pads
@@ -107,6 +108,7 @@ function confirm() {
           <button
             class="segbtn"
             :class="{ on: instrument === 'piano' }"
+            :aria-pressed="instrument === 'piano'"
             @click="emit('instrument', 'piano')"
           >
             Piano

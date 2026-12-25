@@ -10,7 +10,7 @@
  * control in the dialog, in the order it is written in. Leaving the middle to
  * the browser was enough for Chromium, but the app runs in WebKit, which by
  * default skips buttons on Tab unless the Mac's Keyboard navigation is on — a
- * dialog made of buttons (the run summary, the song picker) would have had
+ * dialog made of buttons (the run summary) would have had
  * nothing in it for the browser to stop on, and Tab would have gone straight
  * out. And wherever focus is when Tab is pressed — on the panel, on nothing,
  * or behind the scrim — Tab brings it into the dialog, at either end.

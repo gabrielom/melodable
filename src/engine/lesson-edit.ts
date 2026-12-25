@@ -104,6 +104,37 @@ export function applyEdit(lesson: Lesson, edit: LessonEdit): Lesson {
 }
 
 /**
+ * What the player has changed about a built-in, with one more change laid
+ * over it.
+ *
+ * **`AUTO` on a built-in is no key edit, not no key.** A built-in's lesson is
+ * what the code gives with the player's edits over it, so handing the key
+ * back means dropping the edit and leaving whatever the code said. For a
+ * plain built-in that is the key read off its notes, as `AUTO` always meant.
+ * For a section of a song file it is the *file's* key — and it used to be
+ * taken off: `AUTO` on a song's card deleted the key from every section, and
+ * each was then read off its own few bars, which is the thing the file's key
+ * is there to prevent. Eleven of El Día de Mi Suerte's nineteen steps changed
+ * signature (its G exercises to no flats, its transitions to one sharp), the
+ * card went on reading E flat, and the only way back was to pick E flat by
+ * hand.
+ */
+export function mergeBuiltinEdit(prev: LessonEdit | undefined, edit: LessonEdit): LessonEdit {
+  const out: LessonEdit = { ...prev };
+  // Only what `applyEdit` would act on is taken: the lesson is made again
+  // from the code's own each time, so a field that says nothing (a blank
+  // name) must not replace one that does.
+  if (typeof edit.name === "string" && edit.name.trim()) out.name = edit.name;
+  if (typeof edit.hint === "string") out.hint = edit.hint;
+  if (typeof edit.bpm === "number" && Number.isFinite(edit.bpm)) out.bpm = edit.bpm;
+  if (isKey(edit.key)) out.key = edit.key;
+  else if (edit.key === null) delete out.key;
+  // A null kept by an older build, which wrote `AUTO` down as an edit.
+  if (out.key === null) delete out.key;
+  return out;
+}
+
+/**
  * Edits to built-in lessons, read back from the store.
  *
  * A built-in comes from the code, not the store, so its edits are kept apart

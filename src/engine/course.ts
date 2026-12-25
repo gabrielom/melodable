@@ -202,7 +202,7 @@ export function handToPlay(step: Step): StepHand {
   return step.hands.find((h) => h.state !== "passed")?.hand ?? own;
 }
 
-/** Where a song stands, as the section picker and the run summary show it. */
+/** Where a song stands, as the steps column and a run's results show it. */
 export interface SongState {
   courseName: string;
   steps: Step[];
@@ -212,8 +212,6 @@ export interface SongState {
   suggested: number | null;
   /** The step of that part to play next; null once every part is complete. */
   suggestedHand: StepHand | null;
-  /** Every step of every part, the full song included. */
-  stepCount: number;
   /** Every part is complete. */
   complete: boolean;
   /**
@@ -234,7 +232,6 @@ export function songState(course: Course, progress: CourseProgress, handsOf?: Ha
     passedCount,
     suggested,
     suggestedHand: suggested === null ? null : handToPlay(steps[suggested]),
-    stepCount: steps.reduce((n, s) => n + s.hands.length, 0),
     complete: passedCount === steps.length,
     named: steps.some((s, i) => s.label !== stepLabel(i, steps.length)),
   };
@@ -280,7 +277,7 @@ export interface StepTarget {
   hand: StepHand;
 }
 
-/** What the end-of-run lightbox says about the song, given a finished step. */
+/** What a run's results say about the song, given a finished step. */
 export interface StepReport extends SongState {
   /** The part just played, and which of its steps. */
   index: number;

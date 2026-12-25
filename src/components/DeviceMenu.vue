@@ -105,7 +105,8 @@ onUnmounted(() => {
         :key="i"
         class="menu-row"
         :class="{ on: i === connectedIndex }"
-        role="menuitem"
+        role="menuitemradio"
+        :aria-checked="i === connectedIndex"
         @click="pick(i)"
       >
         <i class="tick">{{ i === connectedIndex ? "●" : "" }}</i>

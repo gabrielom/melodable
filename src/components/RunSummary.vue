@@ -699,7 +699,17 @@ const chartLabel = computed(() =>
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
-.results .head { align-items: flex-start; }
+/* A column that scrolls must not shrink what is in it. The tally bar and the
+   hairline have no content to hold them open, so on a window too short for
+   the results they were the two things a flexbox squeezed, to nothing: at
+   the default 1280x780 the bar was missing after any run with weak lanes. */
+.rbody > * { flex: none; }
+/* A named step's flag is nearly as long as its title ("CM RIGHT HAND WITHOUT
+   OCTAVES COMPLETE"), and the two do not fit one line of 300px: the flag
+   takes the line under the title, where it used to hold its width and leave
+   the title 60px to wrap in, a word a line. A short pair ("PART C · RUN
+   COMPLETE", "NEW BEST") still shares one line. */
+.results .head { align-items: flex-start; flex-wrap: wrap; gap: 2px 10px; }
 .results .head .ttl { min-width: 0; line-height: 1.5; }
 .results .flag { flex: none; line-height: 1.5; }
 .results .score-row { align-items: flex-end; gap: 14px; }

@@ -170,7 +170,8 @@ tempo as whole microseconds a beat, so Live at 78 BPM reaches Melodable as
   Link switched on in each.
 - **A bundled Melodable on macOS 15 or later** is asked, the first time Link is
   switched on, whether it may find devices on your local network. Denied, Link
-  finds nobody and says nothing. Allow it in **System Settings → Privacy &
+  finds nobody: after five seconds alone the button's `0` turns amber and its
+  tip names this setting. Allow it in **System Settings → Privacy &
   Security → Local Network**. Run from a terminal (`npm run tauri dev`), macOS
   allows it without asking.
 - A build made without the `link` feature has no Link button at all.

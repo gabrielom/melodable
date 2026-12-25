@@ -157,7 +157,6 @@
      Light grey in dark, not the on-chip: a 2px line in #2e2e30 vanishes into
      the sheet. */
   --mark: #b4b5b9;
-  --mark-ink: #141415;
   /* To-do rings, chart axes and the lanes' zero line. */
   --todo: #4a4c51;
   --chart-line: #5c5e64;
@@ -225,7 +224,6 @@
   --bed: var(--elapsed);
   --on-led1: #f7f2e8;
   --mark: #2c2d2e;
-  --mark-ink: #e9e9ea;
   --todo: #9a9ca1;
   --chart-line: #8f9196;
   --chart-grid: #00000014;

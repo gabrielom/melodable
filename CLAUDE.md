@@ -175,7 +175,11 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   already at the lesson's tempo, so it showed only when Live's tempo was set
   *after* the lesson was opened. The summary's tempo is the bar's too, where
   it used to round to a whole number and could name a tempo the run was then
-  told it had not reached.
+  told it had not reached — **the bar's as the run ended** (`runResult.bpm`,
+  kept with the result). The results were handed the bar's live tempo, and
+  on a song's steps screen the bar stays in reach beside them: a tempo
+  dragged there, or sent by Link, rewrote the tempo of a run already over,
+  under a flag still judged at the old one.
   **Nothing is locked; 80% only marks a section complete** — the user's
   rule. The first version opened steps one at a time behind the one before;
   they asked to move between sections freely, so `StepState` is `passed |
@@ -227,7 +231,12 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   it** (`learnScale` asks `squeezed` of each size, down to
   `LEARN_MIN_SCALE`): with the results and the steps both up at the 1050
   floor the music has under 300px, and the first build closed a bar of
-  eight quavers into 55px on top of its own clefs. Margins shrink with the
+  eight quavers into 55px on top of its own clefs. **The captions and tools
+  over it are clipped to their box, and the toast to its stage**: with the
+  monitor up as well the stage is 102px at the floor, and the two buttons,
+  which do not shrink, were drawn across the results column. Whether the
+  monitor should give way there instead is the user's, and was asked.
+  Margins shrink with the
   pane too (`MARGIN_X_SHARE`, `STILL_MARGIN_SHARE`).
   **In PAGE the step is written in the page's own spacing** (24 Dec 2026):
   `BY TIME`, or `AS PRINTED` as the run's pages will be. It was spaced by
@@ -287,12 +296,18 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   frame shows the two together.
   **Nothing on it is graded.** A key played there lights and sounds and
   never reaches the scorer (`strike` with no run going is `practise`).
-  **LISTEN** plays the step once at the lesson's tempo, both hands in the
-  guide's voice (`playLane`), the keys lit as they sound
+  **LISTEN** plays the step once at the bar's tempo (the lesson's, unless it
+  was moved), both hands in the guide's voice (`playLane`), the keys lit as
+  they sound
   (`soundingAt`, held at least `LIT_MIN_BEATS`, dark `LIT_GAP_BEATS` before
   a repeat), a playhead and the staff's rings under the notes; it stops by
   itself at the end without cutting the last chord, and Esc or the button
-  cuts it. **NOTE BY NOTE** (`NoteByNote`) rings the next onset on the staff
+  cuts it. **It is queued from its playhead and never from behind it**
+  (`tickListen`), by the transport's own rule: with the window covered the
+  frames stop and the clock does not, and the first frame back was handed
+  every note of the gap to sound at once, which the audio engine does. A
+  window covered for the whole of it used to come back to the step played
+  in one burst. **NOTE BY NOTE** (`NoteByNote`) rings the next onset on the staff
   and on the keys (`cuedKeys`, `--led1`) and waits: every key of it moves
   on, in any order; a wrong key only lights, and the ring waits; after the
   last it starts again. `NOTE k OF n` says where. The two are exclusive,
@@ -313,7 +328,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   (`COLUMN.plotEnd`), and the weakest lanes on the same 0–100 scale
   (`COLUMN_LANES`, no divider). The steps column beside it **is** the song's
   progress, so the results have no stepper. The buttons hold at its foot
-  and the rest scrolls under a fade on a short window. **NEXT opens the
+  and the rest scrolls under a fade on a short window. **Nothing in that
+  scrolling body may shrink** (`.rbody > * { flex: none }`): it is a column
+  flex box, and where the body was shorter than its contents — a window 780px
+  tall and every shorter one measured, though not one of 900 — the two
+  children with nothing in them, the tally bar and the hairline, gave up
+  their whole height first and were simply not drawn. **A flag too long for
+  the header's line takes the next one**: a built-in song's step names are
+  long, and `<STEP> PASSED` beside the title squeezed the title to an
+  ellipsis in 340px. **NEXT opens the
   next step written out, not its run** (14b) — always on offer, the main
   button once this step is passed; Space runs this one again; `✕ BACK TO
   THE STEP` parks. A plain lesson's run still ends on the sheet over the
@@ -382,6 +405,17 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **A built-in is edited by overlay** (`builtinEdits`, laid over the code's
   lesson on every launch, since built-ins do not live in the store); an
   import is simply saved as edited.
+  **`AUTO` on a built-in hands its key back to the code, not to the notes**
+  (`mergeBuiltinEdit`, and `autoKeyOf` for what the row names). A song
+  file's sections carry the file's key as `authoredKey`, because a bar or
+  two cut from a song cannot be read for it. `AUTO` used to store "no key"
+  over that, so one click on a built-in song's card left all nineteen
+  sections to their own notes — eleven changed signature, the G bars to no
+  flats — and the menu's `AUTO` row promised `Eb maj` while doing it. For a
+  built-in, `AUTO` now takes the key out of the overlay, which is the key
+  the code gives: the file's for a song's section, the notes' for a plain
+  lesson. An overlay an older build saved with that "no key" in it is read
+  the same way. An import has no code behind it, and `AUTO` is its notes'.
   **A song's name and description are its own** (`Course.name`, `.hint`), and
   its card shows them — the full song's card otherwise. Its
   **tempo and key are its sections'**: the trainer plays and grades each
@@ -419,8 +453,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   the alternative keeps data nothing can reach. No undo; the hold is the
   confirmation. The lesson the player is on stays theirs; if it was the
   clip, the library's first lesson is. Where it stands on the card and its
-  caption (`HOLD 1 S`, short so a 282px card holds it whole) are ours: the
-  frame's question 1 went unanswered, so it wants drawing.
+  caption (`HOLD 1 S — RELEASING EARLY CANCELS`, cut with an ellipsis where a
+  card cannot hold it whole) are ours: the frame's question 1 went
+  unanswered, so it wants drawing.
 - **LOOP is practice, and a region is played as a pattern of its own.**
   Pressing it plants an eight-bar region (`LOOP_BARS`) at the playhead — where
   you are when you press it is where it starts, which is why it needs no
@@ -656,8 +691,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   handoff 10 drew it, though the handoff calls it unchanged; and **`NEW BEST`
   is `--flag-best`**, the indigo from the fourteen hues, neither a rating nor
   a song flag. Its new chrome values live in `styles.css` as `--scrim`,
-  `--bed`, `--on-led1`, `--mark`/`--mark-ink` (a complete section's mark,
-  light grey in dark because a 2px line in the on-chip vanishes there),
+  `--bed`, `--on-led1`, `--mark` (a complete section's mark, light grey in
+  dark because a 2px line in the on-chip vanishes there; `--mark-ink`, the
+  ink on it, went with the stepper that was its one reader),
   `--todo`, `--chart-line`/`--chart-grid`, `--flag-best` and `--field-fill`.
   **DOM-only, like `--led*`, and not mirrored in `theme.ts`** — no canvas
   draws any of them, **except `--scrim`**, which the page view lays over a
@@ -677,9 +713,10 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   suggested for its hands.
   **Since combining went (23 Dec 2026), only a song-file section that states
   no hand is learned this way** — and every section of both songs that ship
-  states one, so neither uses the three steps or the two-pane picker. They
-  are kept because the song-file format offers them (a section's `hand` is
-  optional), not because a song in the app needs them today.
+  states one, so neither uses the three steps. They are kept because the
+  song-file format offers them (a section's `hand` is optional), not because
+  a song in the app needs them today. (Handoff 15's two-pane picker is gone;
+  the steps column's three cards a part replaced it.)
   **Progress per step lives under `stepKey`**: the lesson id for both hands,
   `id#R` / `id#L` for one. Both-hands keeps the bare id because that is what
   every part score was saved under before, so old progress *is* the BOTH
@@ -808,7 +845,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   renderer under the same transport and scorer —
   invariant 4 still holds, and `SheetStaff` is a renderer plus a pitch→staff
   mapping like the other two. It is **horizontal only** (notation has no
-  vertical form, so the `↓` control is disabled, not hidden) and **piano
+  vertical form, so the direction pair is not drawn there: the colour
+  toggle has its slot) and **piano
   only**: a treble staff read by pitch with a keyboard under it says nothing
   about a drum pad, and no percussion staff was ever drawn. Six of the seven
   built-ins are pads, so for most of the library the `VIEW` chip is simply
@@ -1932,7 +1970,12 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   had been one. First Chords played clean through a window covered for four
   of its eight repeats was 64 perfect, 24 wrong and 24 missed, a run of 57%;
   it is 88 perfect, and the same gap with nobody playing is still 44 misses.
-  This half is ours, not the audit's: its review found the second charge. A count that starts
+  This half is ours, not the audit's: its review found the second charge.
+  **A loop region's strike brings its repeat too**: the first version gave
+  it to a finite run only, on the reading that a region spawns what is in
+  view and no more, and a region drilled with the window covered charged
+  every note played in time as wrong (46 wrong, where none was).
+  A count that starts
   again with each run is what all of it stands on (`park()` resets it);
   without that a second run has no notes and finishes clean.
   `tests/trainer.test.ts` drives `useTrainer` itself across such a gap, with
@@ -2041,7 +2084,8 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   — and only the first is playing. An automatic pick is never written back, so
   a remembered device that is unplugged today still wins when it returns.
   While nothing is open, `autoConnect` rescans quietly every 3s, which is what
-  catches a controller plugged in after launch; it stops once a port is open.
+  catches a controller plugged in after launch. With a port open it goes on
+  scanning for one thing only: whether the device is still there (below).
   **The listener is up before Rust is asked to send** (`useNativeEvent`, in
   `composables/tauri.ts`, the one place the frontend reaches Tauri). `connect`
   opened the port and then began to listen, so what a controller sent in
@@ -2085,17 +2129,47 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   `gone`. **While a device is gone it is the only one opened by itself**
   (`portToOpen`'s third argument): another device plugged in meanwhile is
   not taken in its place, wherever the gone one was picked from. Picking a
-  device, or Disconnect, ends the wait. **No scan during a run**: it asks the
-  OS for its ports on the main thread, which carries the notes in too, so a
-  run is left alone — it keeps going on the computer keyboard (the second
-  half of the user's yes) and the first scan after it notices; a key held on
-  the device stays lit until then. **The chip keeps the name with its light
+  device, or Disconnect, ends the wait. **No scan during a run with a device
+  open**: it asks the OS for its ports on the main thread, which carries the
+  notes in too, so a run is left alone — it keeps going on the computer
+  keyboard (the second half of the user's yes) and the first scan after it
+  notices; a key held on the device stays lit until then. With nothing open
+  there are no notes to delay, and the scan goes on through a run: a device
+  plugged back in mid-run is reopened then. **The chip keeps the name with its light
   off**, and its menu says the device was unplugged and will reconnect by
   itself, where it said "No devices found"; there is no Disconnect row, there
   being nothing connected. That was the handoff's own first suggestion, not a
   drawing (its question 1), and it wants drawing; whether the trainer says
   anything when the device goes mid-run (question 2) was not answered, so it
-  says nothing. The monitor logs `device gone` and `device back` notices.
+  says nothing. The monitor logs `device gone` and `device back` notices,
+  under the device's own dot: `useMidi` says which port a notice is about,
+  and these two wore the DAW port's green ring.
+  **The bridge does one thing at a time** (`inTurn`, `useMidi`). A scan, a
+  pick, a Disconnect and the app's own reopening each ask Rust for several
+  things in turn and set what the chip says in between, and nothing kept
+  them apart — with the scan running every three seconds, each of the
+  others could land in the middle of it. Shown with Rust faked as the queue
+  it is (`tests/midi-races.test.ts`): a device picked while the scan that
+  found the old one gone was in flight was opened and then closed by that
+  scan's own close, the chip saying connected over a port Rust did not
+  hold; Disconnect in the same moment left the chip waiting for a device
+  nobody was waiting for; a pick made while a device was being reopened
+  left Rust on one device and the chip on the other. Each waits its turn
+  now. **A pick is opened by the name it was picked under** — by its turn
+  the list may have changed, and the same place in it is another device —
+  and **the app's own reopening gives way to it** (`connect(i, true)`: only
+  if nothing is open by its turn). None of it was seen on hardware; the
+  windows are a few milliseconds wide and open once every three seconds.
+  **A clock a connection** (`midiClocks`, forgotten when the device
+  changes). midir promises its timestamps count from one moment only while
+  a connection lives. Core MIDI's are the machine's own clock, the same for
+  every port, so on the Mac one `HostClock` for the sitting was right by
+  luck; Windows and ALSA start again each time a port is opened, and the
+  clock trusts the smallest gap of its last 64 messages — after a reopen,
+  every strike was placed where the old connection's count put it, minutes
+  in the past, until 64 messages had gone by. The reopening being automatic
+  (16d) is what made that reachable without touching the menu. The DAW port
+  is a connection of its own and keeps its own clock.
 - **The controller is a transport button: the four-corner gesture.** Hold
   the **two lowest and two highest keys**, or the **four corner pads**, and a
   run that is going stops (holding its frame, as `stop` does) while one that
@@ -2387,7 +2461,13 @@ sees no change wrote nothing — the choice was gone at the next launch.
 (`hold`, `answer`) and logs every write: one test a store that nothing is
 written in the gap, and that what was done in it is there afterwards. **A new
 store, or a new mutation on one, has to say what it does in that gap**, and
-gets a line in those tests.
+gets a line in those tests. Two had been missed, and are held by
+`tests/stores-saved.test.ts` now: a clip deleted in the gap took its runs
+out of memory and wrote that at once, and the saved history then came back
+over it (`history.forget` waits, and is applied to what was saved); and a
+setting moved and moved back in the gap was told from one never touched by
+comparing it with its default, so the choice to go back to the default was
+lost to the saved value (`settings` keeps which fields were touched).
 
 **Everything read back from the store is checked, not only the lessons.** The
 store is a file: an older build wrote it and nothing stops it being edited.
@@ -2431,7 +2511,8 @@ Reduced motion is one global `* { animation: none
 **A segment says whether it is the one chosen**: every button of a segmented
 control carries `aria-pressed`, and a menu's either-or rows are
 `menuitemradio` with `aria-checked`. Only the `on` class said it before, which
-is a colour. **The run summary takes focus too** (handoff 16g, the user's yes
+is a colour. (Three had been missed and say it now: the import dialog's
+`Pads | Piano`, the device menu's rows, and the monitor's toggle.) **The run summary takes focus too** (handoff 16g, the user's yes
 of 23 Dec 2026), on **the button that does what Space did there before
 anything had focus**: `RUN AGAIN`, both in the sheet over a plain lesson's lane
 and in the results column beside a song's steps. A focused button takes Space
@@ -2518,6 +2599,56 @@ stated — a strike made to wait on a resume. The flag went back in; then the
 second reader tried both against a real audio context, and the audit's
 version is the only one that brings suspended audio back (its entry is with
 the keys', above). A finding is a question until it has been tried.
+
+### The review of `main` after PRs 6 to 9, 24 December 2026
+
+The four were each reviewed alone and then merged within a day; the user
+asked for the review of them **together**, on `main` at `36d4c4e`. Ten areas
+were laid out. Six were read by reviewers, each in its own copy of the tree
+(the merge seams, the run loop, saved data, the screens' wiring, the two
+bridges, and the app driven in a browser); components, leftovers and the
+docs were read after them, in turn. **The notation renderers were checked
+where the merges met and by drawing them, not read line by line**, and the
+printed-page layout was left to the work then going on in it. Every finding
+was tried again before anything was changed, and every fix has a test that
+fails with the fix taken out, where a test can see it at all.
+
+**What it found is in the entries it changed**, each marked by what was
+shown: the results column's tally bar and hairline, `AUTO` on a built-in's
+key, the results' tempo, LISTEN after a covered window, a loop region's
+strikes in one, a clip deleted and a setting moved back before the store
+answers, the MIDI bridge doing one thing at a time, a clock a connection,
+the notices' dot, and the overlays kept on their stage. Most of them sit
+where two of the four met: the steps screen (7) beside the VIEW menu (6),
+the device's own reopening (8) under the bridges' one listener (9), a
+deleted clip (8) in the stores' gap (9).
+
+**Tests that could not fail.** `link-sync.test.ts` pins the arithmetic of
+following a session on its own copy of the decision, so it passes whatever
+the trainer's follower does; `tests/trainer-link.test.ts` drives the real
+one. Nothing made the Link toggle say `alone` in a test: the timer could be
+taken out with every test passing (`tests/link-alone.test.ts`). Of 111
+small changes made to the code of the four PRs, 30 went unnoticed by the
+tests; 17 are noticed now. **Left, and why**: eight rules of the printed
+page's layout (`page-layout.ts`; handed to the work on its spacing); what
+`park()` clears on the strip and the gate on a miss's flash, which only a
+canvas shows; `App.vue`'s wiring of a delete to the history and the chords,
+since no test mounts the app; three that change nothing a player could
+meet; and one in code since taken out.
+
+**Asked of the user, not decided here.** A run that clears a plain lesson
+never shows its summary: clearing moves the library on, the lesson change
+parks the run, and only the toast is left — older than these four PRs, and
+found by three reviewers apart. A song card's tempo field sets all nineteen
+steps to one tempo, over the song file's own ladder from 80 to 198, by the
+rule written when songs were lessons combined by hand. And whether the
+monitor should give way when the results and the steps are both up at the
+window's floor, where the stage is 102px.
+
+**How a review of this size is run here**: reviewers in parallel use a
+whole usage window in minutes and return nothing if cut off. What worked
+was a reviewer an area, each writing its notes to a file as it went, a few
+at a time; then one reader, in turn, trying each finding and fixing it.
 
 ### The intermittent input delay: closed
 

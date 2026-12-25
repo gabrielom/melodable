@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { reactive, ref, watch } from "vue";
+import { reactive, ref, watch, type Ref } from "vue";
 import type { Theme } from "@/engine/theme";
 import { clampLatency } from "@/engine/calibration";
 import { authoredKey } from "@/engine/lesson-edit";
@@ -251,15 +251,23 @@ export const useSettings = defineStore("settings", () => {
     midiDevice,
   };
   const state = reactive(fields);
-  const defaults = { ...state };
+
+  // What the player changed before the store answered, by name, noted as it
+  // happens. It used to be worked out afterwards, as whatever no longer held
+  // its starting value — so a setting moved and moved back, which is the
+  // player saying they want the value it starts with, was taken for one
+  // nobody had touched, and the saved value replaced it.
+  const touched = new Set<keyof typeof fields>();
+  const stopNoting = (Object.keys(fields) as (keyof typeof fields)[]).map((key) =>
+    watch(fields[key] as Ref<unknown>, () => touched.add(key), { flush: "sync" }),
+  );
 
   // Hydrate from the Tauri store (no-op / undefined in the browser). A
   // setting changed before the store answered is the player's newer word:
   // it is put back over what was saved, and saved with it.
   void persistGet<SettingsSnapshot>("settings").then((saved) => {
-    const early = Object.entries(state).filter(
-      ([key, value]) => defaults[key as keyof typeof defaults] !== value,
-    );
+    for (const stop of stopNoting) stop();
+    const early = [...touched].map((key) => [key, state[key]] as const);
     if (saved) {
       if (saved.theme === "dark" || saved.theme === "light") theme.value = saved.theme;
       // A store written before the split has one level; seed all three from
