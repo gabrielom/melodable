@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  LINE_END_BARLINE_W,
   LINE_GAP_MAX,
   LINE_GAP_MIN,
   MAX_BARS_PER_LINE,
@@ -11,6 +12,7 @@ import {
   PAGE_W,
   PRINT_EMPTY_BAR,
   PRINT_SPACE,
+  PRINT_TIE_AIR,
   type LineSet,
   type PrintBarline,
   type PrintColumn,
@@ -367,6 +369,44 @@ describe("a bar, as printed", () => {
     expect(early.x[0]).toBeCloseTo(0.9 + 30 + 0.34 * PRINT_SPACE, 9);
   });
 
+  it("keeps two notes a tie joins a tie's room apart, however tight", () => {
+    // Two quavers, the first held on to the second, its tie leaving the head's edge.
+    const tied: PrintColumn[] = [{ ...plain(0), tie: HEAD }, plain(0.5), plain(1)];
+    const tight = printedBar(tied, 4, 0.5, 0, BARLINE);
+    // Head to head, 0.85 of a space of air: what the sheet's closest two notes have.
+    expect(tight.x[1] - tight.x[0]).toBeCloseTo(HEAD + HEAD + 0.85 * PRINT_SPACE, 9);
+    expect(tight.x[1] - tight.x[0]).toBeGreaterThanOrEqual(2 * PRINT_SPACE);
+    // The pair after it has no tie, and closes to its ink as ever.
+    expect(tight.x[2] - tight.x[1]).toBeCloseTo(HEAD + HEAD + 0.35 * PRINT_SPACE, 9);
+    // Where the notes' own room is more than that already, the tie asks nothing.
+    const loose = printedBar(tied, 4, 0.5, 2, BARLINE);
+    expect(loose.x).toEqual(printedBar([plain(0), plain(0.5), plain(1)], 4, 0.5, 2, BARLINE).x);
+  });
+
+  it("measures a tie's room from where the tie starts, not from the column's furthest ink", () => {
+    // A flag reaches 26 right of the beat, high on its stem; the tie leaves
+    // the head, 9.9 from it, and is held on to a head with a sharp before it.
+    const flagged: PrintColumn = { at: 0, head: HEAD, accidental: 0, right: 26, tie: HEAD };
+    const far = printedBar([flagged, plain(0.5)], 4, 0.5, 0, BARLINE);
+    // The flag's own ink is the wider claim here, and the tie fits inside it.
+    expect(far.x[1] - far.x[0]).toBeCloseTo(26 + HEAD + 0.35 * PRINT_SPACE, 9);
+    // After its dots a tie starts further out, and the room is counted from there.
+    const dotted: PrintColumn = { at: 0, head: HEAD, accidental: 0, right: 22, tie: 22 };
+    const after = printedBar([dotted, plain(1.5)], 4, 0.5, 0, BARLINE);
+    expect(after.x[1] - after.x[0]).toBeCloseTo(22 + HEAD + PRINT_TIE_AIR * PRINT_SPACE, 9);
+    // It runs to the head, whatever accidental another note of that chord carries.
+    const sharp: PrintColumn = { at: 0.5, head: HEAD, accidental: 30, right: HEAD };
+    const to = printedBar([{ ...plain(0), tie: HEAD }, sharp], 4, 0.5, 0, BARLINE);
+    expect(to.x[1] - to.x[0]).toBeCloseTo(HEAD + 30 + 0.35 * PRINT_SPACE, 9);
+  });
+
+  it("asks nothing of a bar for a tie that leaves it", () => {
+    // The last note tied into the next bar: the barline's own clearances are
+    // more than a tie needs, and they are the next bar's to keep.
+    const out: PrintColumn[] = [plain(0), { ...plain(3.5), tie: HEAD }];
+    expect(printedBar(out, 4, 0.5, 0, BARLINE)).toEqual(printedBar([plain(0), plain(3.5)], 4, 0.5, 0, BARLINE));
+  });
+
   it("sorts a score's columns into its bars, each counted from the bar's first beat", () => {
     const col = (beat: number) => ({ beat, head: HEAD, accidental: 0, right: HEAD });
     const bars = barColumns([col(0), col(0.5), col(4), col(7.5)], 4, 2);
@@ -374,6 +414,10 @@ describe("a bar, as printed", () => {
       [0, 0.5],
       [0, 3.5],
     ]);
+    // Where a tie leaves a column for the next is the engraver's to say, and is passed on.
+    const tied = barColumns([{ ...col(0), tie: 9.9 }, col(0.5)], 4, 1)[0];
+    expect(tied[0].tie).toBe(9.9);
+    expect("tie" in tied[1]).toBe(false);
     // A bar with nothing drawn in it is still a bar, and nothing falls off the end.
     expect(barColumns([col(8)], 4, 3).map((b) => b.length)).toEqual([0, 0, 1]);
     expect(barColumns([col(12)], 4, 3)[2][0].at).toBe(4);
@@ -461,6 +505,27 @@ describe("a line, as printed", () => {
       barline: BARLINE,
     });
     expect(one.barX[2] - one.barX[0]).toBeCloseTo(2 * 4 * 68, 4);
+  });
+
+  it("still fills the page where ties hold some of its notes apart", () => {
+    // Every other quaver held on to the next: more of the line is ink, and
+    // the stretch that fills it is found all the same.
+    const held = quavers.map((c, i) => (i % 2 === 0 ? { ...c, tie: HEAD } : c));
+    const [tight] = setPrintedLines({
+      lines: [{ firstBar: 0, bars: 4, header: 181, metre: true, beatPx: 62, ragged: false }],
+      beatsPerBar: 4,
+      pace: 0.5,
+      columns: () => held,
+      barline: BARLINE,
+      contentW: 1280,
+    });
+    expect(tight.stretch).toBeGreaterThan(0);
+    expect(tight.stretch).toBeLessThan(1);
+    expect(tight.barX[4]).toBeCloseTo(1280 - LINE_END_BARLINE_W / 2, 6);
+    // Each tied pair has its tie's room; the pairs between give the line its fit.
+    const gaps = tight.knots.slice(1, 8).map((k, i) => k.x - tight.knots[i].x);
+    for (const g of [gaps[0], gaps[2], gaps[4], gaps[6]]) expect(g).toBeCloseTo(2 * HEAD + 0.85 * PRINT_SPACE, 9);
+    for (const g of [gaps[1], gaps[3], gaps[5]]) expect(g).toBeLessThan(2 * PRINT_SPACE);
   });
 
   it("clears an end repeat's dots on the last line only, and still fills a full one", () => {

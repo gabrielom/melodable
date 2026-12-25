@@ -49,6 +49,7 @@ import {
   sheetPxPerBeat,
   smallestGap,
   staffStep,
+  tieSpan,
 } from "@/engine/notation";
 import { noteName } from "@/engine/pitch";
 
@@ -1206,6 +1207,51 @@ describe("degreeRowFit", () => {
   it("stops at the least readable setting and lets the row collide", () => {
     // Six digits on each quaver do not fit at any size worth reading.
     expect(fit([at(0, 6, 2), at(0.5, 6, 2)])).toEqual(least);
+  });
+});
+
+/**
+ * A tie in the air between two heads, the staff's own clearance of 3 either
+ * side. Left out, a note held on reads as a note struck again.
+ */
+describe("a tie's span", () => {
+  const GAP = 3;
+
+  it("stands its clearance from both heads where there is room", () => {
+    // Heads 14.25 apart, edge to edge: the scrolling staff's closest two.
+    expect(tieSpan(9.9, 24.15, GAP)).toEqual({ x0: 12.9, w: 24.15 - GAP - 12.9 });
+    // And exactly three gaps of air is still room.
+    expect(tieSpan(10, 19, GAP)).toEqual({ x0: 13, w: 3 });
+  });
+
+  it("gives up its clearances before its length where there is less", () => {
+    // A printed line's rooms shrunk to their ink leave 5.95 between two heads.
+    const tight = tieSpan(10, 15.95, GAP)!;
+    expect(tight.w).toBe(GAP);
+    // Centred in the air it has, so as clear of one head as of the other.
+    expect(tight.x0 - 10).toBeCloseTo(15.95 - (tight.x0 + tight.w), 9);
+    expect(tight.x0).toBeGreaterThan(10);
+    // No jump where the room runs out: a hair under three gaps is a hair off.
+    const near = tieSpan(10, 19 - 1e-6, GAP)!;
+    expect(near.x0).toBeCloseTo(13, 5);
+    expect(near.w).toBeCloseTo(3, 5);
+  });
+
+  it("is as long as the air where even its least length does not fit", () => {
+    expect(tieSpan(10, 12, GAP)).toEqual({ x0: 10, w: 2 });
+  });
+
+  it("is never left out while the heads leave any air at all", () => {
+    for (let air = 0.25; air <= 12; air += 0.25) {
+      const span = tieSpan(10, 10 + air, GAP);
+      expect(span).not.toBeNull();
+      // Inside the air, never over a head.
+      expect(span!.x0).toBeGreaterThanOrEqual(10);
+      expect(span!.x0 + span!.w).toBeLessThanOrEqual(10 + air + 1e-9);
+    }
+    // Heads that touch or overlap leave nowhere to draw one.
+    expect(tieSpan(10, 10, GAP)).toBeNull();
+    expect(tieSpan(10, 8, GAP)).toBeNull();
   });
 });
 

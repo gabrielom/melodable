@@ -327,6 +327,31 @@ export function beatsOf(e: Engraved): number {
   return FIGURE_BEATS[e.figure] * (e.dotted ? 1.5 : 1);
 }
 
+/**
+ * Where a tie starts and how long it is, in the air between the head it
+ * leaves (`from`, that head's far edge, or its dots') and the head it is held
+ * on to (`to`, the near edge). With room it stands `gap` clear of both, as
+ * it always has.
+ *
+ * **A tie is never left out for want of room.** It used to be, under three
+ * gaps of air: a note held on then read as a note struck again, which is a
+ * different rhythm. The scrolling staff and a page spaced by time never set
+ * two tied notes that close; a line set as printed does, where its rooms have
+ * shrunk to their ink, and a line closed up to its pane closes further. So
+ * the clearances give way first, the tie keeping its least length, `gap`,
+ * between the two; and with less air than that it is as long as the air.
+ * Null only where the heads leave none.
+ */
+export function tieSpan(from: number, to: number, gap: number): { x0: number; w: number } | null {
+  const x0 = from + gap;
+  const w = to - gap - x0;
+  if (w >= gap) return { x0, w };
+  const air = to - from;
+  if (air <= 0) return null;
+  const length = Math.min(gap, air);
+  return { x0: from + (air - length) / 2, w: length };
+}
+
 // ------------------------------------------------------------------- pitch
 
 /** The white key each pitch class is, or is the sharp of: C C♯ D D♯ E F F♯ G G♯ A A♯ B. */

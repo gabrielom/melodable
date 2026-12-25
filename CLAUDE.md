@@ -258,9 +258,15 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   and **not** written smaller, which was tried in review: the size jumps
   (1.00 to 0.60 at one width) and some lines still overran. That Mambo line
   closes up by under a tenth, which the air between two columns' ink
-  (`PRINT_INK_AIR`) still covers; on the narrowest panes the review's sweep
-  found lines further over, where ink may touch, and nothing yet says what
-  then. **The repeat sign's dots are ink
+  (`PRINT_INK_AIR`) still covers. **Checked again after it was built, by a
+  reader set to break it**: every piano step of both songs at 123 pane
+  widths from 280px to 1500 and three heights, 546,723 lines of which 4,175
+  are closed up, and none ends past its pane; the least share anywhere is
+  0.87 (the complete performance song's bars 253-254 in a 400px pane). A
+  pane under 280px is only reached with the results, the steps and the
+  monitor all up, where it is the window less 960 (90px at the floor): there
+  the share falls to nothing, by time is as crushed, and neither spacing can
+  write a bar. What that pane should show is undrawn. **The repeat sign's dots are ink
   before the closing barline**, which a page never has: `setPrintedLines`
   takes `endInk` (the engraver's `pageRepeatInk`) for the last line's last
   bar, so the last note keeps clear of them, and a page passes none.
@@ -899,7 +905,27 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   times; never under 0.6 of a space. **And never less than the ink**: a
   column's ink to its right, the next one's head or accidental, and 0.35 of
   a space between, so a dot, a flag, an accidental or a head stepped aside
-  always has its room. A barline keeps the scrolling staff's clearances from
+  always has its room. **A tie is ink as well** (`PrintColumn.tie`,
+  `PRINT_TIE_AIR`): two neighbouring columns a tie joins keep 0.85 of a space
+  between where the tie leaves the one (its head's far edge, or its dots',
+  which the engraver says in `pageColumns`) and the head it is held on to —
+  the air the scrolling sheet's closest two notes leave one, so a tie on a
+  tight printed line is the tie that sheet draws. No stretch closes it, as
+  none closes ink. Without it the two heads closed to 0.35 of a space and
+  the tie was **left out**: a note held on read as a note struck again. The
+  reader set to break the step's close-up found it, on the step written out
+  (the performance El Día's Section C lost two of its five ties in a 1100px
+  pane, a window about 1450 wide, on a line that was not closed up; the
+  complete song three of 59 at 46 of 123 widths); a page is wider and lost
+  none, but drew ties down to a third of a space, and the rule is the
+  page's too. So **the run's printed pages moved where a tied pair stood
+  closer than that** (the performance song's Section C and its Intro,
+  drawn before and after: the same lines, the tied pairs a few units
+  further apart; every by-time screen and every page with no such pair is
+  identical). A tie that passes over a column on its way, or crosses a
+  barline, has all the room it needs and asks for none. **Not counted, and
+  it shows**: a ledger line is wider than its head, so on a tight printed
+  line the ledgers of two neighbours can run together into one. A barline keeps the scrolling staff's clearances from
   the note after it (`leadOf`'s), and stands 0.6 of the bar's last note's
   room after that note, at least 0.45 of a space clear of its ink; a bar with nothing but its whole
   rest is at least five spaces. A bar with nothing on its first beat still
@@ -1678,7 +1704,16 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   Before this a note held over a barline was the nearest single figure, which
   is a different rhythm, and the bar it started in did not add up.
   A tie runs from each head to the same note's next figure, curving away from
-  the stem, or away from the other voice when there are two. The tied figure
+  the stem, or away from the other voice when there are two. **It is never
+  left out for want of room** (`tieSpan`, `engine/notation.ts`): it stood
+  3px clear of both heads and was dropped under 9px of air between them,
+  which the scrolling staff and a page spaced by time never come to and a
+  line set as printed, or closed up to its pane, does. Its clearances give
+  way first, the tie keeping 3px of length between them, and with less air
+  than that it is as long as the air; only heads that touch have none.
+  Every tie that was drawn before is drawn exactly as it was (308 screens
+  redrawn, identical). Under a third of a space it is a speck, which is why
+  a printed line also gives a tie room (the `AS PRINTED` entry). The tied figure
   is `struck: false`: drawn, and inked from the note it continues, but not a
   target, not in the degree row, and silent about its accidental.
   A length no chain of figures can spell — a triplet's third of a beat —

@@ -364,6 +364,20 @@ export const PRINT_MIN_ROOM = 0.6;
 /** The least air between one column's ink and the next's, in staff spaces. */
 export const PRINT_INK_AIR = 0.35;
 
+/**
+ * The least air between two neighbouring columns a tie joins, in staff
+ * spaces, from where the tie leaves the one to the head it is held on to: a
+ * tie is ink, and needs its clearance either side and some length between.
+ * It is the air the scrolling sheet's closest two notes leave one — two
+ * spaces from head to head, less the heads, 0.84 — so a tie on a tight
+ * printed line is the tie that sheet draws. With `PRINT_INK_AIR` alone the
+ * two heads stood 0.35 of a space apart and the tie between them was left
+ * out (the staff draws one in whatever air there is now, `tieSpan`, but
+ * under a third of a space it is a speck): a note held on read as a note
+ * struck again.
+ */
+export const PRINT_TIE_AIR = 0.85;
+
 /** The least air between a bar's last ink and its closing barline, in staff spaces. */
 export const PRINT_BARLINE_AIR = 0.45;
 
@@ -387,6 +401,11 @@ export interface PrintColumn {
   accidental: number;
   /** Right of the beat: a head on the far side of its stem, a dot, a flag. */
   right: number;
+  /**
+   * Where a tie to the very next column starts, right of the beat: the far
+   * edge of its head, or of its dots. Absent with no such tie.
+   */
+  tie?: number;
 }
 
 /** What only the renderer can say about a barline and a plain note (page units). */
@@ -407,14 +426,16 @@ export interface PrintBarline {
  * for the page and for a step written out to learn alike.
  */
 export function barColumns(
-  columns: readonly { beat: number; head: number; accidental: number; right: number }[],
+  columns: readonly { beat: number; head: number; accidental: number; right: number; tie?: number }[],
   beatsPerBar: number,
   bars: number,
 ): PrintColumn[][] {
   const out: PrintColumn[][] = Array.from({ length: Math.max(1, bars) }, () => []);
   for (const c of columns) {
     const bar = Math.max(0, Math.min(out.length - 1, Math.floor(c.beat / beatsPerBar + EPS)));
-    out[bar].push({ at: c.beat - bar * beatsPerBar, head: c.head, accidental: c.accidental, right: c.right });
+    const col: PrintColumn = { at: c.beat - bar * beatsPerBar, head: c.head, accidental: c.accidental, right: c.right };
+    if (c.tie !== undefined) col.tie = c.tie;
+    out[bar].push(col);
   }
   return out;
 }
@@ -478,8 +499,10 @@ export function printedBar(
     const a = all[i - 1];
     const b = all[i];
     const ink = a.right + Math.max(b.head, b.accidental) + PRINT_INK_AIR * PRINT_SPACE;
+    // A tie from the one to the other is ink as well, and no stretch closes it.
+    const tied = a.tie === undefined ? 0 : a.tie + b.head + PRINT_TIE_AIR * PRINT_SPACE;
     at.push(b.at);
-    x.push(x[i - 1] + Math.max(room(b.at - a.at), ink));
+    x.push(x[i - 1] + Math.max(room(b.at - a.at), ink, tied));
   }
   const last = all[all.length - 1];
   const close = Math.max(

@@ -308,6 +308,22 @@ describe("a step set as printed", () => {
     }
   });
 
+  it("closes a short step up to its own centred width, not the pane's", () => {
+    // One bar of sixteenths, a sharp before each, in a pane wide enough that
+    // the step is held at its widest spacing and stands in the middle. Its
+    // ink alone is wider than that; the room either side is not its room.
+    const sharp = (at: number): PrintColumn => ({ at, head: HEAD, accidental: 40, right: HEAD });
+    const crowded = Array.from({ length: 16 }, (_, i) => sharp(i / 4));
+    const lines = learnLines({ ...base, bars: 1, contentW: 2000 });
+    expect(lines[0].indent).toBeGreaterThan(100);
+    const own = 2000 - 2 * lines[0].indent;
+    const o = { ...print, pace: 0.25, columns: () => crowded };
+    expect(setPrintedLines({ ...o, lines, contentW: own })[0].barX[1]).toBeGreaterThan(own);
+    const [set] = learnPrintedLines({ ...o, lines, contentW: 2000 });
+    expect(set.barX[1]).toBeCloseTo(own - LINE_END_BARLINE_W / 2, 9);
+    expect(set.barX[1]).toBeCloseTo(closeByTime(lines[0]), 6);
+  });
+
   it("leaves a line that fits exactly as the page sets it", () => {
     const lines = learnLines({ ...base, bars: 10, contentW: 1100 });
     expect(learnPrintedLines({ ...print, lines, contentW: 1100 })).toEqual(
