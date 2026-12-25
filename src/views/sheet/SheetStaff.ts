@@ -590,10 +590,10 @@ export class SheetStaff implements LaneRenderer {
    * notation, and time on it is the playhead's alone.
    *
    * `f` is the page's frame: its score is the lesson's own pattern, its
-   * passes are the run's, and its instances say how each note is inked. The
-   * music of the bar either side is drawn too and clipped away, so a tie
-   * leaving the line runs off its end and one arriving runs in from the
-   * clefs, as a printed part breaks them.
+   * passes are the run's, and its instances say how each note is inked. A
+   * tie leaving the line runs off its end and one arriving runs in from the
+   * clefs, as a printed part breaks them; nothing else of the bars either
+   * side is drawn (`music`).
    */
   paintPageLine(ctx: CanvasRenderingContext2D, f: LaneFrame, line: PageLine): void {
     const saved = this.ctx;
@@ -666,7 +666,11 @@ export class SheetStaff implements LaneRenderer {
           xOfBeat,
           sys,
           line.beatPx,
-          printed ? (b) => this.printedBarMiddle(printed, b, f.beatsPerBar, xOfBeat) : undefined,
+          {
+            start: line.start,
+            end: line.end,
+            barMiddle: printed ? (b) => this.printedBarMiddle(printed, b, f.beatsPerBar, xOfBeat) : undefined,
+          },
         );
         ctx.restore();
       }
@@ -1463,7 +1467,7 @@ export class SheetStaff implements LaneRenderer {
     xOfBeat: (b: number) => number,
     sys: System,
     beatPx: number,
-    barMiddle?: (barBeat: number) => number,
+    line?: { start: number; end: number; barMiddle?: (barBeat: number) => number },
   ): void {
     const loop = score.loopBeats;
     if (loop <= 0) return;
@@ -1477,6 +1481,11 @@ export class SheetStaff implements LaneRenderer {
     // on screen is inside this and gets drawn whole. The canvas clips the rest.
     const from = f.absBeat - this.window.behind - f.beatsPerBar;
     const to = f.absBeat + this.window.ahead + f.beatsPerBar;
+    // A page's line is not a window, though: it breaks at a barline, and the
+    // bar before it stands on the line above. All it lends this one is its
+    // ties; drawn and clipped like the rest, its last note left the edge of a
+    // head beside the signature.
+    const [lo, hi] = line ? [line.start - 1e-6, line.end - 1e-6] : [from, to];
     // Only the run's own passes. The count-in before it is not music yet, and
     // past the run's end there is nothing at all.
     const firstPass = Math.max(0, Math.floor(from / loop));
@@ -1502,11 +1511,16 @@ export class SheetStaff implements LaneRenderer {
         const beams = new Set<number>();
         for (const p of placed.values()) {
           if (p.chord.staff !== staff) continue;
+          const beat = origin + p.chord.beat;
+          if (beat < lo || beat > hi) {
+            p.chord.heads.forEach((_, i) => this.tieOn(score, p, i, origin, xOfBeat, size));
+            continue;
+          }
           this.chord(f, score, p, origin, xOfBeat, size, sys);
           if (p.chord.beam >= 0) beams.add(p.chord.beam);
         }
         for (const b of beams) this.beam(score, score.beams[b], placed, size, sys);
-        this.rests(f, score, staff, origin, from, to, xOfBeat, size, sys, barMiddle);
+        this.rests(f, score, staff, origin, lo, hi, xOfBeat, size, sys, line?.barMiddle);
       }
       if (insts && f.labelMode === "degree") {
         this.degreeRow(f, score, insts, origin, from, to, xOfBeat, hues, sys, beatPx);
@@ -1636,17 +1650,31 @@ export class SheetStaff implements LaneRenderer {
       const h = heads[i];
       const g = p.heads[i];
       if (h.dot !== null) this.dot(p, g.ink, sys.y(c.staff, h.dot));
-      if (h.tieTo >= 0) {
-        // To the same note's head in the chord it is tied on to. That chord is
-        // placed from the score and not from the frame: a tie that starts on
-        // screen is drawn whether or not its far end is.
-        const next = score.chords[h.tieTo];
-        const far = next.heads.find((x) => x.note === h.note);
-        if (!far) continue;
-        const farX = this.headX(next, far, xOfBeat(origin + next.beat), size);
-        this.tie(p, g, farX - this.halfWidth(next, size), h.tieUp);
-      }
+      this.tieOn(score, p, i, origin, xOfBeat, size);
     }
+  }
+
+  /**
+   * The tie from a chord's head `i` to the same note's head in the chord it
+   * is held on to, if it is tied. That chord is placed from the score and not
+   * from the frame: a tie that starts on screen is drawn whether or not its
+   * far end is.
+   */
+  private tieOn(
+    score: Score,
+    p: Placed,
+    i: number,
+    origin: number,
+    xOfBeat: (b: number) => number,
+    size: number,
+  ): void {
+    const h = p.chord.heads[i];
+    if (h.tieTo < 0) return;
+    const next = score.chords[h.tieTo];
+    const far = next.heads.find((x) => x.note === h.note);
+    if (!far) return;
+    const farX = this.headX(next, far, xOfBeat(origin + next.beat), size);
+    this.tie(p, p.heads[i], farX - this.halfWidth(next, size), h.tieUp);
   }
 
   /**
