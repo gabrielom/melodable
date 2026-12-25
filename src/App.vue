@@ -179,11 +179,11 @@ const cardCount = computed(() => {
 });
 
 function goHome() {
-  if (playing.value) stop();
   // Stopping holds the run's last frame on the lane; leaving ends that hold,
   // so re-opening a lesson shows what you are about to play rather than where
-  // you left off last sitting.
-  park();
+  // you left off last sitting. Left from the summary of a run that cleared its
+  // lesson, home has the next one chosen.
+  leave();
   onSteps.value = false;
   view.value = "home";
 }
@@ -312,6 +312,7 @@ const {
   release,
   padAtPoint,
   park,
+  leave,
   loopOn,
   region,
   runBars,
@@ -2302,6 +2303,7 @@ for (const { key, bus } of MIXER) {
       :wrong="runResult.wrong"
       :attempts="runResult.attempts"
       :step="runResult.step"
+      :cleared="runResult.cleared"
       :lanes="runResult.lanes"
       :pitch-names="pitchNames"
       :base-bpm="lesson.bpm"

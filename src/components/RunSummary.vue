@@ -77,6 +77,8 @@ const props = defineProps<{
    * keeps, being a lesson with a history of its own.
    */
   step?: StepReport | null;
+  /** The run cleared a plain lesson: leaving the summary moves on to the next. */
+  cleared?: boolean;
   /** The lesson's own tempo — the one a step has to be passed at. */
   baseBpm: number;
   /** Over the lane, or the column beside a song's steps. */
@@ -193,14 +195,16 @@ const heading = computed(() => {
 /**
  * The flag in the header. Inside a song, completing a section is the news, so
  * it outranks a new best — and says so in the amber the song's suggestion
- * wears, not in a rating's green.
+ * wears, not in a rating's green. Clearing a plain lesson is the same kind of
+ * news, and takes the same place and ink.
  */
-const flag = computed<{ text: string; song: boolean } | null>(() => {
+const flag = computed<{ text: string; done: boolean } | null>(() => {
   const s = song.value;
-  if (s?.partJustPassed) return { text: s.complete ? "SONG COMPLETE" : `${s.label} COMPLETE`, song: true };
+  if (s?.partJustPassed) return { text: s.complete ? "SONG COMPLETE" : `${s.label} COMPLETE`, done: true };
   // A hand passed is news too, but not a part complete: it says which.
-  if (s?.justPassed) return { text: `${HAND_NAME[s.hand]} PASSED`, song: true };
-  return isNewBest.value ? { text: "NEW BEST", song: false } : null;
+  if (s?.justPassed) return { text: `${HAND_NAME[s.hand]} PASSED`, done: true };
+  if (props.cleared) return { text: "LESSON CLEARED", done: true };
+  return isNewBest.value ? { text: "NEW BEST", done: false } : null;
 });
 
 /** This step, once the run is in. */
@@ -322,7 +326,7 @@ const chartLabel = computed(() =>
     <div ref="sheet" class="sheet">
       <div class="head">
         <span class="ttl">{{ title }}</span>
-        <span v-if="flag" class="flag" :class="{ song: flag.song }">{{ flag.text }}</span>
+        <span v-if="flag" class="flag" :class="{ done: flag.done }">{{ flag.text }}</span>
       </div>
 
       <div class="score-row">
@@ -408,7 +412,7 @@ const chartLabel = computed(() =>
     <div class="rbody">
       <div class="head">
         <span class="ttl">{{ title }}</span>
-        <span v-if="flag" class="flag" :class="{ song: flag.song }">{{ flag.text }}</span>
+        <span v-if="flag" class="flag" :class="{ done: flag.done }">{{ flag.text }}</span>
       </div>
 
       <div class="score-row">
@@ -544,7 +548,8 @@ const chartLabel = computed(() =>
   color: var(--txt3);
 }
 
-/* One slot, highest rank wins: a song flag, else NEW BEST. */
+/* One slot, highest rank wins: a section complete or a lesson cleared, else
+   NEW BEST. */
 .head { display: flex; align-items: baseline; gap: 10px; }
 .flag {
   margin-left: auto;
@@ -554,9 +559,10 @@ const chartLabel = computed(() =>
   letter-spacing: 1.1px;
   color: var(--flag-best);
 }
-/* Completing a section is news about the song, not a rating of the run, so
-   it wears the amber the song's suggestion does — never the green. */
-.flag.song { color: var(--led1); }
+/* Completing a section or clearing a lesson is news about where you are, not
+   a rating of the run, so it wears the amber of the card you are on — never
+   the green. */
+.flag.done { color: var(--led1); }
 
 .score-row { display: flex; align-items: flex-end; gap: 26px; }
 .score { display: inline-flex; align-items: baseline; gap: 5px; }

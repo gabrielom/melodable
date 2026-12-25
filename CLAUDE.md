@@ -77,10 +77,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   sheet-only.
 - **A lesson is a finite run, not an endless loop.** The pattern plays
   `lesson.repeats` times (built-ins are 16 bars, 39-55s) and then ends; the run
-  is scored as a whole, and clearing one clean run advances the library.
+  is scored as a whole, and one clean run clears it.
   `lessonRepeats` derives a count for imported clips that don't state one.
   The overview strip spans the whole run, which is what makes its viewport
   rectangle a meaningful slice rather than the entire width.
+  **A cleared run shows its summary first, and leaving that is what moves the
+  library on** (the user's answer, 25 Dec 2026; `leave` in `useTrainer`,
+  `runResult.cleared`). The run's end used to select the next lesson itself,
+  and the lesson changing put the finished run away before it was drawn: the
+  best runs were the ones with no result screen, only a toast. The summary is
+  the same as any other run's, with `LESSON CLEARED` in the header's one slot
+  — ahead of `NEW BEST`, in the amber a song's completed section wears and
+  for the same reason. `RUN AGAIN` is not leaving: it plays the same lesson,
+  and what counts then is how *that* run ends. ✕, on the sheet or in the bar,
+  is leaving, and home has the next card chosen. The flag is **not drawn** in
+  Claude Design.
 - Lane identity is a **hue from the fourteen** (`hueOf`), indexed by the lane's position on screen — not by pad number or pitch, so a lane keeps its colour between lessons. Pads walk the list in order; piano starts on the cool end (blue, violet, bronze, teal) so a chord reads as separate voices. The **dimmed** value is derived, never authored: `mix(hue, field, 0.60)` in dark against `#0d0d0e`, `0.35` in light against `#cccccc`. That reproduces the design's own dimmed column for all fourteen in both themes, and `tests/theme.test.ts` pins it. A lane's strip, its lit mini-grid cell and its unplayed notes are all that same dim tint; full strength means the lane is sounding *now*. This supersedes the old 8-colour LED set, three of which doubled as rating colours.
 - `--led0..2` in `styles.css` are **not** lane identity — they are chrome accents (the device dot, the resume flag, the monitor's source dots) and are deliberately not mirrored in `theme.ts`. **One exception**: `--led1` is mirrored as `palette.accent`, because the loop region is edged in it on the overview's canvas and canvas cannot read a custom property. Keep the two in step like every other token.
 - Respect `prefers-reduced-motion`; keep controls keyboard-focusable.
@@ -368,9 +379,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   summary sheet outgrows the room under the bar at the window floor.
   Completing a section
   (`PART C COMPLETE`, or `SONG COMPLETE` for the last one, whichever that is)
-  outranks `NEW BEST` in the header. Inside a song
-  the library's own auto-advance is off, and outside one `advance` skips over
-  steps, which are reached only through their song.
+  outranks `NEW BEST` in the header. A step is passed and never *cleared*, so
+  leaving its results never moves the library on, and outside a song `advance`
+  skips over steps, which are reached only through their song.
   **Neither the section states nor the flags wear a rating colour**: green
   and red judge a *run*, and a complete section is not one. A passed card
   says `PASSED` in the quiet ink, the suggestion wears `--led1`'s ring, the

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import { effectScope, ref, type EffectScope } from "vue";
+import { effectScope, nextTick, ref, type EffectScope } from "vue";
 import { useTrainer } from "../src/composables/useTrainer";
 import { useLessons } from "../src/stores/lessons";
 import { useHistory } from "../src/stores/history";
@@ -21,7 +21,7 @@ describe("trainer lifecycle", () => {
     vi.unstubAllGlobals();
   });
 
-  async function start(song = false) {
+  async function start(song = false, name = "First Chords") {
     session = effectScope();
     let frame!: FrameRequestCallback;
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
@@ -31,32 +31,48 @@ describe("trainer lifecycle", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }), setTimeout: () => 1 });
     setActivePinia(createPinia());
     const lessons = useLessons();
-    const id = song ? BUILTIN_SONGS[0].course.lessonIds[0] : lessons.lessons.find((l) => l.name === "First Chords")!.id;
+    const id = song ? BUILTIN_SONGS[0].course.lessonIds[0] : lessons.lessons.find((l) => l.name === name)!.id;
     lessons.selectId(id);
     const lesson = lessons.current;
     let now = 0;
     const audio = new AudioEngine();
     vi.spyOn(audio, "now", "get").mockImplementation(() => now);
     const trainer = session.run(() => useTrainer(audio, ref(null)))!;
-    const secPerBeat = 60 / lesson.bpm;
     const loopBeats = lesson.bars * lesson.beatsPerBar;
+    /** One frame, with the audio clock reading `seconds`. */
+    const tick = (seconds: number) => {
+      now = seconds;
+      frame(seconds * 1000);
+    };
+    /** When a beat of a repeat is due, for a run started with the clock at 0. */
+    const due = (repeat: number, beat: number, bpm = lesson.bpm) =>
+      START_DELAY + ((lesson.beatsPerBar + repeat * loopBeats + beat) * 60) / bpm;
     return {
       trainer,
       id,
-      /** One frame, with the audio clock reading `seconds`. */
-      tick(seconds: number) {
-        now = seconds;
-        frame(seconds * 1000);
-      },
+      tick,
+      due,
       /** The audio clock goes on with no frame drawn: the window is covered. */
       pass(seconds: number) {
         now = seconds;
       },
-      /** When a beat of a repeat is due, for a run started with the clock at 0. */
-      due: (repeat: number, beat: number) =>
-        START_DELAY + (lesson.beatsPerBar + repeat * loopBeats + beat) * secPerBeat,
+      /** Play a run from 0 to its end, every note on its beat, at `bpm`. */
+      playClean(bpm = lesson.bpm) {
+        const at = (repeat: number, beat: number) => due(repeat, beat, bpm);
+        trainer.setBpm(bpm);
+        trainer.play();
+        for (const n of runNotes(trainer, at)) {
+          tick(n.at);
+          expect(trainer.strike(n.lane, n.at)).toBe("perfect");
+        }
+        tick(at(trainer.totalLoops.value, 1));
+        expect(trainer.runComplete.value).toBe(true);
+      },
     };
   }
+
+  /** A lesson with another after it on home, which a clean run moves on to. */
+  const clearable = () => start(false, "Four on the Floor");
 
   /** Every note of the run, in the order it is due. */
   function runNotes(trainer: ReturnType<typeof useTrainer>, due: (repeat: number, beat: number) => number) {
@@ -234,4 +250,81 @@ describe("trainer lifecycle", () => {
       expect(trainer.runResult.value?.wrong).toBe(0);
     },
   );
+
+  // The library used to move on at the run's end, and the lesson changing
+  // under the summary put the finished run away before it was ever drawn.
+  it("ends a run that clears its lesson on its summary, still on that lesson", async () => {
+    const { trainer, id, playClean } = await clearable();
+    playClean();
+    expect(trainer.runResult.value).toMatchObject({ cleared: true, accuracy: 1, step: null });
+    await nextTick();
+    expect(useLessons().current.id).toBe(id);
+    expect(trainer.runComplete.value).toBe(true);
+  });
+
+  it("moves the library on when that summary is left", async () => {
+    const { trainer, playClean } = await clearable();
+    const lessons = useLessons();
+    const next = lessons.lessons[lessons.currentIndex + 1];
+    playClean();
+    trainer.leave();
+    expect(lessons.current.id).toBe(next.id);
+    await nextTick();
+    expect(trainer.runResult.value).toBeNull();
+    expect(trainer.bpm.value).toBe(next.bpm);
+  });
+
+  it("stays on the lesson when it is run again after that and left part-way", async () => {
+    const { trainer, id, tick, due, playClean } = await clearable();
+    playClean();
+    const t = due(trainer.totalLoops.value, 1);
+    trainer.play();
+    tick(t + 10);
+    trainer.leave();
+    expect(trainer.playing.value).toBe(false);
+    expect(useLessons().current.id).toBe(id);
+  });
+
+  it.each(["nothing of it was played", "it was played clean, slower than the lesson"])(
+    "moves nothing on from a run that did not clear its lesson: %s",
+    async (how) => {
+      const { trainer, id, tick, playClean } = await clearable();
+      const clean = how.includes("clean");
+      if (clean) playClean(trainer.bpm.value - 1);
+      else {
+        trainer.play();
+        tick(110);
+      }
+      expect(trainer.runResult.value).toMatchObject({ cleared: false, accuracy: clean ? 1 : 0 });
+      trainer.leave();
+      expect(useLessons().current.id).toBe(id);
+    },
+  );
+
+  it("moves on past the steps of songs, to the next lesson on home or nowhere", async () => {
+    // First Chords is the last of the built-in lessons: the songs' steps
+    // follow it in the list, and an imported clip follows them.
+    const first = await start();
+    first.playClean();
+    first.trainer.leave();
+    expect(useLessons().current.id).toBe(first.id);
+    session.stop();
+
+    const { id, trainer, playClean } = await start();
+    const lessons = useLessons();
+    lessons.addLesson({ ...lessons.current, id: "import-1", name: "Mine", source: "midi-import" });
+    lessons.selectId(id);
+    playClean();
+    trainer.leave();
+    expect(lessons.current.id).toBe("import-1");
+  });
+
+  it("never clears a step of a song: a step is passed, and stays the one chosen", async () => {
+    const { trainer, id, playClean } = await start(true);
+    playClean();
+    expect(trainer.runResult.value?.cleared).toBe(false);
+    expect(trainer.runResult.value?.step?.justPassed).toBe(true);
+    trainer.leave();
+    expect(useLessons().current.id).toBe(id);
+  });
 });
