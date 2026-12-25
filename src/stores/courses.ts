@@ -87,7 +87,7 @@ export const useCourses = defineStore("courses", () => {
 
   /**
    * Rename a song or rewrite its description (edit mode; `applySongEdit`).
-   * Its tempo and key are its sections', so they are edited there, not here.
+   * Its key is its sections', so it is edited there, not here.
    * The song comes from the code, so the edit is kept apart, as a built-in
    * lesson's is.
    */

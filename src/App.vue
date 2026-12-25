@@ -148,10 +148,10 @@ function deleteLesson(lessonId: string) {
 }
 
 /**
- * A song's name and description are its own. Its tempo and key belong to its
- * sections — the trainer plays and grades each section by its own lesson — so
- * setting them on the song sets them on every section, which is what a song
- * being one piece means.
+ * A song's name and description are its own. Its key belongs to its sections —
+ * the trainer sets each one's staff by its own lesson — so setting it on the
+ * song sets it on every section. Its tempo is not edited at all: each section
+ * keeps the one its song file gives it.
  */
 function editSong(courseId: string, edit: LessonEdit) {
   const c = courses.courses.find((x) => x.id === courseId);
@@ -159,12 +159,7 @@ function editSong(courseId: string, edit: LessonEdit) {
   if (edit.name !== undefined || edit.hint !== undefined) {
     courses.editCourse(courseId, { name: edit.name, hint: edit.hint });
   }
-  if (edit.bpm !== undefined || edit.key !== undefined) {
-    const shared: LessonEdit = {};
-    if (edit.bpm !== undefined) shared.bpm = edit.bpm;
-    if (edit.key !== undefined) shared.key = edit.key;
-    lessons.editLessons(c.lessonIds, shared);
-  }
+  if (edit.key !== undefined) lessons.editLessons(c.lessonIds, { key: edit.key });
 }
 
 // Editing is a home-screen mode; leaving home ends it.

@@ -391,7 +391,7 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   parked pads lane beside the column (the learn view is piano only), and the
   learn view's smaller sizes on a narrow pane.
 - **Edit mode edits a card's name, description, tempo and key** (the user's
-  list), in place: the card turns into fields where its text sits, at its
+  list; a song's card has no tempo, below), in place: the card turns into fields where its text sits, at its
   size, so it keeps its shape. It is a `div` while editing, since a `button`
   cannot hold fields. **Every field commits when it is left, or on Enter** —
   not per keystroke, which would rebuild the trainer on every letter. The
@@ -429,12 +429,18 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   lesson. An overlay an older build saved with that "no key" in it is read
   the same way. An import has no code behind it, and `AUTO` is its notes'.
   **A song's name and description are its own** (`Course.name`, `.hint`), and
-  its card shows them — the full song's card otherwise. Its
-  **tempo and key are its sections'**: the trainer plays and grades each
-  section by its own lesson, so setting either on the song sets it on every
-  section, in one write to the store (`editLessons`), where it was a write a
-  section. Tempo is also what a pass is judged at, so lowering it makes a
-  section easier to complete; that is the player's call.
+  its card shows them — the full song's card otherwise. Its **key is its
+  sections'**: the trainer sets each section's staff by its own lesson, so
+  setting it on the song sets it on every section, in one write to the store
+  (`editLessons`), where it was a write a section.
+  **Its tempo is not edited** (the user's answer, 25 Dec 2026). The card had
+  a field, from when a song was lessons combined by hand, and it set all
+  nineteen steps to one number over a song file that climbs from 80 to 198.
+  Each step keeps its file's tempo, which is also what a pass is judged at;
+  the bar still plays a run at any tempo, and a slower one says what it would
+  have counted at. The field was the only way back from a tempo set with it,
+  so one an older build saved is dropped where the edits are read
+  (`editFor`, `stores/lessons.ts`), and none can be set on a section.
   **The key a lesson is read in**: the trainer's `KEY` chip override if one
   is set, else the key set in edit mode (`authoredKey`), else the one read off
   the notes. The chip stays a global reading preference; the edited key is a
@@ -838,8 +844,9 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   **A built-in song is kept like a built-in lesson**: its lessons and its
   song come from the code on every launch and are never written to the
   store. A name or description given to one in edit mode is kept apart
-  (`builtinSongEdits`, laid over it by `applySongEdit`); its sections' tempo
-  and key go through `builtinEdits` like any built-in lesson's.
+  (`builtinSongEdits`, laid over it by `applySongEdit`); its sections' key
+  goes through `builtinEdits` like any built-in lesson's, and their tempo is
+  the file's.
   **A step's id is its name, not its place** (`builtin-<file>-<section>`):
   history and passes are kept by lesson id, so a plan that is reordered or
   added to keeps each step's record with it, and two sections of one song

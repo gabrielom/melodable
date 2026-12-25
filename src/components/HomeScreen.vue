@@ -43,7 +43,7 @@ const emit = defineEmits<{
   /** A song's card: open the song, which puts its steps screen up. */
   (e: "open-song", courseId: string): void;
   (e: "edit-lesson", lessonId: string, edit: LessonEdit): void;
-  /** A song's name and description are its own; its tempo and key are its sections'. */
+  /** A song's name and description are its own; its key is its sections'. */
   (e: "edit-song", courseId: string, edit: LessonEdit): void;
   /** An imported clip, deleted with its run history and named chords (16a). */
   (e: "delete", lessonId: string): void;
@@ -254,7 +254,7 @@ const remove = (lessonId: string) => () => {
 
 /**
  * An edit, sent to the card's owner: a lesson edits itself; a song keeps its
- * own name and description, and its tempo and key are its sections'.
+ * own name and description, and its key is its sections'.
  */
 function edit(row: Row, change: LessonEdit): void {
   if (row.kind === "song" && row.course) emit("edit-song", row.course, change);
@@ -379,7 +379,9 @@ function onCard(row: Row): void {
               <i class="caret">{{ keyOpen === row.key ? "\u25b4" : "\u25be" }}</i>
             </button>
             <span v-else class="meta">{{ row.length }}</span>
-            <label class="e-tempo">
+            <!-- A song has no tempo to set: each of its steps has its own,
+                 climbing as its song file wrote them. -->
+            <label v-if="row.kind === 'lesson'" class="e-tempo">
               <input
                 class="e-bpm num"
                 type="number"

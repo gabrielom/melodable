@@ -31,6 +31,23 @@ import { persistGet, persistSet } from "./persist";
 const PRISTINE: readonly Lesson[] = [...BUILTIN_LESSONS, ...BUILTIN_SONGS.flatMap((s) => s.lessons)];
 const PRISTINE_BY_ID = new Map(PRISTINE.map((l) => [l.id, l]));
 
+const SECTIONS = new Set(BUILTIN_SONGS.flatMap((s) => s.course.lessonIds));
+
+/**
+ * An edit, as the lesson it is made to takes it. **A song's section keeps the
+ * tempo its song file gives it**: the file climbs from step to step (El Día
+ * de Mi Suerte from 80 to 198), and a pass is judged at each one's own. The
+ * song's card had a tempo field until 25 Dec 2026, which set every section to
+ * one number, so an older build may have saved that number for all of them.
+ * It is dropped here, on the way in and on the way back from the store, and
+ * nothing on screen could take it back otherwise.
+ */
+function editFor(id: string, edit: LessonEdit): LessonEdit {
+  if (!SECTIONS.has(id)) return edit;
+  const { bpm: _, ...rest } = edit;
+  return rest;
+}
+
 export const useLessons = defineStore("lessons", () => {
   const lessons = ref<Lesson[]>([...PRISTINE]);
   const currentIndex = ref(0);
@@ -173,9 +190,8 @@ export const useLessons = defineStore("lessons", () => {
 
   /**
    * Change the name, description, tempo or key of several lessons at once: a
-   * song's tempo and key are its sections', so setting either on the song
-   * sets it on every one. The library is replaced once and saved once,
-   * however long the list.
+   * song's key is its sections', so setting it on the song sets it on every
+   * one. The library is replaced once and saved once, however long the list.
    *
    * Each lesson is *replaced*, not mutated, so anything watching it by
    * identity — the trainer resets on exactly that — sees the change.
@@ -189,8 +205,9 @@ export const useLessons = defineStore("lessons", () => {
       if (i === undefined) continue;
       const pristine = PRISTINE_BY_ID.get(id);
       if (pristine) {
-        if (!hydrated.value) early.push([id, edit]);
-        builtinEdits[id] = mergeBuiltinEdit(builtinEdits[id], edit);
+        const own = editFor(id, edit);
+        if (!hydrated.value) early.push([id, own]);
+        builtinEdits[id] = mergeBuiltinEdit(builtinEdits[id], own);
         next[i] = applyEdit(pristine, builtinEdits[id]);
         builtins = true;
       } else {
@@ -235,7 +252,10 @@ export const useLessons = defineStore("lessons", () => {
     // `key: null` an older build saved for a song's sections is read as what
     // it was meant as: no key edit.
     builtinEdits = Object.fromEntries(
-      Object.entries(usableEdits(edits)).map(([id, edit]) => [id, mergeBuiltinEdit(undefined, edit)]),
+      Object.entries(usableEdits(edits)).map(([id, edit]) => [
+        id,
+        mergeBuiltinEdit(undefined, editFor(id, edit)),
+      ]),
     );
     for (const [key, edit] of early) builtinEdits[key] = mergeBuiltinEdit(builtinEdits[key], edit);
     const added = lessons.value.filter((l) => l.source === "midi-import");
