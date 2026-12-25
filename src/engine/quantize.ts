@@ -30,6 +30,8 @@
  * it off the notes, and a wrong answer here is visible immediately.
  */
 
+import type { Lesson } from "./types";
+
 /**
  * The grids a clip might be on, in beats, coarsest first.
  *
@@ -142,6 +144,30 @@ export function gridFor(beats: readonly number[]): number {
     }
   }
   return best;
+}
+
+/** The grid a lesson's notes are put on: the one it states, or else the one they are on. */
+export function gridOf(lesson: Pick<Lesson, "notes" | "grid">): number {
+  return lesson.grid ?? gridFor(momentsOf(lesson.notes));
+}
+
+/**
+ * How far off its grid a moment has to stand before a hand put it there, in
+ * beats. A notation program ends a note a tick or two early, so that a repeat
+ * of it sounds again: a hundredth of a beat at the coarsest clocks there are.
+ */
+const HAIR = 0.02;
+
+/**
+ * Whether a lesson's notes were played rather than written down.
+ *
+ * A clip that was written says how long each note is, and is taken at its
+ * word. One that was played says when each finger left its key, which is a
+ * different thing: `buildScore` asks, to know what a length is worth.
+ */
+export function wasPlayed(lesson: Pick<Lesson, "notes" | "grid">): boolean {
+  const grid = gridOf(lesson);
+  return momentsOf(lesson.notes).some((t) => Math.abs(t - snapTo(t, grid)) > HAIR);
 }
 
 /** `beat` on the grid. Kept as a clean multiple, not a float sum. */

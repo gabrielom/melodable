@@ -1092,6 +1092,21 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   only when both voices are truly busy is a note cut short to let the next
   one in (`CUT`). The prices are an order, each well clear of the one below,
   so the order is the rule and no number is tuned to a file.
+  **A chord let go unevenly is still one chord** (`levelChords`). Fingers do
+  not leave the keys together, and a clip that was *played* says when each one
+  did: the performance of El Día had 102 chords drawn as two voices, a
+  crotchet with its stem up and a quaver with its stem down and rests under
+  both, every one of them a plain chord in the practice version of the same
+  bars. In a played clip, notes struck together take the longest one's length,
+  unless something is struck against it while it sounds, or a note was let go
+  in the first half of it, which is short on purpose. **Whether a clip was
+  played is read off its grid** (`wasPlayed`): any moment more than a
+  fiftieth of a beat off it. That keeps a program's note-offs a tick early
+  from counting, and it sorts the reference files and the two songs exactly
+  as one would by ear. A written clip is taken at its word, two lengths and
+  all. Only the page changes: what is held, and for how long, is still each
+  note's own (`TargetNote.duration`), and a longer figure costs the player
+  nothing, overholding being no error.
   In a bar with two voices, **a voice that sounds for under half the bar is a
   visitor**: its notes are written and its rests are not, as a piano score
   leaves them out. Otherwise each voice's rests sit two spaces off the middle

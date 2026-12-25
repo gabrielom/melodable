@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { GRIDS, gridFor, momentsOf, snapLength, snapTo } from "../src/engine/quantize";
+import { GRIDS, gridFor, gridOf, momentsOf, snapLength, snapTo, wasPlayed } from "../src/engine/quantize";
 import { lessonTargets } from "../src/engine/scoring";
 import { smallestGap, sheetPxPerBeat } from "../src/engine/notation";
 import { BUILTIN_LESSONS } from "../src/data/lessons";
@@ -96,6 +96,32 @@ describe("gridFor", () => {
     // 6.375 is a written double-dotted crotchet. 6.37 is a played one.
     expect(gridFor([0, 1, 2, 3, 4, 5, 6, 6.375, 7, 8])).toBe(0.125);
     expect(gridFor([0, 1, 2, 3, 4, 5, 6, 6.37, 7, 8])).toBe(1);
+  });
+});
+
+describe("wasPlayed", () => {
+  const written: NoteEvent[] = [0, 1, 2, 3].map((time) => ({ time, pitch: 60, duration: 0.5 }));
+
+  it("tells a clip that was played from one that was written", () => {
+    expect(wasPlayed(lessonOf(AVE))).toBe(true);
+    expect(wasPlayed(lessonOf(written))).toBe(false);
+    // Struck in time and let go when the fingers were ready: Live's Quantize
+    // moves where notes start and leaves where they end.
+    expect(wasPlayed(lessonOf(written.map((n) => ({ ...n, duration: 0.42 }))))).toBe(true);
+  });
+
+  it("is not fooled by a program that ends every note a tick early", () => {
+    const early = written.map((n) => ({ ...n, duration: 0.5 - 1 / 96 }));
+    expect(gridFor(momentsOf(early))).toBe(0.5);
+    expect(wasPlayed(lessonOf(early))).toBe(false);
+  });
+
+  it("asks of the grid the lesson states, where it states one", () => {
+    const thirds = [0, 1 / 3, 2 / 3, 1].map((time) => ({ time, pitch: 60, duration: 1 / 3 }));
+    expect(gridOf({ notes: thirds })).toBeCloseTo(1 / 3);
+    expect(wasPlayed({ notes: thirds })).toBe(false);
+    expect(gridOf({ notes: thirds, grid: 0.5 })).toBe(0.5);
+    expect(wasPlayed({ notes: thirds, grid: 0.5 })).toBe(true);
   });
 });
 

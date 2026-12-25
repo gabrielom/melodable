@@ -51,6 +51,7 @@ import { LearnSheet } from "@/views/sheet/LearnSheet";
 import { NoteByNote, onsetsOf, soundingAt } from "@/engine/learn";
 import { useNotationFont } from "@/composables/useNotationFont";
 import { noteNameIn } from "@/engine/notation";
+import { wasPlayed } from "@/engine/quantize";
 import { buildScore } from "@/engine/score";
 import { commonSpellings, spellNotes } from "@/engine/spelling";
 import { chordsForLoop, diatonicTriad, hasHarmony } from "@/engine/harmony";
@@ -654,6 +655,9 @@ export function useTrainer(
   /** Either of the two that draw notation, which share the colour toggle and the score. */
   const notationOn = computed(() => sheetOn.value || pageOn.value);
 
+  /** The lesson was played rather than written down, which its score is told. */
+  const played = computed(() => wasPlayed(lesson.value));
+
   /**
    * The pattern on the lane, written out as a score — sheet only, and worked
    * out once for as long as the pattern, the key and the staves stand. The
@@ -675,6 +679,7 @@ export function useTrainer(
       loopBeats: p.bars * lesson.value.beatsPerBar,
       keyFifths: keyFifths.value,
       staves: staves.value,
+      played: played.value,
     });
   });
 

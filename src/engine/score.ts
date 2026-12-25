@@ -16,7 +16,8 @@
  * - Each note is on its hand's staff (`staffOf`).
  * - A staff holds **one voice, and a second only where it has to**: where
  *   something is held while other notes move against it. Notes struck together
- *   with one length are a chord and share a stem.
+ *   with one length are a chord and share a stem — and in a clip that was
+ *   played, so are notes only *let go* apart (`levelChords`).
  * - A length is **spelled** as a figure, or as figures tied together when no
  *   one figure fits where it stands: never across a barline, and never hiding
  *   the beat it straddles.
@@ -209,6 +210,11 @@ export interface ScoreOptions {
   loopBeats: number;
   keyFifths: number;
   staves: StaffPlan;
+  /**
+   * The clip was played rather than written down (`wasPlayed`), so a length
+   * says when a finger left its key and not how long the note is.
+   */
+  played: boolean;
 }
 
 const EPS = 1e-6;
@@ -241,6 +247,41 @@ function mayStand(at: number, base: number, beats: number): boolean {
   if (multipleOf(at, strong)) return true;
   const next = (Math.floor(at / strong + EPS) + 1) * strong;
   return at + beats <= next + EPS;
+}
+
+/**
+ * The chords of a clip that was **played**, each given one length.
+ *
+ * Fingers do not leave the keys together. One note of a chord is let go a
+ * little before the next, the grid puts the two ends on different beats, and
+ * a crotchet beside a quaver reads as two voices: stems both ways, flags, and
+ * rests for a silence nobody played. The performance of El Día de Mi Suerte
+ * has a hundred and two of those, every one of them a plain chord where the
+ * same music was written down.
+ *
+ * So notes struck together take the longest one's length — it is the chord
+ * that is held, and the last finger says for how long — unless something is
+ * **struck against it** while it sounds, which is what a second voice is for,
+ * or a note was let go in the first half of it, which is short on purpose. The
+ * last note running a little into the next strike is legato, as it is for a
+ * note on its own (`TRIM`).
+ *
+ * `lengths` is one per note of `mine`, a staff's notes, and is written in
+ * place; `onsets` is where they are struck, ascending.
+ */
+function levelChords(
+  mine: readonly number[],
+  notes: readonly ScoreNote[],
+  lengths: Map<number, number>,
+  onsets: readonly number[],
+): void {
+  onsets.forEach((beat, k) => {
+    const struck = mine.filter((i) => notes[i].beat === beat);
+    const longest = Math.max(...struck.map((i) => lengths.get(i)!));
+    const over = beat + longest - (onsets[k + 1] ?? Infinity);
+    if (over >= longest / 2 - EPS) return;
+    for (const i of struck) if (lengths.get(i)! >= longest / 2 - EPS) lengths.set(i, longest);
+  });
 }
 
 /** One written figure of a longer note. */
@@ -421,7 +462,7 @@ const hollow = (f: Figure): boolean => f === "whole" || f === "half";
 
 /** Write a pattern out as a score. See the top of this file. */
 export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score {
-  const { beatsPerBar, loopBeats, keyFifths, staves } = o;
+  const { beatsPerBar, loopBeats, keyFifths, staves, played } = o;
   const drafts: Draft[] = [];
   const beams: ScoreBeam[] = [];
   const rests: ScoreRest[] = [];
@@ -448,10 +489,12 @@ export function buildScore(notes: readonly ScoreNote[], o: ScoreOptions): Score 
       const length = n.written > EPS ? n.written : next - n.beat;
       return Math.min(length, loopBeats - n.beat);
     };
+    const lengths = new Map(mine.map((i) => [i, lengthOf(notes[i])]));
+    if (played) levelChords(mine, notes, lengths, onsets);
     const byKey = new Map<string, Group>();
     for (const i of mine) {
       const n = notes[i];
-      const length = lengthOf(n);
+      const length = lengths.get(i)!;
       const key = `${Math.round(n.beat / EPS)}|${Math.round(length / EPS)}`;
       const g = byKey.get(key);
       if (g) g.notes.push(i);

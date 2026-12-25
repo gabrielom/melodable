@@ -11,7 +11,7 @@
  * timestamp mapped onto it) — never Date.now().
  */
 
-import { gridFor, momentsOf, snapLength, snapTo } from "./quantize";
+import { gridOf, snapLength, snapTo } from "./quantize";
 import type { Hand } from "./hands";
 import type { HoldResult, Lesson, Rating } from "./types";
 import { HOLD_MIN_BEATS, HOLD_WINDOWS, RATING_SCORE, TIMING_WINDOWS, WRONG_GRACE } from "./types";
@@ -234,7 +234,7 @@ export function lessonTargets(
   accompany?: readonly boolean[],
   hands?: readonly Hand[],
 ): TargetNote[] {
-  const grid = lesson.grid ?? gridFor(momentsOf(lesson.notes));
+  const grid = gridOf(lesson);
   const loopBeats = lesson.bars * lesson.beatsPerBar;
   const out: TargetNote[] = [];
   /** The note already standing on a lane at a beat, by `lane:beat`. */
