@@ -245,10 +245,11 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   eight quavers into 55px on top of its own clefs. **The captions and tools
   over it are clipped to their box, and the toast to its stage**: with the
   monitor up as well the stage is 102px at the floor, and the two buttons,
-  which do not shrink, were drawn across the results column. Whether the
-  monitor should give way there instead is the user's, and was asked.
-  Margins shrink with the
-  pane too (`MARGIN_X_SHARE`, `STILL_MARGIN_SHARE`).
+  which do not shrink, were drawn across the results column. **The monitor
+  stays up there** (the user's answer, 25 Dec 2026, over putting it away while
+  the results and the steps are both up): it is a tool for checking a device,
+  and one click closes it. Margins shrink with the pane too
+  (`MARGIN_X_SHARE`, `STILL_MARGIN_SHARE`).
   **In PAGE the step is written in the page's own spacing** (24 Dec 2026):
   `BY TIME`, or `AS PRINTED` as the run's pages will be. It was spaced by
   time whatever the menu said, so with `AS PRINTED` chosen the step beside
