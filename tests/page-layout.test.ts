@@ -443,8 +443,18 @@ describe("the ties a printed line makes room for", () => {
       undefined,
       undefined,
     ]);
-    // Read as the engraver reads a beat, to a millionth.
-    expect(neighbourTies(beats, [{ from: 2 + 1e-9, to: 3.5 - 1e-9, start: 9.9 }])[3]).toBe(9.9);
+    // A head across a down stem starts its tie left of the beat: that is still where it starts.
+    expect(neighbourTies(beats, [{ from: 1, to: 2, start: -9.9 }])[2]).toBe(-9.9);
+  });
+
+  it("reads a beat as the engraver does, to a millionth and no finer", () => {
+    // Under half a millionth off is the same beat.
+    expect(neighbourTies(beats, [{ from: 2 + 4e-7, to: 3.5 - 4e-7, start: 9.9 }])[3]).toBe(9.9);
+    // A millionth apart is two columns: a tie to the further one passes over the nearer.
+    const close = [0, 1, 1.000001, 2];
+    expect(neighbourTies(close, [{ from: 0, to: 1.000001, start: 9.9 }])).toEqual(close.map(() => undefined));
+    expect(neighbourTies(close, [{ from: 0, to: 1, start: 9.9 }])[0]).toBe(9.9);
+    expect(neighbourTies(close, [{ from: 1, to: 1.000001, start: 9.9 }])[1]).toBe(9.9);
   });
 
   it("asks nothing for a tie that passes over a column on its way", () => {

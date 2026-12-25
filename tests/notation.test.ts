@@ -1259,6 +1259,15 @@ describe("a tie's span", () => {
     expect(tieSpan(10, 8, GAP)).toBeNull();
   });
 
+  it("takes its least length from its clearance, whatever that is", () => {
+    // Two clearances together: at a gap of 2 that is 4, where the staff's own 3 gives 6.
+    expect(tieSpan(0, 20, 2)).toEqual({ x0: 2, w: 16 });
+    expect(tieSpan(0, 8, 2)).toEqual({ x0: 2, w: 4 });
+    expect(tieSpan(0, 7, 2)).toEqual({ x0: 1.5, w: 4 });
+    expect(tieSpan(0, 3, 2)).toEqual({ x0: 0, w: 3 });
+    expect(tieSpan(0, 18, 5)).toEqual({ x0: 4, w: 10 });
+  });
+
   it("is never shorter with more air", () => {
     let last = 0;
     for (let air = 0.05; air <= 20; air += 0.05) {

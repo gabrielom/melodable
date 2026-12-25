@@ -1723,9 +1723,20 @@ Note where the app has **deliberately diverged from the plan**: the plan's adapt
   way first, the tie keeping 6px of length between them — its two
   clearances together, a third of a staff space — and with less air than
   that it is as long as the air; only heads that touch have none. Every tie
-  the scrolling staff and a page by time draw is drawn exactly as it was:
-  their closest tied pair leaves 13.8px of air and the rule changes under
-  12 (314 screens redrawn, identical). Under a third of a space a tie is a
+  of the lessons there are is drawn exactly as it was on the scrolling
+  staff (their closest tied pair leaves 14.2px of air), on a page by time
+  (13.8) and on a step written out by time in a pane of 258px and wider
+  (12.2 at 258, 13.5 from 280): the rule changes under 12 (314 screens
+  redrawn, identical). **It is not a rule of printed lines alone**, which
+  this said at first: a by-time step in a narrower pane, the one already
+  too small to write a bar in, squeezes its tied pairs under 12 and they
+  follow it (seen by the last reader: results, steps and monitor all up in
+  an 1180px window, a 220px pane, its five ties 3.6 to 6px long where they
+  were 3),
+  and a clip can set a tied pair that close by time, a head across the stem
+  tied to a plain one. Under 6px of air the tie fills the air and touches
+  both heads, where it kept up to 1.5px clear; no printed line in a pane of
+  280px and more comes near that (least 9.9). Under a third of a space a tie is a
   speck, which is why a printed line also gives a tie room (the `AS
   PRINTED` entry). **On a line closed up to its pane that room closes with
   the rest**, to about 10px at the tightest, and the tie there is its 6px,

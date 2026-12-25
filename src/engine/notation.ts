@@ -346,9 +346,15 @@ export function beatsOf(e: Engraved): number {
  * a staff space at the staff's own 3px, and under that a tie is a speck. A
  * tie that kept only one gap was a tick 4px long between two full
  * clearances on a line closed up to its pane (seen in the browser); the
- * same air draws it half as long again, nearer its heads. Nothing the
- * scrolling staff or a page by time draws has so little air (their closest
- * tied pair leaves 13.8px, and the rule changes under 12).
+ * same air draws it half as long again, nearer its heads. Under its least
+ * length of air it fills the air and touches both heads.
+ *
+ * No lesson there is sets a tied pair that close on the scrolling staff or
+ * on a page by time (their closest leaves 13.8px, and the rule changes
+ * under 12), nor on a step written out by time in a pane of 258px or more.
+ * It is not a rule of printed lines alone, though: a by-time step in a
+ * narrower pane, and a clip whose tied pair stands closer by time (a head
+ * across the stem tied to a plain one), are drawn by it too.
  */
 export function tieSpan(from: number, to: number, gap: number): { x0: number; w: number } | null {
   const least = 2 * gap;
