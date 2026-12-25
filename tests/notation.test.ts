@@ -48,7 +48,6 @@ import {
   figureFor,
   ledgerSteps,
   sheetPxPerBeat,
-  smallestGap,
   staffStep,
   tieSpan,
 } from "@/engine/notation";
@@ -398,22 +397,6 @@ describe("the sheet zoom", () => {
     for (const gap of [1, 0.5, 0.25]) {
       expect(sheetPxPerBeat(gap, 64) * gap).toBeGreaterThanOrEqual(MIN_NOTE_GAP_PX);
     }
-  });
-});
-
-describe("smallestGap", () => {
-  it("finds the closest pair", () => {
-    expect(smallestGap([0, 1, 1.25, 3])).toBeCloseTo(0.25, 9);
-  });
-
-  it("ignores notes struck together, which do not crowd each other", () => {
-    // A chord is one column, not two neighbours.
-    expect(smallestGap([0, 0, 0, 2])).toBe(2);
-  });
-
-  it("has an answer for one note, or none", () => {
-    expect(smallestGap([1])).toBe(0);
-    expect(smallestGap([])).toBe(0);
   });
 });
 

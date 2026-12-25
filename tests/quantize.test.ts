@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { GRIDS, gridFor, gridOf, momentsOf, snapLength, snapTo, wasPlayed } from "../src/engine/quantize";
 import { lessonTargets } from "../src/engine/scoring";
-import { smallestGap, sheetPxPerBeat } from "../src/engine/notation";
+import { sheetPxPerBeat } from "../src/engine/notation";
 import { BUILTIN_LESSONS } from "../src/data/lessons";
 import type { Lesson, NoteEvent } from "../src/engine/types";
 
@@ -183,12 +183,15 @@ describe("lessonTargets straightens an imported clip", () => {
   it("leaves the sheet a zoom it can draw", () => {
     // 0.042 beats apart in this excerpt — 0.031 in the whole clip, which is
     // where the 1090 came from.
-    const raw = smallestGap(AVE.map((n) => n.time));
-    expect(sheetPxPerBeat(raw, 60)).toBeGreaterThan(800);
+    const closest = (beats: number[]): number => {
+      const sorted = [...new Set(beats)].sort((a, b) => a - b);
+      return Math.min(...sorted.slice(1).map((b, i) => b - sorted[i]));
+    };
+    expect(sheetPxPerBeat(closest(AVE.map((n) => n.time)), 60)).toBeGreaterThan(800);
 
     const beats = lessonTargets(lessonOf(AVE), (p) => p).map((t) => t.beat);
-    expect(smallestGap(beats)).toBe(0.5);
-    expect(sheetPxPerBeat(smallestGap(beats), 60)).toBe(68);
+    expect(closest(beats)).toBe(0.5);
+    expect(sheetPxPerBeat(closest(beats), 60)).toBe(68);
   });
 
   it("does not round a hold up past the floor it sits on", () => {

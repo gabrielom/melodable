@@ -2677,9 +2677,10 @@ asked for the review of them **together**, on `main` at `36d4c4e`. Ten areas
 were laid out. Six were read by reviewers, each in its own copy of the tree
 (the merge seams, the run loop, saved data, the screens' wiring, the two
 bridges, and the app driven in a browser); components, leftovers and the
-docs were read after them, in turn. **The notation renderers were checked
-where the merges met and by drawing them, not read line by line**, and the
-printed-page layout was left to the work then going on in it. Every finding
+docs were read after them, in turn. The notation renderers were checked
+where the merges met and by drawing them, not read line by line, and the
+printed-page layout was left to the work then going on in it; both were read
+the day after (below). Every finding
 was tried again before anything was changed, and every fix has a test that
 fails with the fix taken out, where a test can see it at all.
 
@@ -2699,21 +2700,35 @@ the trainer's follower does; `tests/trainer-link.test.ts` drives the real
 one. Nothing made the Link toggle say `alone` in a test: the timer could be
 taken out with every test passing (`tests/link-alone.test.ts`). Of 111
 small changes made to the code of the four PRs, 30 went unnoticed by the
-tests; 17 are noticed now. **Left, and why**: eight rules of the printed
-page's layout (`page-layout.ts`; handed to the work on its spacing); what
+tests; 17 are noticed now, and the eight that were rules of the printed
+page's layout are too, since PR 10. **Left, and why**: what
 `park()` clears on the strip and the gate on a miss's flash, which only a
 canvas shows; `App.vue`'s wiring of a delete to the history and the chords,
 since no test mounts the app; three that change nothing a player could
 meet; and one in code since taken out.
 
-**Asked of the user, not decided here.** A run that clears a plain lesson
-never shows its summary: clearing moves the library on, the lesson change
-parks the run, and only the toast is left — older than these four PRs, and
-found by three reviewers apart. A song card's tempo field sets all nineteen
-steps to one tempo, over the song file's own ladder from 80 to 198, by the
-rule written when songs were lessons combined by hand. And whether the
-monitor should give way when the results and the steps are both up at the
-window's floor, where the stage is 102px.
+**Asked of the user, and answered on 25 December 2026.** A run that clears a
+plain lesson shows its summary, and leaving that moves the library on: it
+used to show only a toast, clearing having moved the library on first. A
+song's card has no tempo to edit: its field set all nineteen steps to one,
+over the song file's own ladder from 80 to 198. The monitor stays up at the
+window's floor, where the results and the steps leave the stage 102px. And
+the three notation views were to be read once the page's spacing was in,
+which is the next paragraph.
+
+**The notation views, read line by line** (`SheetStaff`, `PageView`,
+`LearnSheet`, with the score and the helpers under them). Every piece there
+is was also drawn with each mark's outline kept, and every two marks that
+met were counted by kind — 39 different scores, 64,000 marks — because a
+reader sees a fault and a count says whether it is one bar or all of them.
+What it found is in the entries it changed: a note held over a line break
+missing from the page, chord stems measured from the wrong end of the chord,
+a played chord written as two voices, and the small ones (rests, dots, flags,
+ledgers, rings, the chord strip's clicks). **Met and left, on purpose**: a
+note is drawn where its beat is, so in a fast passage an accidental or a
+stepped-aside head still runs into the note before it, a tie crosses the
+other voice's notes, and one hand's rests meet the other's notes in the gap
+between the staves.
 
 **How a review of this size is run here**: reviewers in parallel use a
 whole usage window in minutes and return nothing if cut off. What worked

@@ -1255,11 +1255,3 @@ export function sheetPxPerBeat(gapBeats: number, rollPxPerBeat: number): number 
   const needed = MIN_NOTE_GAP_PX / gapBeats;
   return Math.max(rollPxPerBeat, needed);
 }
-
-/** The closest two onsets in a set of beats. */
-export function smallestGap(beats: readonly number[]): number {
-  const sorted = [...new Set(beats)].sort((a, b) => a - b);
-  let min = Infinity;
-  for (let i = 1; i < sorted.length; i++) min = Math.min(min, sorted[i] - sorted[i - 1]);
-  return Number.isFinite(min) ? min : 0;
-}
